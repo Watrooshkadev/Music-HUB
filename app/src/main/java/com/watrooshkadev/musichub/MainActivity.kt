@@ -3,6 +3,7 @@ package com.watrooshkadev.musichub
 import android.content.ComponentName
 import android.os.Bundle
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -60,6 +61,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Shuffle
@@ -79,6 +81,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.DisposableEffect
@@ -138,6 +141,7 @@ private fun MusicHubApp() {
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     var suppressedSuggestionQuery by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf(0) }
+    var lowDataMode by remember { mutableStateOf(context.getSharedPreferences("music_hub_settings", 0).getBoolean("low_data_mode", true)) }
     var favoriteTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var accountCookie by remember { mutableStateOf("") }
     var accountVisitorData by remember { mutableStateOf("") }
@@ -327,7 +331,7 @@ private fun MusicHubApp() {
             fallbackMediaItem = null
             status = "Получаем аудиопоток: ${track.title}"
             try {
-                val audioStream = repository.resolveAudioStream(track.pageUrl, lowDataMode = true)
+                val audioStream = repository.resolveAudioStream(track.pageUrl, lowDataMode = lowDataMode)
                 val metadata = MediaMetadata.Builder()
                     .setTitle(track.title)
                     .setArtist(track.artist)
@@ -471,6 +475,7 @@ private fun MusicHubApp() {
                 NavigationBarItem(selected = selectedTab == 0, onClick = { selectedTab = 0 }, icon = { Icon(Icons.Rounded.Home, null) }, label = { Text("Главная") })
                 NavigationBarItem(selected = selectedTab == 1, onClick = { selectedTab = 1 }, icon = { Icon(Icons.Rounded.LibraryMusic, null) }, label = { Text("Библиотека") })
                 NavigationBarItem(selected = selectedTab == 2, onClick = { selectedTab = 2 }, icon = { Icon(Icons.Rounded.Favorite, null) }, label = { Text("Избранное") })
+                NavigationBarItem(selected = selectedTab == 3, onClick = { selectedTab = 3 }, icon = { Icon(Icons.Rounded.Settings, null) }, label = { Text("Настройки") })
             }
             }
         }
@@ -573,6 +578,25 @@ private fun MusicHubApp() {
                         }
                     }
                 }
+            } else if (selectedTab == 3) {
+                SettingsContent(
+                    lowDataMode = lowDataMode,
+                    onLowDataModeChange = { enabled ->
+                        lowDataMode = enabled
+                        context.getSharedPreferences("music_hub_settings", 0).edit()
+                            .putBoolean("low_data_mode", enabled).apply()
+                    },
+                    onClearCache = {
+                        runCatching {
+                            context.imageLoader.memoryCache?.clear()
+                            context.imageLoader.diskCache?.clear()
+                        }.onSuccess {
+                            Toast.makeText(context, "Кэш изображений очищен", Toast.LENGTH_SHORT).show()
+                        }.onFailure {
+                            Toast.makeText(context, "Не удалось очистить кэш", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                )
             } else {
                 Spacer(Modifier.size(28.dp))
                 Text(if (selectedTab == 1) "МОЯ МУЗЫКА" else "КОЛЛЕКЦИЯ",
