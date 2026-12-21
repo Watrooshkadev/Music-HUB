@@ -443,33 +443,24 @@ private fun MusicHubApp() {
         Modifier.fillMaxSize().background(
             Brush.linearGradient(
                 colors = if (selectedTab == 3)
-                    listOf(Color(0xFF171923), Color(0xFF20202B), Color(0xFF171923))
-                else listOf(Color(0xFF303849), Color(0xFF302B3A), Color(0xFF20232D), Color(0xFF171A22))
+                    listOf(Color(0xFF241608), Color(0xFF241608))
+                else listOf(Color(0xFFFFC247), Color(0xFFE99A20), Color(0xFFFFD36B), Color(0xFFD98212), Color(0xFFFFB52E))
             )
         )
     ) {
         if (selectedTab != 3) {
-            // Full-screen blurred color atmosphere: no visible panels or card surfaces.
             Box(Modifier.fillMaxSize()) {
                 Box(
-                    Modifier.align(Alignment.TopStart).offset(x = (-210).dp, y = (-175).dp).size(650.dp)
-                        .blur(185.dp).background(Color(0xFFB96B72).copy(alpha = 0.62f), CircleShape)
+                    Modifier.offset(x = (-175).dp, y = 35.dp).size(560.dp)
+                        .blur(245.dp).background(Color(0xFFFFE08A).copy(alpha = 0.88f), CircleShape)
                 )
                 Box(
-                    Modifier.align(Alignment.CenterStart).offset(x = (-245).dp, y = 35.dp).size(720.dp)
-                        .blur(205.dp).background(Color(0xFF087D89).copy(alpha = 0.70f), CircleShape)
+                    Modifier.align(Alignment.BottomEnd).offset(x = 145.dp, y = 105.dp).size(600.dp)
+                        .blur(260.dp).background(Color(0xFFFFA928).copy(alpha = 0.82f), CircleShape)
                 )
                 Box(
-                    Modifier.align(Alignment.BottomStart).offset(x = (-100).dp, y = 260.dp).size(650.dp)
-                        .blur(190.dp).background(Color(0xFF07515B).copy(alpha = 0.62f), CircleShape)
-                )
-                Box(
-                    Modifier.align(Alignment.TopEnd).offset(x = 245.dp, y = (-90).dp).size(620.dp)
-                        .blur(210.dp).background(Color(0xFF654052).copy(alpha = 0.55f), CircleShape)
-                )
-                Box(
-                    Modifier.align(Alignment.BottomEnd).offset(x = 250.dp, y = 180.dp).size(620.dp)
-                        .blur(220.dp).background(Color(0xFF242331).copy(alpha = 0.78f), CircleShape)
+                    Modifier.align(Alignment.CenterEnd).offset(x = 125.dp, y = (-145).dp).size(500.dp)
+                        .blur(250.dp).background(Color(0xFFFFE6A3).copy(alpha = 0.78f), CircleShape)
                 )
             }
         }
