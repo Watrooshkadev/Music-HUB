@@ -1,6 +1,7 @@
 package com.watrooshkadev.musichub.core.player
 
 import android.util.Log
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -9,6 +10,7 @@ import androidx.media3.datasource.cronet.CronetUtil
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.util.EventLogger
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -39,7 +41,17 @@ class MusicPlaybackService : MediaSessionService() {
         val httpDataSourceFactory = createHttpDataSourceFactory()
         val dataSourceFactory = DefaultDataSource.Factory(this, httpDataSourceFactory)
 
+        // Music HUB is audio-only. For DASH manifests, do not download video renditions.
+        val trackSelector = DefaultTrackSelector(this).apply {
+            setParameters(
+                buildUponParameters()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+                    .build()
+            )
+        }
+
         val exoPlayer = ExoPlayer.Builder(this)
+            .setTrackSelector(trackSelector)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setLoadControl(loadControl)
             .setHandleAudioBecomingNoisy(true)
