@@ -395,12 +395,15 @@ private fun MusicHubApp() {
                         }
                         Spacer(Modifier.height(5.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(formatDuration(currentPosition / 1000), color = Color.White.copy(alpha = 0.72f),
-                                style = MaterialTheme.typography.labelSmall)
+                            Text(formatDuration(currentPosition / 1000),
+                                modifier = Modifier.width(42.dp),
+                                color = Color.White.copy(alpha = 0.82f),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1)
                             PlaybackProgressBar(
                                 progress = if (duration > 0L) ((if (isSeeking) seekPosition.toLong() else currentPosition).toFloat() / duration).coerceIn(0f, 1f) else 0f,
                                 buffered = if (duration > 0L) (bufferedPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f,
-                                modifier = Modifier.weight(1f).padding(horizontal = 9.dp),
+                                modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
                                 onSeek = { fraction ->
                                     if (duration > 0L) {
                                         seekPosition = duration * fraction
@@ -413,7 +416,10 @@ private fun MusicHubApp() {
                                 }
                             )
                             Text(formatDuration((duration - currentPosition).coerceAtLeast(0L) / 1000),
-                                color = Color.White.copy(alpha = 0.72f), style = MaterialTheme.typography.labelSmall)
+                                modifier = Modifier.width(42.dp),
+                                color = Color.White.copy(alpha = 0.82f),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1)
                         }
                     }
                 }
@@ -683,20 +689,30 @@ private fun MusicHubApp() {
                     Spacer(Modifier.height(10.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically) {
-                        GlassIconControl(Icons.Rounded.SkipPrevious, "Предыдущий трек",
+                        IconButton(
                             onClick = { playQueueOffset(-1) },
                             enabled = queueIndex > 0 && resolvingTrackId == null,
-                            size = 62.dp, iconSize = 34.dp)
-                        GlassIconControl(
-                            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            if (isPlaying) "Пауза" else "Продолжить",
+                            modifier = Modifier.size(62.dp)
+                        ) {
+                            Icon(Icons.Rounded.SkipPrevious, contentDescription = "Предыдущий трек",
+                                tint = Color.White, modifier = Modifier.size(34.dp))
+                        }
+                        IconButton(
                             onClick = { if (controller?.isPlaying == true) controller?.pause() else controller?.play() },
-                            size = 78.dp, iconSize = 44.dp
-                        )
-                        GlassIconControl(Icons.Rounded.SkipNext, "Следующий трек",
+                            modifier = Modifier.size(78.dp)
+                        ) {
+                            Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (isPlaying) "Пауза" else "Продолжить",
+                                tint = Color.White, modifier = Modifier.size(44.dp))
+                        }
+                        IconButton(
                             onClick = { playQueueOffset(1) },
                             enabled = queueIndex >= 0 && queueIndex < playbackQueue.lastIndex && resolvingTrackId == null,
-                            size = 62.dp, iconSize = 34.dp)
+                            modifier = Modifier.size(62.dp)
+                        ) {
+                            Icon(Icons.Rounded.SkipNext, contentDescription = "Следующий трек",
+                                tint = Color.White, modifier = Modifier.size(34.dp))
+                        }
                     }
                     Spacer(Modifier.weight(1f))
                     Text("Очередь · ${if (queueIndex >= 0) queueIndex + 1 else 0} / ${playbackQueue.size}",
