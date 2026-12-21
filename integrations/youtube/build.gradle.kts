@@ -20,5 +20,6 @@ android {
 dependencies {
     implementation(libs.newpipe.extractor)
     implementation(libs.okhttp)
+    implementation(libs.kotlinx.coroutines.android)
     coreLibraryDesugaring(libs.desugar.jdk.libs)
 }
