@@ -1120,10 +1120,11 @@ private fun MusicHubApp() {
                                     if (index == queueIndex) {
                                         Icon(Icons.Rounded.PlayArrow, contentDescription = "Сейчас играет")
                                     } else if (index > queueIndex) {
-                                        var dragDistance = 0f
                                         Box(
                                             Modifier.size(width = 34.dp, height = 46.dp)
-                                                .pointerInput(index, queueIndex, playbackQueue) {
+                                                .pointerInput(track.id, queueIndex) {
+                                                    var dragDistance = 0f
+                                                    var currentIndex = index
                                                     detectDragGestures(
                                                         onDragEnd = { dragDistance = 0f },
                                                         onDragCancel = { dragDistance = 0f },
@@ -1131,11 +1132,13 @@ private fun MusicHubApp() {
                                                             change.consume()
                                                             dragDistance += amount.y
                                                             val threshold = 58.dp.toPx()
-                                                            if (dragDistance >= threshold && index + 1 < playbackQueue.size) {
-                                                                moveQueueTrack(index, index + 1)
+                                                            if (dragDistance >= threshold && currentIndex + 1 < playbackQueue.size) {
+                                                                moveQueueTrack(currentIndex, currentIndex + 1)
+                                                                currentIndex += 1
                                                                 dragDistance -= threshold
-                                                            } else if (dragDistance <= -threshold && index - 1 > queueIndex) {
-                                                                moveQueueTrack(index, index - 1)
+                                                            } else if (dragDistance <= -threshold && currentIndex - 1 > queueIndex) {
+                                                                moveQueueTrack(currentIndex, currentIndex - 1)
+                                                                currentIndex -= 1
                                                                 dragDistance += threshold
                                                             }
                                                         }
