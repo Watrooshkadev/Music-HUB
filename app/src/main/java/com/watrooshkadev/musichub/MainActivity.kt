@@ -2,6 +2,7 @@ package com.watrooshkadev.musichub
 
 import android.content.ComponentName
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -175,6 +176,20 @@ private fun MusicHubApp() {
         val mediaController = controller
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> status = "Буферизация аудио…"
+                    Player.STATE_READY -> if (mediaController?.playWhenReady == true) {
+                        status = "Воспроизводится: $currentTitle"
+                    }
+                    Player.STATE_ENDED -> status = "Композиция завершена."
+                    Player.STATE_IDLE -> if (resolvingTrackId == null) status = "Плеер ожидает композицию."
+                }
+            }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                Log.e("MusicHubPlayer", "Playback failed: code=${error.errorCodeName}, message=${error.message}", error)
+                status = "Ошибка воспроизведения (${error.errorCodeName}): ${error.message ?: "нет ответа сервера"}"
+            }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 currentTitle = mediaItem?.mediaMetadata?.title?.toString().orEmpty()
                 currentArtist = mediaItem?.mediaMetadata?.artist?.toString().orEmpty()
@@ -208,7 +223,7 @@ private fun MusicHubApp() {
     fun startTrack(track: YouTubeTrack, queue: List<YouTubeTrack>, index: Int) {
         scope.launch {
             resolvingTrackId = track.id
-            status = "Подготавливаем: ${track.title}"
+            status = "Получаем аудиопоток: ${track.title}"
             try {
                 val audioUrl = repository.resolveAudioUrl(track.pageUrl, lowDataMode = true)
                 val metadata = MediaMetadata.Builder()
@@ -223,7 +238,7 @@ private fun MusicHubApp() {
                 activeController.play()
                 playbackQueue = queue
                 queueIndex = index
-                status = "Воспроизводится: ${track.title}"
+                status = "Подключаем аудиопоток: ${track.title}"
             } catch (error: Throwable) {
                 status = error.message ?: "Не удалось запустить воспроизведение."
             } finally {
