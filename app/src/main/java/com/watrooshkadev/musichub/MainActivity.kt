@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -316,12 +317,28 @@ private fun MusicHubApp() {
             if (currentTitle.isNotBlank()) {
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
-                        .background(
-                            Brush.verticalGradient(listOf(Color(0xFF111827), Color(0xFF092447), Color(0xFF0878D1))),
-                            RoundedCornerShape(26.dp)
-                        ).clickable { showFullPlayer = true }.padding(horizontal = 12.dp, vertical = 10.dp)
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(Color(0xFF111318))
+                        .clickable { showFullPlayer = true }
                 ) {
-                    Column {
+                    AsyncImage(
+                        model = currentArtwork,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize().blur(30.dp),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                    )
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Black.copy(alpha = 0.78f),
+                                    Color.Black.copy(alpha = 0.42f),
+                                    Color.Black.copy(alpha = 0.62f)
+                                )
+                            )
+                        )
+                    )
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             AsyncImage(model = currentArtwork, contentDescription = null,
                                 modifier = Modifier.size(52.dp).background(Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp)),
@@ -545,12 +562,20 @@ private fun MusicHubApp() {
         ModalBottomSheet(onDismissRequest = { showFullPlayer = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.Transparent,
             dragHandle = { Box(modifier = Modifier.padding(vertical = 10.dp).size(width = 42.dp, height = 5.dp).background(Color.White.copy(alpha = 0.65f), RoundedCornerShape(50))) }) {
             BoxWithConstraints(Modifier.fillMaxWidth().fillMaxHeight()) {
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF28233A), Color(0xFF111116), Color(0xFF09090D)))))
-                AsyncImage(model = currentArtwork, contentDescription = null,
-                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(maxHeight * 0.56f).blur(42.dp),
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop, alpha = 0.48f)
+                Box(Modifier.fillMaxSize().background(Color(0xFF09090D)))
+                AsyncImage(
+                    model = currentArtwork,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize().blur(48.dp),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    alpha = 0.72f
+                )
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                    listOf(Color(0x33111116), Color(0xAA111116), Color(0xFF09090D))
+                    listOf(
+                        Color.Black.copy(alpha = 0.72f),
+                        Color(0x99111116),
+                        Color(0xCC09090D)
+                    )
                 )))
                 Column(Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 24.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
