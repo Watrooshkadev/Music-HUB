@@ -283,20 +283,20 @@ private fun MusicHubApp() {
                     .setArtist(track.artist)
                     .setArtworkUri(track.thumbnailUrl?.let(android.net.Uri::parse))
                     .build()
-                val fullTrackUrl = audioStream.fallbackUrl
+                // Keep the original playback path (DASH/HLS first, direct audio as fallback).
+                // Full-track preloading runs independently against the direct progressive URL.
+                val preloadUrl = audioStream.fallbackUrl
                     ?: audioStream.url.takeIf { audioStream.manifestMimeType == null }
-                val shouldPreloadFullTrack = track.durationSeconds in 1..1800 &&
-                    !fullTrackUrl.isNullOrBlank()
-                val primaryUrl = if (shouldPreloadFullTrack) fullTrackUrl!! else audioStream.url
+                val preloadInfo = track.durationSeconds to preloadUrl
                 val mediaItemBuilder = MediaItem.Builder()
-                    .setUri(primaryUrl)
+                    .setUri(audioStream.url)
                     .setMediaMetadata(metadata)
-                    .setTag(track.durationSeconds)
-                if (!shouldPreloadFullTrack) audioStream.manifestMimeType?.let(mediaItemBuilder::setMimeType)
+                    .setTag(preloadInfo)
+                audioStream.manifestMimeType?.let(mediaItemBuilder::setMimeType)
                 val mediaItem = mediaItemBuilder.build()
-                fallbackMediaItem = if (shouldPreloadFullTrack) null else audioStream.fallbackUrl?.let { fallbackUrl ->
+                fallbackMediaItem = audioStream.fallbackUrl?.let { fallbackUrl ->
                     MediaItem.Builder().setUri(fallbackUrl).setMediaMetadata(metadata)
-                        .setTag(track.durationSeconds).build()
+                        .setTag(preloadInfo).build()
                 }
                 val activeController = controller ?: error("Плеер ещё подключается. Повтори попытку.")
                 activeController.setMediaItem(mediaItem)
