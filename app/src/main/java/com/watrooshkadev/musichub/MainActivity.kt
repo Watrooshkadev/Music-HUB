@@ -318,7 +318,9 @@ private fun MusicHubApp() {
                 duration = activePlayer.duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET } ?: 0L
                 bufferedPosition = activePlayer.bufferedPosition.coerceAtLeast(0L)
                 isPlaying = activePlayer.isPlaying
-                if (restorationHandled && playbackQueue.isNotEmpty() && queueIndex in playbackQueue.indices) {
+                if (restorationHandled && playbackQueue.isNotEmpty() && queueIndex in playbackQueue.indices &&
+                    activePlayer.currentMediaItem?.mediaId == playbackQueue[queueIndex].id
+                ) {
                     savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex, activePlayer.currentPosition, activePlayer.playWhenReady)
                 }
             }
@@ -502,7 +504,9 @@ private fun MusicHubApp() {
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, controller, restorationHandled) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && restorationHandled && playbackQueue.isNotEmpty() && queueIndex in playbackQueue.indices) {
+            if (event == Lifecycle.Event.ON_STOP && restorationHandled && playbackQueue.isNotEmpty() &&
+                queueIndex in playbackQueue.indices && controller?.currentMediaItem?.mediaId == playbackQueue[queueIndex].id
+            ) {
                 savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex, controller?.currentPosition ?: currentPosition,
                     controller?.playWhenReady ?: isPlaying)
             }
