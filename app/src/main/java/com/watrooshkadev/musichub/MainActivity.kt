@@ -569,7 +569,7 @@ private fun MusicHubApp() {
             )
             Box(Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
-                    listOf(Color(0xAA151A26), Color(0xCC11151F), Color(0xEE101319))
+                    listOf(Color(0x88303950), Color(0xAA263244), Color(0xCC202632))
                 )
             ))
             Box(Modifier.fillMaxSize().background(
@@ -589,7 +589,7 @@ private fun MusicHubApp() {
                 Spacer(Modifier.size(24.dp))
                 Text("MUSIC HUB", color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                Text("Музыка без границ", style = MaterialTheme.typography.headlineMedium,
+                Text("Музыка без границ", color = Color.White, style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp, bottom = 18.dp))
                 OutlinedTextField(
                     value = query,
@@ -628,7 +628,7 @@ private fun MusicHubApp() {
                 Text(status, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
                 Text(if (query.trim().length >= 2) "Результаты поиска" else "Популярное сейчас",
-                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                    color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(bottom = 10.dp))
                 if (displayedTracks.isNotEmpty()) {
                     Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -667,12 +667,12 @@ private fun MusicHubApp() {
                                 AsyncImage(model = track.thumbnailUrl, contentDescription = "Обложка ${track.title}",
                                     modifier = Modifier.fillMaxWidth().aspectRatio(1f),
                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                Text(track.title, modifier = Modifier.padding(top = 9.dp),
+                                Text(track.title, modifier = Modifier.padding(top = 9.dp), color = Color.White,
                                     fontWeight = FontWeight.SemiBold, maxLines = 2,
                                     style = MaterialTheme.typography.bodyMedium)
                                 Text(track.artist, modifier = Modifier.padding(top = 3.dp),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                    color = Color.White, maxLines = 1)
                             }
                         }
                     }
@@ -736,7 +736,7 @@ private fun MusicHubApp() {
                     color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 Text(if (selectedTab == 1) "Библиотека" else "Избранное",
-                    style = MaterialTheme.typography.headlineMedium,
+                    color = Color.White, style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
                 Text(
                     if (selectedTab == 1) "${accountPlaylists.size} плейлистов · ${accountAlbums.size} альбомов"
@@ -759,11 +759,11 @@ private fun MusicHubApp() {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text("Google / YouTube Music", fontWeight = FontWeight.SemiBold)
+                                Text("Google / YouTube Music", color = Color.White, fontWeight = FontWeight.SemiBold)
                                 Text(
                                     if (accountDisplayName.isBlank()) "Аккаунт подключён" else accountDisplayName,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = Color.White
                                 )
                             }
                         }
@@ -851,7 +851,7 @@ private fun MusicHubApp() {
                                             modifier = Modifier.size(52.dp).clip(RoundedCornerShape(9.dp)),
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                                         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                                            Text(item.title, maxLines = 1, fontWeight = FontWeight.Medium)
+                                            Text(item.title, maxLines = 1, color = Color.White, fontWeight = FontWeight.Medium)
                                             Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
@@ -875,7 +875,7 @@ private fun MusicHubApp() {
                                             modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                                         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                                            Text(item.title, maxLines = 1, fontWeight = FontWeight.Medium)
+                                            Text(item.title, maxLines = 1, color = Color.White, fontWeight = FontWeight.Medium)
                                             Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
@@ -922,7 +922,7 @@ private fun MusicHubApp() {
                                         RoundedCornerShape(10.dp)),
                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                    Text(track.title, maxLines = 1, fontWeight = FontWeight.SemiBold)
+                                    Text(track.title, maxLines = 1, color = Color.White, fontWeight = FontWeight.SemiBold)
                                     Text(track.artist, maxLines = 1, style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -1212,7 +1212,7 @@ private fun SettingsContent(
     Column(Modifier.fillMaxSize().padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("НАСТРОЙКИ", color = MaterialTheme.colorScheme.primary,
             style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-        Text("Настройки приложения", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text("Настройки приложения", color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
             item {
