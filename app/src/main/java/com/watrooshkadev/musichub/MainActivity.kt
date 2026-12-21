@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.aspectRatio
@@ -1054,7 +1053,6 @@ private fun MusicHubApp() {
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = Color.Transparent,
             scrimColor = Color.Transparent,
-            windowInsets = WindowInsets(0, 0, 0, 0),
             dragHandle = { Box(modifier = Modifier.padding(vertical = 8.dp).size(width = 42.dp, height = 5.dp).background(Color.White.copy(alpha = 0.65f), RoundedCornerShape(50))) }
         ) {
             BoxWithConstraints(Modifier.fillMaxWidth().fillMaxHeight()) {
