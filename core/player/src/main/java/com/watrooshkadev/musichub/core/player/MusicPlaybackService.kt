@@ -84,10 +84,11 @@ class MusicPlaybackService : MediaSessionService() {
         exoPlayer.addAnalyticsListener(EventLogger())
         exoPlayer.addListener(object : androidx.media3.common.Player.Listener {
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
-                val preloadInfo = mediaItem?.localConfiguration?.tag as? Pair<*, *> ?: return
+                val preloadInfo = mediaItem?.localConfiguration?.tag as? Triple<*, *, *> ?: return
                 val durationSeconds = preloadInfo.first as? Long ?: return
                 val preloadUrl = preloadInfo.second as? String ?: return
-                if (durationSeconds !in 1L..1800L || preloadUrl.isBlank()) return
+                val trackCacheKey = preloadInfo.third as? String ?: return
+                if (durationSeconds !in 1L..1800L || preloadUrl.isBlank() || trackCacheKey.isBlank()) return
                 val uri = android.net.Uri.parse(preloadUrl)
                 val writer = CacheWriter(
                     cacheDataSourceFactory.createDataSource(),
@@ -95,7 +96,7 @@ class MusicPlaybackService : MediaSessionService() {
                         .setUri(uri)
                         .setPosition(0)
                         .setLength(C.LENGTH_UNSET.toLong())
-                        .setKey(uri.toString())
+                        .setKey(trackCacheKey)
                         .build(),
                     null,
                     CacheWriter.ProgressListener { requestLength, bytesCached, _ ->
@@ -104,7 +105,7 @@ class MusicPlaybackService : MediaSessionService() {
                     }
                 )
                 activePreloads.add(writer)
-                Log.i(TAG, "Full-track preload started from byte 0: " + uri)
+                Log.i(TAG, "Full-track preload started from byte 0 for " + trackCacheKey)
                 preloadExecutor.execute {
                     try {
                         runCatching { writer.cache() }

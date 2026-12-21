@@ -311,6 +311,7 @@ private fun MusicHubApp() {
     }
 
     LaunchedEffect(controller) {
+        var lastSnapshotSaveAt = 0L
         while (true) {
             val activePlayer = controller
             if (activePlayer != null) {
@@ -318,13 +319,17 @@ private fun MusicHubApp() {
                 duration = activePlayer.duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET } ?: 0L
                 bufferedPosition = activePlayer.bufferedPosition.coerceAtLeast(0L)
                 isPlaying = activePlayer.isPlaying
-                if (restorationHandled && playbackQueue.isNotEmpty() && queueIndex in playbackQueue.indices &&
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastSnapshotSaveAt >= 3_000L &&
+                    restorationHandled && playbackQueue.isNotEmpty() && queueIndex in playbackQueue.indices &&
                     activePlayer.currentMediaItem?.mediaId == playbackQueue[queueIndex].id
                 ) {
                     savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex, activePlayer.currentPosition, activePlayer.playWhenReady)
+                    lastSnapshotSaveAt = now
                 }
             }
-            delay(3_000)
+            // Update the seek bar frequently; persistence remains throttled to every 3 seconds.
+            delay(100)
         }
     }
 
@@ -440,18 +445,21 @@ private fun MusicHubApp() {
                 // Full-track preloading runs independently against the direct progressive URL.
                 val preloadUrl = audioStream.fallbackUrl
                     ?: audioStream.url.takeIf { audioStream.manifestMimeType == null }
-                val preloadInfo = track.durationSeconds to preloadUrl
+                val preloadInfo = Triple(track.durationSeconds, preloadUrl, track.id)
+                // Prefer the progressive audio URL when available: it is fully cacheable and
+                // shares a stable per-track cache key with the background full-track preload.
+                val playbackUrl = audioStream.fallbackUrl ?: audioStream.url
                 val mediaItemBuilder = MediaItem.Builder()
                     .setMediaId(track.id)
-                    .setUri(audioStream.url)
+                    .setUri(playbackUrl)
                     .setMediaMetadata(metadata)
+                    .setCustomCacheKey(track.id)
                     .setTag(preloadInfo)
-                audioStream.manifestMimeType?.let(mediaItemBuilder::setMimeType)
-                val mediaItem = mediaItemBuilder.build()
-                fallbackMediaItem = audioStream.fallbackUrl?.let { fallbackUrl ->
-                    MediaItem.Builder().setUri(fallbackUrl).setMediaMetadata(metadata)
-                        .setTag(preloadInfo).build()
+                if (playbackUrl == audioStream.url) {
+                    audioStream.manifestMimeType?.let(mediaItemBuilder::setMimeType)
                 }
+                val mediaItem = mediaItemBuilder.build()
+                fallbackMediaItem = null
                 val activeController = controller ?: error("Плеер ещё подключается. Повтори попытку.")
                 // Start immediately; the transition listener resolves and appends the next item
                 // asynchronously while the current song is already playing.
