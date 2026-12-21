@@ -853,7 +853,7 @@ private fun MusicHubApp() {
                                         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                                             Text(item.title, maxLines = 1, color = Color.White, fontWeight = FontWeight.Medium)
                                             Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                color = Color.White)
                                         }
                                         Icon(Icons.Rounded.PlayArrow, contentDescription = "Открыть плейлист")
                                     }
@@ -877,7 +877,7 @@ private fun MusicHubApp() {
                                         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                                             Text(item.title, maxLines = 1, color = Color.White, fontWeight = FontWeight.Medium)
                                             Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                color = Color.White)
                                         }
                                     }
                                 }
@@ -924,7 +924,7 @@ private fun MusicHubApp() {
                                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                                     Text(track.title, maxLines = 1, color = Color.White, fontWeight = FontWeight.SemiBold)
                                     Text(track.artist, maxLines = 1, style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        color = Color.White)
                                 }
                                 val isActiveTrack = playbackQueue.getOrNull(queueIndex)?.id == track.id
                                 if (resolvingTrackId == track.id || (isActiveTrack && isPlaying)) {
@@ -1027,9 +1027,9 @@ private fun MusicHubApp() {
                                         modifier = Modifier.size(46.dp).clip(RoundedCornerShape(8.dp)),
                                         contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                                     Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                                        Text(track.title, maxLines = 1, fontWeight = FontWeight.SemiBold)
+                                        Text(track.title, maxLines = 1, color = Color.White, fontWeight = FontWeight.SemiBold)
                                         Text(track.artist, maxLines = 1, style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            color = Color.White)
                                     }
                                     if (index == queueIndex) Icon(Icons.Rounded.PlayArrow, contentDescription = "Сейчас играет")
                                 }
