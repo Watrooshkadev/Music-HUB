@@ -15,7 +15,8 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 data class ResolvedAudioStream(
     val url: String,
     val manifestMimeType: String? = null,
-    val fallbackUrl: String? = null
+    val fallbackUrl: String? = null,
+    val bitrateKbps: Int = -1
 )
 
 class YouTubeMusicRepository {
@@ -86,9 +87,8 @@ class YouTubeMusicRepository {
         val extractionMs = SystemClock.elapsedRealtime() - startedAt
 
         val playableStreams = extractor.audioStreams.filter { it.isUrl && it.content.isNotBlank() }
-        val directFallback = if (lowDataMode) {
-            // Avoid always choosing the absolute minimum (48 kbps in the supplied logs).
-            // Prefer a modest 96-128 kbps stream; use the best available if none exists.
+        val selectedDirectStream = if (lowDataMode) {
+            // Prefer a modest 96-128 kbps stream in data-saving mode.
             playableStreams
                 .filter { it.averageBitrate in 96..128 }
                 .minByOrNull { it.averageBitrate }
@@ -97,7 +97,9 @@ class YouTubeMusicRepository {
                     .minByOrNull { it.averageBitrate }
         } else {
             playableStreams.maxByOrNull { it.averageBitrate }
-        }?.content?.takeIf(String::isNotBlank)
+        }
+        val directFallback = selectedDirectStream?.content?.takeIf(String::isNotBlank)
+        val selectedBitrateKbps = selectedDirectStream?.averageBitrate?.takeIf { it > 0 }
 
         val hlsUrl = runCatching { extractor.hlsUrl }
             .getOrNull()
@@ -111,7 +113,7 @@ class YouTubeMusicRepository {
             "Resolved in ${extractionMs}ms; directStreams=${playableStreams.size}; " +
                 "HLS=${hlsUrl != null}; DASH=${dashUrl != null}; " +
                 "methods=${playableStreams.groupingBy { it.deliveryMethod }.eachCount()}; " +
-                "fallbackBitrate=${playableStreams.firstOrNull { it.content == directFallback }?.averageBitrate ?: -1}kbps"
+                "fallbackBitrate=${selectedBitrateKbps ?: -1}kbps"
         )
 
         when {
@@ -120,15 +122,18 @@ class YouTubeMusicRepository {
             dashUrl != null -> ResolvedAudioStream(
                 url = dashUrl,
                 manifestMimeType = "application/dash+xml",
-                fallbackUrl = directFallback
+                fallbackUrl = directFallback,
+                bitrateKbps = selectedBitrateKbps ?: -1
             )
             hlsUrl != null -> ResolvedAudioStream(
                 url = hlsUrl,
                 manifestMimeType = "application/x-mpegURL",
-                fallbackUrl = directFallback
+                fallbackUrl = directFallback,
+                bitrateKbps = selectedBitrateKbps ?: -1
             )
             directFallback != null -> ResolvedAudioStream(
-                url = directFallback
+                url = directFallback,
+                bitrateKbps = selectedBitrateKbps ?: -1
             )
             else -> error("YouTube не предоставил совместимый аудиопоток. Попробуй другую композицию или повтори позже.")
         }
