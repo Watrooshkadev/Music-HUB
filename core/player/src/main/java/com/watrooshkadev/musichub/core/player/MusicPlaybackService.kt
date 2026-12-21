@@ -92,18 +92,23 @@ class MusicPlaybackService : MediaSessionService() {
                 val uri = android.net.Uri.parse(preloadUrl)
                 val writer = CacheWriter(
                     cacheDataSourceFactory.createDataSource(),
-                    DataSpec.Builder().setUri(uri).build(),
+                    DataSpec.Builder()
+                        .setUri(uri)
+                        .setPosition(0)
+                        .setLength(C.LENGTH_UNSET)
+                        .setKey(uri.toString())
+                        .build(),
                     null,
                     CacheWriter.ProgressListener { requestLength, bytesCached, _ ->
-                        if (requestLength > 0) {
-                            Log.i(TAG, "Full-track preload: " + bytesCached + "/" + requestLength + " bytes")
-                        }
+                        val total = if (requestLength == C.LENGTH_UNSET) "unknown" else requestLength.toString()
+                        Log.i(TAG, "Full-track preload progress: " + bytesCached + "/" + total + " bytes")
                     }
                 )
                 activePreload = writer
+                Log.i(TAG, "Full-track preload started from byte 0: " + uri)
                 preloadExecutor.execute {
                     runCatching { writer.cache() }
-                        .onSuccess { Log.i(TAG, "Full-track preload completed: " + uri) }
+                        .onSuccess { Log.i(TAG, "Full-track preload completed; entire resource cached: " + uri) }
                         .onFailure { error ->
                             if (error !is java.io.InterruptedIOException) {
                                 Log.w(TAG, "Full-track preload stopped: " + uri, error)
