@@ -441,8 +441,10 @@ private fun MusicHubApp() {
     CompositionLocalProvider(LocalContentColor provides Color.White) {
     Box(
         Modifier.fillMaxSize().background(
-            if (selectedTab == 3) Color(0xFF241608) else Brush.linearGradient(
-                colors = listOf(Color(0xFFFFC247), Color(0xFFE99A20), Color(0xFFFFD36B), Color(0xFFD98212), Color(0xFFFFB52E))
+            Brush.linearGradient(
+                colors = if (selectedTab == 3)
+                    listOf(Color(0xFF241608), Color(0xFF241608))
+                else listOf(Color(0xFFFFC247), Color(0xFFE99A20), Color(0xFFFFD36B), Color(0xFFD98212), Color(0xFFFFB52E))
             )
         )
     ) {
@@ -648,18 +650,24 @@ private fun MusicHubApp() {
                                 startTrack(track, displayedTracks, index)
                             },
                             shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            colors = CardDefaults.cardColors(containerColor = Color(0xB85B350B))
                         ) {
-                            Column(Modifier.fillMaxWidth().padding(9.dp)) {
-                                AsyncImage(model = track.thumbnailUrl, contentDescription = "Обложка ${track.title}",
-                                    modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                            Box(Modifier.fillMaxWidth()) {
+                                AsyncImage(model = track.thumbnailUrl, contentDescription = null,
+                                    modifier = Modifier.matchParentSize().blur(30.dp),
                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                Text(track.title, modifier = Modifier.padding(top = 9.dp),
-                                    fontWeight = FontWeight.SemiBold, maxLines = 2,
-                                    style = MaterialTheme.typography.bodyMedium)
-                                Text(track.artist, modifier = Modifier.padding(top = 3.dp),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                Box(Modifier.matchParentSize().background(Color(0xB83A2108)))
+                                Column(Modifier.fillMaxWidth().padding(9.dp)) {
+                                    AsyncImage(model = track.thumbnailUrl, contentDescription = "Обложка ${track.title}",
+                                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)),
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                    Text(track.title, modifier = Modifier.padding(top = 9.dp),
+                                        color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2,
+                                        style = MaterialTheme.typography.bodyMedium)
+                                    Text(track.artist, modifier = Modifier.padding(top = 3.dp),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.92f), maxLines = 1)
+                                }
                             }
                         }
                     }
