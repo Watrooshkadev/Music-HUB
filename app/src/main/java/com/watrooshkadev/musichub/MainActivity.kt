@@ -333,17 +333,36 @@ private fun MusicHubApp() {
                 currentArtwork = mediaItem?.mediaMetadata?.artworkUri?.toString()
                 val videoId = mediaItem?.mediaId.orEmpty()
                 if (videoId.isNotBlank()) {
-                    playbackQueue = listOf(
-                        YouTubeTrack(
-                            id = videoId,
-                            title = currentTitle,
-                            artist = currentArtist,
-                            durationSeconds = (mediaController?.duration?.coerceAtLeast(0L) ?: 0L) / 1000L,
-                            thumbnailUrl = currentArtwork,
-                            pageUrl = "https://www.youtube.com/watch?v=$videoId"
-                        )
-                    )
-                    queueIndex = 0
+                    val transitionedIndex = playbackQueue.indexOfFirst { it.id == videoId }
+                    if (transitionedIndex >= 0) queueIndex = transitionedIndex
+                    val nextIndex = if (transitionedIndex >= 0) transitionedIndex + 1 else -1
+                    val nextTrack = playbackQueue.getOrNull(nextIndex)
+                    if (nextTrack != null && mediaController != null &&
+                        mediaController.mediaItemCount <= mediaController.currentMediaItemIndex + 1
+                    ) {
+                        scope.launch {
+                            runCatching { repository.resolveAudioStream(nextTrack.pageUrl, lowDataMode = lowDataMode) }
+                                .onSuccess { nextStream ->
+                                    val nextMetadata = MediaMetadata.Builder()
+                                        .setTitle(nextTrack.title)
+                                        .setArtist(nextTrack.artist)
+                                        .setArtworkUri(nextTrack.thumbnailUrl?.let(android.net.Uri::parse))
+                                        .build()
+                                    val nextPreloadUrl = nextStream.fallbackUrl
+                                        ?: nextStream.url.takeIf { nextStream.manifestMimeType == null }
+                                    val nextTag = nextTrack.durationSeconds to nextPreloadUrl
+                                    val builder = MediaItem.Builder()
+                                        .setMediaId(nextTrack.id)
+                                        .setUri(nextStream.url)
+                                        .setMediaMetadata(nextMetadata)
+                                        .setTag(nextTag)
+                                    nextStream.manifestMimeType?.let(builder::setMimeType)
+                                    if (mediaController.mediaItemCount <= mediaController.currentMediaItemIndex + 1) {
+                                        mediaController.addMediaItem(builder.build())
+                                    }
+                                }
+                        }
+                    }
                 }
                 suggestions = emptyList()
                 currentPosition = 0L
@@ -403,7 +422,29 @@ private fun MusicHubApp() {
                         .setTag(preloadInfo).build()
                 }
                 val activeController = controller ?: error("Плеер ещё подключается. Повтори попытку.")
-                activeController.setMediaItem(mediaItem)
+                val playlist = mutableListOf(mediaItem)
+                val nextTrack = queue.getOrNull(index + 1)
+                if (nextTrack != null) {
+                    runCatching { repository.resolveAudioStream(nextTrack.pageUrl, lowDataMode = lowDataMode) }
+                        .onSuccess { nextStream ->
+                            val nextMetadata = MediaMetadata.Builder()
+                                .setTitle(nextTrack.title)
+                                .setArtist(nextTrack.artist)
+                                .setArtworkUri(nextTrack.thumbnailUrl?.let(android.net.Uri::parse))
+                                .build()
+                            val nextPreloadUrl = nextStream.fallbackUrl
+                                ?: nextStream.url.takeIf { nextStream.manifestMimeType == null }
+                            val nextTag = nextTrack.durationSeconds to nextPreloadUrl
+                            val nextBuilder = MediaItem.Builder()
+                                .setMediaId(nextTrack.id)
+                                .setUri(nextStream.url)
+                                .setMediaMetadata(nextMetadata)
+                                .setTag(nextTag)
+                            nextStream.manifestMimeType?.let(nextBuilder::setMimeType)
+                            playlist.add(nextBuilder.build())
+                        }
+                }
+                activeController.setMediaItems(playlist, 0, 0L)
                 activeController.prepare()
                 activeController.play()
                 playbackQueue = queue
