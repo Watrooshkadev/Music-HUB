@@ -1525,10 +1525,10 @@ private fun AmbientMusicBackground() {
         Modifier.fillMaxSize().background(
             Brush.linearGradient(
                 colors = listOf(
-                    Color(0xFF17131D),
-                    Color(0xFF11151D),
-                    Color(0xFF17121A),
-                    Color(0xFF10151B)
+                    Color(0xFF211C29),
+                    Color(0xFF1B2431),
+                    Color(0xFF251D2A),
+                    Color(0xFF1B2730)
                 )
             )
         )
@@ -1553,6 +1553,6 @@ private fun AmbientMusicBackground() {
                 .size(310.dp).background(Color(0xFF8A315D).copy(alpha = 0.34f), CircleShape)
                 .blur(120.dp)
         )
-        Box(Modifier.fillMaxSize().background(Color(0x6610141B)))
+        Box(Modifier.fillMaxSize().background(Color(0x3310141B)))
     }
 }
