@@ -1,15 +1,17 @@
 package com.watrooshkadev.musichub.integrations.youtube
 
+import android.os.SystemClock
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.time.Year
+import java.util.concurrent.atomic.AtomicBoolean
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
-import java.util.concurrent.atomic.AtomicBoolean
 
 class YouTubeMusicRepository {
 
@@ -64,30 +66,54 @@ class YouTubeMusicRepository {
     }
 
     /**
-     * Prefer a modest audio bitrate for mobile networks to reduce startup
-     * delay and buffering on weak connections.
+     * Prefer YouTube's adaptive DASH audio representation. Progressive HTTP
+     * remains a fallback for videos where an adaptive URL is unavailable.
      */
     suspend fun resolveAudioUrl(trackUrl: String, lowDataMode: Boolean = true): String = withContext(Dispatchers.IO) {
         initializeExtractor()
+        val startedAt = SystemClock.elapsedRealtime()
         val extractor = ServiceList.YouTube.getStreamExtractor(trackUrl)
         extractor.fetchPage()
+        val extractionMs = SystemClock.elapsedRealtime() - startedAt
+
         val playableStreams = extractor.audioStreams.filter { it.isUrl && it.content.isNotBlank() }
+        Log.i(
+            TAG,
+            "Stream extraction completed in ${extractionMs}ms; " +
+                "playable=${playableStreams.size}; " +
+                "methods=${playableStreams.groupingBy { it.deliveryMethod }.eachCount()}"
+        )
+
         val selected = if (lowDataMode) {
             playableStreams.sortedWith(
                 compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> {
-                    it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP
+                    it.deliveryMethod == DeliveryMethod.DASH
                 }.thenBy {
-                    if (it.averageBitrate <= 96) 96 - it.averageBitrate else 1000 + it.averageBitrate
+                    when {
+                        it.averageBitrate in 1..96 -> it.averageBitrate
+                        it.averageBitrate > 96 -> 1_000 + it.averageBitrate
+                        else -> 2_000
+                    }
                 }
             ).firstOrNull()
         } else {
             playableStreams.sortedWith(
                 compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> {
-                    it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP
+                    it.deliveryMethod == DeliveryMethod.DASH
                 }.thenByDescending { it.averageBitrate }
             ).firstOrNull()
         }
-        selected?.url?.takeIf(String::isNotBlank)
+
+        selected?.let {
+            val host = runCatching { android.net.Uri.parse(it.content).host }.getOrNull()
+            Log.i(
+                TAG,
+                "Selected audio: method=${it.deliveryMethod}, bitrate=${it.averageBitrate}kbps, " +
+                    "format=${it.format}, host=${host ?: "unknown"}"
+            )
+        }
+
+        selected?.content?.takeIf(String::isNotBlank)
             ?: error("YouTube не предоставил совместимый аудиопоток. Попробуй другую композицию или повтори позже.")
     }
 
@@ -127,6 +153,7 @@ class YouTubeMusicRepository {
     }
 
     private companion object {
+        const val TAG = "MusicHubExtractor"
         val initialized = AtomicBoolean(false)
         val VIDEO_ID = Regex("(?:v=|youtu\\.be/)([A-Za-z0-9_-]{11})")
     }
