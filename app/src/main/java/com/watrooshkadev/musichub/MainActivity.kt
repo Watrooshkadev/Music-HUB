@@ -78,6 +78,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -125,6 +126,7 @@ private fun MusicHubApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repository = remember { YouTubeMusicRepository() }
+    val accountRepository = remember { YouTubeMusicAccountRepository() }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
@@ -135,6 +137,15 @@ private fun MusicHubApp() {
     var suppressedSuggestionQuery by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf(0) }
     var favoriteTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
+    var accountCookie by remember { mutableStateOf("") }
+    var accountVisitorData by remember { mutableStateOf("") }
+    var accountDataSyncId by remember { mutableStateOf("") }
+    var accountDisplayName by remember { mutableStateOf("") }
+    var accountPlaylists by remember { mutableStateOf(emptyList<YouTubeMusicLibraryItem>()) }
+    var accountAlbums by remember { mutableStateOf(emptyList<YouTubeMusicLibraryItem>()) }
+    var accountLoading by remember { mutableStateOf(false) }
+    var accountError by remember { mutableStateOf<String?>(null) }
+    var showGoogleLogin by remember { mutableStateOf(false) }
     var isSearching by remember { mutableStateOf(false) }
     var resolvingTrackId by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("Загружаем музыку…") }
@@ -175,6 +186,30 @@ private fun MusicHubApp() {
             }
             .onFailure { status = it.message ?: "Не удалось загрузить популярное." }
     }
+    LaunchedEffect(Unit) {
+        val prefs = context.getSharedPreferences("youtube_music_account", 0)
+        val savedCookie = prefs.getString("cookie", "").orEmpty()
+        if (savedCookie.isNotBlank()) {
+            accountCookie = savedCookie
+            accountVisitorData = prefs.getString("visitor_data", "").orEmpty()
+            accountDataSyncId = prefs.getString("data_sync_id", "").orEmpty()
+            accountLoading = true
+            runCatching {
+                val name = accountRepository.validateSession(accountCookie, accountVisitorData, accountDataSyncId)
+                val data = accountRepository.loadAccountData(accountCookie, accountVisitorData, accountDataSyncId)
+                name to data
+            }.onSuccess { (name, data) ->
+                accountDisplayName = name
+                accountPlaylists = data.playlists
+                accountAlbums = data.albums
+                favoriteTracks = data.likedTracks
+            }.onFailure {
+                accountError = it.message ?: "Не удалось восстановить сессию YouTube Music."
+            }
+            accountLoading = false
+        }
+    }
+
 
     LaunchedEffect(query) {
         val searchQuery = query.trim()
@@ -546,6 +581,71 @@ private fun MusicHubApp() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 18.dp)
                 )
+                if (selectedTab == 1) {
+                    if (accountCookie.isBlank()) {
+                        Button(
+                            onClick = { showGoogleLogin = true },
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                        ) {
+                            Text("Войти через Google и загрузить библиотеку")
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Google / YouTube Music", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    if (accountDisplayName.isBlank()) "Аккаунт подключён" else accountDisplayName,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        accountLoading = true
+                                        accountError = null
+                                        runCatching {
+                                            accountRepository.loadAccountData(accountCookie, accountVisitorData, accountDataSyncId)
+                                        }.onSuccess { data ->
+                                            accountPlaylists = data.playlists
+                                            accountAlbums = data.albums
+                                            favoriteTracks = data.likedTracks
+                                        }.onFailure {
+                                            accountError = it.message ?: "Не удалось обновить библиотеку."
+                                        }
+                                        accountLoading = false
+                                    }
+                                },
+                                enabled = !accountLoading
+                            ) { Text("Обновить") }
+                            TextButton(onClick = {
+                                context.getSharedPreferences("youtube_music_account", 0).edit().clear().apply()
+                                accountCookie = ""
+                                accountVisitorData = ""
+                                accountDataSyncId = ""
+                                accountDisplayName = ""
+                                accountPlaylists = emptyList()
+                                accountAlbums = emptyList()
+                                favoriteTracks = emptyList()
+                                accountError = null
+                            }) { Text("Выйти") }
+                        }
+                    }
+                    if (accountLoading) {
+                        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text("  Синхронизация библиотеки…", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    accountError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(bottom = 8.dp))
+                    }
+                }
                 if (displayedTracks.isNotEmpty()) {
                     Row(Modifier.fillMaxWidth().padding(bottom = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -563,7 +663,8 @@ private fun MusicHubApp() {
                         }
                     }
                 }
-                if (displayedTracks.isEmpty()) {
+                if (displayedTracks.isEmpty() &&
+                    (selectedTab != 1 || (accountCookie.isBlank() || (accountPlaylists.isEmpty() && accountAlbums.isEmpty())))) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
                             if (selectedTab == 1) "Очередь пока пуста. Найдите музыку на главной."
@@ -577,6 +678,61 @@ private fun MusicHubApp() {
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
                     ) {
+                        if (selectedTab == 1 && accountCookie.isNotBlank()) {
+                            if (accountPlaylists.isNotEmpty()) {
+                                item(key = "account_playlists_header") {
+                                    Text("Плейлисты аккаунта · ${accountPlaylists.size}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
+                                }
+                                items(accountPlaylists, key = { "account_playlist_${it.id}" }) { item ->
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        AsyncImage(model = item.thumbnailUrl, contentDescription = null,
+                                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                            Text(item.title, maxLines = 1, fontWeight = FontWeight.Medium)
+                                            Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                            }
+                            if (accountAlbums.isNotEmpty()) {
+                                item(key = "account_albums_header") {
+                                    Text("Альбомы аккаунта · ${accountAlbums.size}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                                }
+                                items(accountAlbums, key = { "account_album_${it.id}" }) { item ->
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        AsyncImage(model = item.thumbnailUrl, contentDescription = null,
+                                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                            Text(item.title, maxLines = 1, fontWeight = FontWeight.Medium)
+                                            Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (displayedTracks.isEmpty()) {
+                            item(key = "empty_queue") {
+                                Text("Очередь пока пуста. Найдите музыку на главной.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 18.dp))
+                            }
+                        }
                         itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
                             Row(
                                 Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface,
@@ -609,6 +765,35 @@ private fun MusicHubApp() {
                 }
             }
         }
+    }
+
+    if (showGoogleLogin) {
+        YouTubeMusicLoginDialog(
+            onDismiss = { showGoogleLogin = false },
+            onAuthenticated = { cookie, visitorData, dataSyncId ->
+                accountLoading = true
+                accountError = null
+                try {
+                    val displayName = accountRepository.validateSession(cookie, visitorData, dataSyncId)
+                    val data = accountRepository.loadAccountData(cookie, visitorData, dataSyncId)
+                    context.getSharedPreferences("youtube_music_account", 0).edit()
+                        .putString("cookie", cookie)
+                        .putString("visitor_data", visitorData)
+                        .putString("data_sync_id", dataSyncId)
+                        .apply()
+                    accountCookie = cookie
+                    accountVisitorData = visitorData
+                    accountDataSyncId = dataSyncId
+                    accountDisplayName = displayName
+                    accountPlaylists = data.playlists
+                    accountAlbums = data.albums
+                    favoriteTracks = data.likedTracks
+                    showGoogleLogin = false
+                } finally {
+                    accountLoading = false
+                }
+            }
+        )
     }
 
     if (showFullPlayer && currentTitle.isNotBlank()) {
@@ -679,12 +864,29 @@ private fun MusicHubApp() {
                             style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        val activeTrack = playbackQueue.getOrNull(queueIndex)
+                        val activeIsLiked = activeTrack != null && favoriteTracks.any { it.id == activeTrack.id }
                         IconButton(onClick = {
-                            val active = playbackQueue.getOrNull(queueIndex)
-                            if (active != null) favoriteTracks = if (favoriteTracks.any { it.id == active.id }) favoriteTracks.filterNot { it.id == active.id } else favoriteTracks + active
+                            val active = activeTrack ?: return@IconButton
+                            val shouldLike = !activeIsLiked
+                            val previousFavorites = favoriteTracks
+                            favoriteTracks = if (shouldLike) previousFavorites + active else previousFavorites.filterNot { it.id == active.id }
+                            if (accountCookie.isNotBlank()) {
+                                scope.launch {
+                                    runCatching {
+                                        accountRepository.setLiked(
+                                            accountCookie, accountVisitorData, accountDataSyncId, active.id, shouldLike
+                                        )
+                                    }.onFailure {
+                                        favoriteTracks = previousFavorites
+                                        accountError = it.message ?: "Не удалось обновить отметку «Нравится»."
+                                    }
+                                }
+                            }
                         }) {
-                            val active = playbackQueue.getOrNull(queueIndex)
-                            Icon(if (active != null && favoriteTracks.any { it.id == active.id }) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, contentDescription = "В избранное", tint = Color.White)
+                            Icon(if (activeIsLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = if (activeIsLiked) "Убрать отметку «Нравится»" else "Нравится",
+                                tint = if (activeIsLiked) Color(0xFFFF5577) else Color.White)
                         }
                     }
                     Spacer(Modifier.height(10.dp))
