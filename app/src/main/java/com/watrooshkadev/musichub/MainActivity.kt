@@ -316,7 +316,7 @@ private fun MusicHubApp() {
             Column {
             if (currentTitle.isNotBlank()) {
                 Box(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+                    modifier = Modifier.fillMaxWidth().height(104.dp).padding(horizontal = 12.dp, vertical = 8.dp)
                         .clip(RoundedCornerShape(26.dp))
                         .background(Color(0xFF111318))
                         .clickable { showFullPlayer = true }
@@ -598,7 +598,7 @@ private fun MusicHubApp() {
                         Text(currentTitle, style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold, maxLines = 2)
                         Text(currentArtist, style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            color = Color.White, maxLines = 1)
                     }
                     Spacer(Modifier.height(20.dp))
                     val playedFraction = if (duration > 0) (if (isSeeking) seekPosition.toLong() else currentPosition).coerceIn(0L, duration).toFloat() / duration else 0f
