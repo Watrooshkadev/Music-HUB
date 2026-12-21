@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.aspectRatio
@@ -120,8 +121,14 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.decorView.setBackgroundColor(android.graphics.Color.rgb(9, 9, 13))
-        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
+        window.decorView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
         setContent {
             MusicHubTheme {
                 Box(Modifier.fillMaxSize()) {
@@ -1042,8 +1049,14 @@ private fun MusicHubApp() {
     }
 
     if (showFullPlayer && currentTitle.isNotBlank()) {
-        ModalBottomSheet(onDismissRequest = { showFullPlayer = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.Transparent,
-            dragHandle = { Box(modifier = Modifier.padding(vertical = 10.dp).size(width = 42.dp, height = 5.dp).background(Color.White.copy(alpha = 0.65f), RoundedCornerShape(50))) }) {
+        ModalBottomSheet(
+            onDismissRequest = { showFullPlayer = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = Color.Transparent,
+            scrimColor = Color.Transparent,
+            windowInsets = WindowInsets(0, 0, 0, 0),
+            dragHandle = { Box(modifier = Modifier.padding(vertical = 8.dp).size(width = 42.dp, height = 5.dp).background(Color.White.copy(alpha = 0.65f), RoundedCornerShape(50))) }
+        ) {
             BoxWithConstraints(Modifier.fillMaxWidth().fillMaxHeight()) {
                 Box(Modifier.fillMaxSize().background(Color(0xFF09090D)))
                 AsyncImage(
@@ -1070,19 +1083,11 @@ private fun MusicHubApp() {
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
                     listOf(Color(0x55202435), Color(0x7730384B), Color(0xAA11151F), Color(0xDD090B11))
                 )))
-                Column(Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 24.dp, vertical = 10.dp),
+                Column(Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 24.dp).padding(top = 30.dp, bottom = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { showFullPlayer = false }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Закрыть плеер", tint = Color.White)
-                        }
-                        Spacer(Modifier.weight(1f))
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Text("СЕЙЧАС ИГРАЕТ", style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.weight(1f))
-                        IconButton(onClick = { showQueueDialog = true }) {
-                            Icon(Icons.Rounded.QueueMusic, contentDescription = "Очередь воспроизведения", tint = Color.White)
-                        }
                     }
                     Spacer(Modifier.height(18.dp))
                     AsyncImage(model = currentArtwork, contentDescription = "Обложка композиции",
@@ -1120,7 +1125,11 @@ private fun MusicHubApp() {
                         Text(formatDuration((duration - (if (isSeeking) seekPosition.toLong() else currentPosition)).coerceAtLeast(0L) / 1000),
                             style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { showQueueDialog = true }) {
+                            Icon(Icons.Rounded.QueueMusic, contentDescription = "Очередь воспроизведения", tint = Color.White)
+                        }
                         val activeTrack = playbackQueue.getOrNull(queueIndex)
                         val activeIsLiked = activeTrack != null && favoriteTracks.any { it.id == activeTrack.id }
                         IconButton(onClick = {
