@@ -252,12 +252,39 @@ private fun MusicHubApp() {
     }
 
     LaunchedEffect(controller) {
-        while (true) {
-            val player = controller
-            if (player != null) {
+        val player = controller
+        if (player != null) {
+            val item = player.currentMediaItem
+            if (item != null) {
+                currentTitle = item.mediaMetadata.title?.toString().orEmpty()
+                currentArtist = item.mediaMetadata.artist?.toString().orEmpty()
+                currentArtwork = item.mediaMetadata.artworkUri?.toString()
+                isPlaying = player.isPlaying
                 currentPosition = player.currentPosition.coerceAtLeast(0L)
                 duration = player.duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET } ?: 0L
                 bufferedPosition = player.bufferedPosition.coerceAtLeast(0L)
+                val videoId = item.mediaId
+                if (videoId.isNotBlank()) {
+                    val restoredTrack = YouTubeTrack(
+                        id = videoId,
+                        title = currentTitle,
+                        artist = currentArtist,
+                        durationSeconds = duration / 1000L,
+                        thumbnailUrl = currentArtwork,
+                        pageUrl = "https://www.youtube.com/watch?v=$videoId"
+                    )
+                    playbackQueue = listOf(restoredTrack)
+                    queueIndex = 0
+                }
+            }
+        }
+        while (true) {
+            val activePlayer = controller
+            if (activePlayer != null) {
+                currentPosition = activePlayer.currentPosition.coerceAtLeast(0L)
+                duration = activePlayer.duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET } ?: 0L
+                bufferedPosition = activePlayer.bufferedPosition.coerceAtLeast(0L)
+                isPlaying = activePlayer.isPlaying
             }
             delay(500)
         }
@@ -297,6 +324,20 @@ private fun MusicHubApp() {
                 currentTitle = mediaItem?.mediaMetadata?.title?.toString().orEmpty()
                 currentArtist = mediaItem?.mediaMetadata?.artist?.toString().orEmpty()
                 currentArtwork = mediaItem?.mediaMetadata?.artworkUri?.toString()
+                val videoId = mediaItem?.mediaId.orEmpty()
+                if (videoId.isNotBlank()) {
+                    playbackQueue = listOf(
+                        YouTubeTrack(
+                            id = videoId,
+                            title = currentTitle,
+                            artist = currentArtist,
+                            durationSeconds = (mediaController?.duration?.coerceAtLeast(0L) ?: 0L) / 1000L,
+                            thumbnailUrl = currentArtwork,
+                            pageUrl = "https://www.youtube.com/watch?v=$videoId"
+                        )
+                    )
+                    queueIndex = 0
+                }
                 suggestions = emptyList()
                 currentPosition = 0L
             }
@@ -344,6 +385,7 @@ private fun MusicHubApp() {
                     ?: audioStream.url.takeIf { audioStream.manifestMimeType == null }
                 val preloadInfo = track.durationSeconds to preloadUrl
                 val mediaItemBuilder = MediaItem.Builder()
+                    .setMediaId(track.id)
                     .setUri(audioStream.url)
                     .setMediaMetadata(metadata)
                     .setTag(preloadInfo)
@@ -583,7 +625,39 @@ private fun MusicHubApp() {
                 SettingsContent(
                     lowDataMode = lowDataMode,
                     youtubeMusicConnected = accountCookie.isNotBlank(),
-                    onConnectYouTubeMusic = { selectedTab = 1; if (accountCookie.isBlank()) showGoogleLogin = true },
+                    youtubeMusicAccountName = accountDisplayName,
+                    accountLoading = accountLoading,
+                    accountError = accountError,
+                    onConnectYouTubeMusic = { showGoogleLogin = true },
+                    onRefreshYouTubeMusic = {
+                        scope.launch {
+                            accountLoading = true
+                            accountError = null
+                            runCatching {
+                                accountRepository.loadAccountData(accountCookie, accountVisitorData, accountDataSyncId)
+                            }.onSuccess { data ->
+                                accountPlaylists = data.playlists
+                                accountAlbums = data.albums
+                                favoriteTracks = data.likedTracks
+                            }.onFailure {
+                                accountError = it.message ?: "Не удалось обновить библиотеку."
+                            }
+                            accountLoading = false
+                        }
+                    },
+                    onLogoutYouTubeMusic = {
+                        context.getSharedPreferences("youtube_music_account", 0).edit().clear().apply()
+                        accountCookie = ""
+                        accountVisitorData = ""
+                        accountDataSyncId = ""
+                        accountDisplayName = ""
+                        accountPlaylists = emptyList()
+                        accountAlbums = emptyList()
+                        selectedLibraryPlaylist = null
+                        libraryPlaylistTracks = emptyList()
+                        favoriteTracks = emptyList()
+                        accountError = null
+                    },
                     onLowDataModeChange = { enabled ->
                         lowDataMode = enabled
                         context.getSharedPreferences("music_hub_settings", 0).edit()
@@ -636,38 +710,6 @@ private fun MusicHubApp() {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            TextButton(
-                                onClick = {
-                                    scope.launch {
-                                        accountLoading = true
-                                        accountError = null
-                                        runCatching {
-                                            accountRepository.loadAccountData(accountCookie, accountVisitorData, accountDataSyncId)
-                                        }.onSuccess { data ->
-                                            accountPlaylists = data.playlists
-                                            accountAlbums = data.albums
-                                            favoriteTracks = data.likedTracks
-                                        }.onFailure {
-                                            accountError = it.message ?: "Не удалось обновить библиотеку."
-                                        }
-                                        accountLoading = false
-                                    }
-                                },
-                                enabled = !accountLoading
-                            ) { Text("Обновить") }
-                            TextButton(onClick = {
-                                context.getSharedPreferences("youtube_music_account", 0).edit().clear().apply()
-                                accountCookie = ""
-                                accountVisitorData = ""
-                                accountDataSyncId = ""
-                                accountDisplayName = ""
-                                accountPlaylists = emptyList()
-                                accountAlbums = emptyList()
-                                selectedLibraryPlaylist = null
-                                libraryPlaylistTracks = emptyList()
-                                favoriteTracks = emptyList()
-                                accountError = null
-                            }) { Text("Выйти") }
                         }
                     }
                     if (accountLoading) {
@@ -1082,7 +1124,12 @@ private fun MusicHubApp() {
 private fun SettingsContent(
     lowDataMode: Boolean,
     youtubeMusicConnected: Boolean,
+    youtubeMusicAccountName: String,
+    accountLoading: Boolean,
+    accountError: String?,
     onConnectYouTubeMusic: () -> Unit,
+    onRefreshYouTubeMusic: () -> Unit,
+    onLogoutYouTubeMusic: () -> Unit,
     onLowDataModeChange: (Boolean) -> Unit,
     onClearCache: () -> Unit
 ) {
@@ -1104,17 +1151,41 @@ private fun SettingsContent(
             item {
                 Text("МУЗЫКАЛЬНЫЕ СЕРВИСЫ", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    modifier = Modifier.fillMaxWidth().clickable { onConnectYouTubeMusic() }) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.MusicNote, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
-                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text("YouTube Music", fontWeight = FontWeight.SemiBold)
-                            Text(if (youtubeMusicConnected) "Аккаунт подключён" else "Подключить аккаунт Google",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.MusicNote, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                Text("YouTube Music", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    if (youtubeMusicConnected) youtubeMusicAccountName.ifBlank { "Аккаунт подключён" }
+                                    else "Подключить аккаунт Google",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(if (youtubeMusicConnected) "Подключён" else "Не подключён",
+                                color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
                         }
-                        Text(if (youtubeMusicConnected) "Подключён" else "Подключить",
-                            color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                        if (youtubeMusicConnected) {
+                            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = onRefreshYouTubeMusic, enabled = !accountLoading) {
+                                    if (accountLoading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    else Text("Обновить")
+                                }
+                                TextButton(onClick = onLogoutYouTubeMusic, enabled = !accountLoading) {
+                                    Text("Выйти", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        } else {
+                            Button(onClick = onConnectYouTubeMusic, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                                Text("Подключить Google")
+                            }
+                        }
+                        accountError?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                        }
                     }
                 }
             }
