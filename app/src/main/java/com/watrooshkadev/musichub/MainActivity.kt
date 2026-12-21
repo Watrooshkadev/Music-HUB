@@ -6,6 +6,13 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -19,6 +26,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,6 +41,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -360,28 +370,39 @@ private fun MusicHubApp() {
                                 Text(currentArtist.ifBlank { "YouTube Music" }, style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.70f), maxLines = 1)
                             }
-                            IconButton(onClick = { playQueueOffset(-1) }, enabled = queueIndex > 0 && resolvingTrackId == null) {
-                                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Предыдущий трек", tint = Color.White)
-                            }
-                            IconButton(onClick = { if (controller?.isPlaying == true) controller?.pause() else controller?.play() }) {
-                                Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (isPlaying) "Пауза" else "Продолжить",
-                                    tint = Color.White, modifier = Modifier.size(30.dp))
-                            }
-                            IconButton(onClick = { playQueueOffset(1) },
-                                enabled = queueIndex >= 0 && queueIndex < playbackQueue.lastIndex && resolvingTrackId == null) {
-                                Icon(Icons.Rounded.SkipNext, contentDescription = "Следующий трек", tint = Color.White)
-                            }
+                            GlassIconControl(Icons.Rounded.SkipPrevious, "Предыдущий трек",
+                                onClick = { playQueueOffset(-1) }, enabled = queueIndex > 0 && resolvingTrackId == null,
+                                size = 42.dp, iconSize = 23.dp)
+                            GlassIconControl(
+                                if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                if (isPlaying) "Пауза" else "Продолжить",
+                                onClick = { if (controller?.isPlaying == true) controller?.pause() else controller?.play() },
+                                size = 46.dp, iconSize = 29.dp
+                            )
+                            GlassIconControl(Icons.Rounded.SkipNext, "Следующий трек",
+                                onClick = { playQueueOffset(1) },
+                                enabled = queueIndex >= 0 && queueIndex < playbackQueue.lastIndex && resolvingTrackId == null,
+                                size = 42.dp, iconSize = 23.dp)
                         }
                         Spacer(Modifier.height(5.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(formatDuration(currentPosition / 1000), color = Color.White.copy(alpha = 0.72f),
                                 style = MaterialTheme.typography.labelSmall)
                             PlaybackProgressBar(
-                                progress = if (duration > 0L) (currentPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f,
+                                progress = if (duration > 0L) ((if (isSeeking) seekPosition.toLong() else currentPosition).toFloat() / duration).coerceIn(0f, 1f) else 0f,
                                 buffered = if (duration > 0L) (bufferedPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f,
-                                modifier = Modifier.weight(1f).padding(horizontal = 9.dp)
-                            ) { fraction -> if (duration > 0L) controller?.seekTo((duration * fraction).toLong()) }
+                                modifier = Modifier.weight(1f).padding(horizontal = 9.dp),
+                                onSeek = { fraction ->
+                                    if (duration > 0L) {
+                                        seekPosition = duration * fraction
+                                        isSeeking = true
+                                    }
+                                },
+                                onSeekFinished = {
+                                    if (duration > 0L && isSeeking) controller?.seekTo(seekPosition.toLong())
+                                    isSeeking = false
+                                }
+                            )
                             Text(formatDuration((duration - currentPosition).coerceAtLeast(0L) / 1000),
                                 color = Color.White.copy(alpha = 0.72f), style = MaterialTheme.typography.labelSmall)
                         }
@@ -557,9 +578,14 @@ private fun MusicHubApp() {
                                     Text(track.artist, maxLines = 1, style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                IconButton(onClick = { startTrack(track, displayedTracks, index) },
-                                    enabled = resolvingTrackId == null) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Воспроизвести")
+                                val isActiveTrack = playbackQueue.getOrNull(queueIndex)?.id == track.id
+                                if (resolvingTrackId == track.id || (isActiveTrack && isPlaying)) {
+                                    LightFlowIndicator()
+                                } else {
+                                    IconButton(onClick = { startTrack(track, displayedTracks, index) },
+                                        enabled = resolvingTrackId == null) {
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Воспроизвести")
+                                    }
                                 }
                             }
                         }
@@ -621,13 +647,18 @@ private fun MusicHubApp() {
                             progress = playedFraction,
                             buffered = bufferedFraction,
                             modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-                            enabled = duration > 0
-                        ) { fraction ->
-                            if (duration > 0) {
-                                seekPosition = (duration * fraction).toFloat()
-                                controller?.seekTo((duration * fraction).toLong())
+                            enabled = duration > 0,
+                            onSeek = { fraction ->
+                                if (duration > 0) {
+                                    seekPosition = duration * fraction
+                                    isSeeking = true
+                                }
+                            },
+                            onSeekFinished = {
+                                if (duration > 0 && isSeeking) controller?.seekTo(seekPosition.toLong())
+                                isSeeking = false
                             }
-                        }
+                        )
                         Text(formatDuration((duration - (if (isSeeking) seekPosition.toLong() else currentPosition)).coerceAtLeast(0L) / 1000),
                             style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
                     }
@@ -643,25 +674,20 @@ private fun MusicHubApp() {
                     Spacer(Modifier.height(10.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { playQueueOffset(-1) },
-                            enabled = queueIndex > 0 && resolvingTrackId == null, modifier = Modifier.size(58.dp)) {
-                            Icon(Icons.Rounded.SkipPrevious, contentDescription = "Предыдущий трек",
-                                tint = Color.White, modifier = Modifier.size(36.dp))
-                        }
-                        Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.primary) {
-                            IconButton(onClick = { if (controller?.isPlaying == true) controller?.pause() else controller?.play() },
-                                modifier = Modifier.size(76.dp)) {
-                                Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (isPlaying) "Пауза" else "Продолжить",
-                                    tint = Color.White, modifier = Modifier.size(42.dp))
-                            }
-                        }
-                        IconButton(onClick = { playQueueOffset(1) },
+                        GlassIconControl(Icons.Rounded.SkipPrevious, "Предыдущий трек",
+                            onClick = { playQueueOffset(-1) },
+                            enabled = queueIndex > 0 && resolvingTrackId == null,
+                            size = 62.dp, iconSize = 34.dp)
+                        GlassIconControl(
+                            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            if (isPlaying) "Пауза" else "Продолжить",
+                            onClick = { if (controller?.isPlaying == true) controller?.pause() else controller?.play() },
+                            size = 78.dp, iconSize = 44.dp
+                        )
+                        GlassIconControl(Icons.Rounded.SkipNext, "Следующий трек",
+                            onClick = { playQueueOffset(1) },
                             enabled = queueIndex >= 0 && queueIndex < playbackQueue.lastIndex && resolvingTrackId == null,
-                            modifier = Modifier.size(58.dp)) {
-                            Icon(Icons.Rounded.SkipNext, contentDescription = "Следующий трек",
-                                tint = Color.White, modifier = Modifier.size(36.dp))
-                        }
+                            size = 62.dp, iconSize = 34.dp)
                     }
                     Spacer(Modifier.weight(1f))
                     Text("Очередь · ${if (queueIndex >= 0) queueIndex + 1 else 0} / ${playbackQueue.size}",
@@ -676,25 +702,104 @@ private fun MusicHubApp() {
 
 
 @androidx.compose.runtime.Composable
+private fun GlassIconControl(
+    image: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    size: androidx.compose.ui.unit.Dp = 54.dp,
+    iconSize: androidx.compose.ui.unit.Dp = 28.dp
+) {
+    Box(Modifier.size(size)) {
+        Box(
+            Modifier.fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        listOf(Color.White.copy(alpha = 0.34f), Color(0xFF8AB8FF).copy(alpha = 0.10f), Color.Transparent)
+                    ),
+                    CircleShape
+                )
+                .blur(12.dp)
+        )
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            shape = CircleShape,
+            color = Color.White.copy(alpha = 0.12f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+            shadowElevation = 7.dp
+        ) {
+            IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxSize()) {
+                Icon(
+                    image,
+                    contentDescription = contentDescription,
+                    tint = if (enabled) Color.White else Color.White.copy(alpha = 0.38f),
+                    modifier = Modifier.size(iconSize)
+                )
+            }
+        }
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun LightFlowIndicator() {
+    val transition = rememberInfiniteTransition(label = "track-light-flow")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1050), repeatMode = RepeatMode.Restart),
+        label = "track-light-phase"
+    )
+    Canvas(Modifier.size(width = 42.dp, height = 26.dp).blur(5.dp)) {
+        val centerY = size.height / 2f
+        val streakWidth = size.width * 0.34f
+        val startX = phase * (size.width + streakWidth) - streakWidth
+        drawLine(
+            color = Color.White.copy(alpha = 0.18f),
+            start = Offset(2.dp.toPx(), centerY),
+            end = Offset(size.width - 2.dp.toPx(), centerY),
+            strokeWidth = 2.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            brush = Brush.linearGradient(
+                colors = listOf(Color.Transparent, Color(0xFF8CCBFF), Color.White, Color(0xFFB7A2FF), Color.Transparent),
+                start = Offset(startX, centerY),
+                end = Offset(startX + streakWidth, centerY)
+            ),
+            start = Offset(startX, centerY),
+            end = Offset(startX + streakWidth, centerY),
+            strokeWidth = 5.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@androidx.compose.runtime.Composable
 private fun PlaybackProgressBar(
     progress: Float,
     buffered: Float,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    onSeek: (Float) -> Unit
+    onSeek: (Float) -> Unit,
+    onSeekFinished: () -> Unit = {}
 ) {
     val played = progress.coerceIn(0f, 1f)
     val loaded = buffered.coerceIn(played, 1f)
+    val animatedPlayed by animateFloatAsState(played, tween(180), label = "played-progress")
+    val animatedLoaded by animateFloatAsState(loaded, tween(220), label = "buffered-progress")
     Canvas(
         modifier = modifier.height(24.dp)
             .pointerInput(enabled) {
                 if (enabled) detectTapGestures { offset ->
                     onSeek((offset.x / size.width).coerceIn(0f, 1f))
+                    onSeekFinished()
                 }
             }
             .pointerInput(enabled) {
                 if (enabled) detectDragGestures(
                     onDragStart = { offset -> onSeek((offset.x / size.width).coerceIn(0f, 1f)) },
+                    onDragEnd = onSeekFinished,
+                    onDragCancel = onSeekFinished,
                     onDrag = { change, _ ->
                         onSeek((change.position.x / size.width).coerceIn(0f, 1f))
                     }
@@ -712,19 +817,19 @@ private fun PlaybackProgressBar(
         drawRoundRect(
             color = Color.White.copy(alpha = 0.48f),
             topLeft = Offset(0f, top),
-            size = Size(size.width * loaded, thickness),
+            size = Size(size.width * animatedLoaded, thickness),
             cornerRadius = CornerRadius(thickness / 2f)
         )
         drawRoundRect(
             color = Color.White,
             topLeft = Offset(0f, top),
-            size = Size(size.width * played, thickness),
+            size = Size(size.width * animatedPlayed, thickness),
             cornerRadius = CornerRadius(thickness / 2f)
         )
         drawCircle(
             color = Color.White,
             radius = 5.dp.toPx(),
-            center = Offset(size.width * played, size.height / 2f)
+            center = Offset(size.width * animatedPlayed, size.height / 2f)
         )
     }
 }
