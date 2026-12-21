@@ -123,7 +123,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.decorView.setBackgroundColor(android.graphics.Color.rgb(9, 9, 13))
+        window.decorView.setBackgroundColor(android.graphics.Color.rgb(17, 20, 24))
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
         setContent { MusicHubTheme { MusicHubApp() } }
     }
@@ -440,30 +440,8 @@ private fun MusicHubApp() {
 
     CompositionLocalProvider(LocalContentColor provides Color.White) {
     Box(
-        Modifier.fillMaxSize().background(
-            Brush.linearGradient(
-                colors = if (selectedTab == 3)
-                    listOf(Color(0xFF241608), Color(0xFF241608))
-                else listOf(Color(0xFFFFC247), Color(0xFFE99A20), Color(0xFFFFD36B), Color(0xFFD98212), Color(0xFFFFB52E))
-            )
-        )
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
     ) {
-        if (selectedTab != 3) {
-            Box(Modifier.fillMaxSize()) {
-                Box(
-                    Modifier.offset(x = (-175).dp, y = 35.dp).size(560.dp)
-                        .blur(245.dp).background(Color(0xFFFFE08A).copy(alpha = 0.88f), CircleShape)
-                )
-                Box(
-                    Modifier.align(Alignment.BottomEnd).offset(x = 145.dp, y = 105.dp).size(600.dp)
-                        .blur(260.dp).background(Color(0xFFFFA928).copy(alpha = 0.82f), CircleShape)
-                )
-                Box(
-                    Modifier.align(Alignment.CenterEnd).offset(x = 125.dp, y = (-145).dp).size(500.dp)
-                        .blur(250.dp).background(Color(0xFFFFE6A3).copy(alpha = 0.78f), CircleShape)
-                )
-            }
-        }
         Scaffold(
         containerColor = Color.Transparent,
         bottomBar = {
