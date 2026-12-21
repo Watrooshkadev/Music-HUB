@@ -52,6 +52,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Home
@@ -444,6 +448,67 @@ private fun MusicHubApp() {
         }
     }
 
+    fun refreshUpcomingQueue() {
+        val activeController = controller ?: return
+        val currentIndex = activeController.currentMediaItemIndex
+        if (currentIndex < 0) return
+        if (activeController.mediaItemCount > currentIndex + 1) {
+            activeController.removeMediaItems(currentIndex + 1, activeController.mediaItemCount)
+        }
+        val nextTrack = playbackQueue.getOrNull(queueIndex + 1) ?: return
+        scope.launch {
+            runCatching { repository.resolveAudioStream(nextTrack.pageUrl, lowDataMode = lowDataMode) }
+                .onSuccess { stream ->
+                    if (playbackQueue.getOrNull(queueIndex + 1)?.id != nextTrack.id) return@onSuccess
+                    val metadata = MediaMetadata.Builder()
+                        .setTitle(nextTrack.title)
+                        .setArtist(nextTrack.artist)
+                        .setArtworkUri(nextTrack.thumbnailUrl?.let(android.net.Uri::parse))
+                        .build()
+                    val preloadUrl = stream.fallbackUrl ?: stream.url.takeIf { stream.manifestMimeType == null }
+                    val builder = MediaItem.Builder()
+                        .setMediaId(nextTrack.id)
+                        .setUri(stream.url)
+                        .setMediaMetadata(metadata)
+                        .setTag(nextTrack.durationSeconds to preloadUrl)
+                    stream.manifestMimeType?.let(builder::setMimeType)
+                    if (activeController.currentMediaItemIndex == currentIndex &&
+                        activeController.mediaItemCount <= currentIndex + 1
+                    ) activeController.addMediaItem(builder.build())
+                }
+        }
+    }
+
+    fun addTrackToQueue(track: YouTubeTrack) {
+        if (playbackQueue.any { it.id == track.id }) {
+            Toast.makeText(context, "Композиция уже в очереди", Toast.LENGTH_SHORT).show()
+            return
+        }
+        playbackQueue = playbackQueue + track
+        if (queueIndex >= 0) refreshUpcomingQueue()
+        Toast.makeText(context, "Добавлено в очередь", Toast.LENGTH_SHORT).show()
+    }
+
+    fun moveQueueTrack(from: Int, to: Int) {
+        if (from <= queueIndex || to <= queueIndex || from !in playbackQueue.indices || to !in playbackQueue.indices) return
+        val updated = playbackQueue.toMutableList()
+        val moved = updated.removeAt(from)
+        updated.add(to, moved)
+        playbackQueue = updated
+        refreshUpcomingQueue()
+    }
+
+    fun removeQueueTrack(index: Int) {
+        if (index <= queueIndex || index !in playbackQueue.indices) return
+        playbackQueue = playbackQueue.toMutableList().also { it.removeAt(index) }
+        refreshUpcomingQueue()
+    }
+
+    fun clearUpcomingQueue() {
+        playbackQueue = playbackQueue.take((queueIndex + 1).coerceAtLeast(0))
+        refreshUpcomingQueue()
+    }
+
     fun playQueueOffset(offset: Int) {
         val nextIndex = queueIndex + offset
         val nextTrack = playbackQueue.getOrNull(nextIndex) ?: return
@@ -693,6 +758,10 @@ private fun MusicHubApp() {
                                 Text(track.artist, modifier = Modifier.padding(top = 3.dp),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White, maxLines = 1)
+                                TextButton(onClick = { addTrackToQueue(track) },
+                                    modifier = Modifier.padding(top = 2.dp)) {
+                                    Text("＋ В очередь")
+                                }
                             }
                         }
                     }
@@ -1020,6 +1089,11 @@ private fun MusicHubApp() {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        if (playbackQueue.size > queueIndex + 1) {
+                            IconButton(onClick = { clearUpcomingQueue() }) {
+                                Icon(Icons.Rounded.Clear, contentDescription = "Очистить очередь")
+                            }
+                        }
                         IconButton(onClick = { showQueueDialog = false }) {
                             Icon(Icons.Rounded.Close, contentDescription = "Закрыть")
                         }
@@ -1051,7 +1125,22 @@ private fun MusicHubApp() {
                                         Text(track.artist, maxLines = 1, style = MaterialTheme.typography.bodySmall,
                                             color = Color.White)
                                     }
-                                    if (index == queueIndex) Icon(Icons.Rounded.PlayArrow, contentDescription = "Сейчас играет")
+                                    if (index == queueIndex) {
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Сейчас играет")
+                                    } else if (index > queueIndex) {
+                                        IconButton(onClick = { moveQueueTrack(index, index - 1) },
+                                            enabled = index > queueIndex + 1) {
+                                            Icon(Icons.Rounded.ArrowUpward, contentDescription = "Переместить выше")
+                                        }
+                                        IconButton(onClick = { moveQueueTrack(index, index + 1) },
+                                            enabled = index < playbackQueue.lastIndex) {
+                                            Icon(Icons.Rounded.ArrowDownward, contentDescription = "Переместить ниже")
+                                        }
+                                        IconButton(onClick = { removeQueueTrack(index) }) {
+                                            Icon(Icons.Rounded.Delete, contentDescription = "Удалить из очереди",
+                                                tint = MaterialTheme.colorScheme.error)
+                                        }
+                                    }
                                 }
                             }
                         }
