@@ -1,7 +1,10 @@
 package com.watrooshkadev.musichub.integrations.youtube
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import java.time.Year
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
@@ -31,9 +34,23 @@ class YouTubeMusicRepository {
      */
     suspend fun getTrendingMusic(): List<YouTubeTrack> = withContext(Dispatchers.IO) {
         initializeExtractor()
-        val extractor = ServiceList.YouTube.kioskList.getExtractorById("trending_music", null)
-        extractor.fetchPage()
-        extractor.initialPage.items.toTracks()
+        val chartTracks = runCatching {
+            val extractor = ServiceList.YouTube.kioskList.getExtractorById("trending_music", null)
+            extractor.fetchPage()
+            extractor.initialPage.items.toTracks()
+        }.getOrDefault(emptyList())
+
+        if (chartTracks.size >= 8) return@withContext chartTracks.take(30)
+
+        // YouTube periodically changes or disables public kiosk feeds.
+        // Fall back to music-chart searches so Home is not left empty.
+        val year = Year.now().value
+        val fallbackTracks = coroutineScope {
+            listOf("top songs $year", "global hit songs $year")
+                .map { term -> async(Dispatchers.IO) { runCatching { searchSongs(term) }.getOrDefault(emptyList()) } }
+                .flatMap { it.await() }
+        }
+        (chartTracks + fallbackTracks).distinctBy { it.id }.take(30)
     }
 
     suspend fun getSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
@@ -86,7 +103,12 @@ class YouTubeMusicRepository {
                         title = item.name,
                         artist = item.uploaderName.orEmpty().ifBlank { "YouTube Music" },
                         durationSeconds = item.duration,
-                        thumbnailUrl = item.thumbnails.lastOrNull()?.url,
+                        thumbnailUrl = item.thumbnails
+                            .maxByOrNull { image ->
+                                val width = image.width.coerceAtLeast(0)
+                                val height = image.height.coerceAtLeast(0)
+                                width.toLong() * height.toLong()
+                            }?.url ?: item.thumbnails.lastOrNull()?.url,
                         pageUrl = url
                     )
                 }.getOrNull()
