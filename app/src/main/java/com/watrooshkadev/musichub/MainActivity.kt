@@ -605,6 +605,20 @@ private fun MusicHubApp() {
                     shape = RoundedCornerShape(16.dp),
                     label = { Text("Трек, исполнитель или альбом") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = {
+                                query = ""
+                                suppressedSuggestionQuery = null
+                                suggestions = emptyList()
+                                results = emptyList()
+                                keyboard?.hide()
+                                focusManager.clearFocus()
+                            }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Очистить поиск")
+                            }
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { performSearch() })
                 )
