@@ -151,12 +151,21 @@ class YouTubeMusicRepository {
                                 val width = image.width.coerceAtLeast(0)
                                 val height = image.height.coerceAtLeast(0)
                                 width.toLong() * height.toLong()
-                            }?.url ?: item.thumbnails.lastOrNull()?.url,
+                            }?.url?.let(::upgradeThumbnailUrl)
+                            ?: item.thumbnails.lastOrNull()?.url?.let(::upgradeThumbnailUrl),
                         pageUrl = url
                     )
                 }.getOrNull()
             }
             .distinctBy { it.id }
+
+    /**
+     * YouTube Music often returns thumbnail URLs with tiny size hints (e.g. 120x120).
+     * Keep the original image host/path, but request a larger rendition where supported.
+     */
+    private fun upgradeThumbnailUrl(url: String): String =
+        url.replace(Regex("=w\\d+-h\\d+"), "=w800-h800")
+            .replace(Regex("=s\\d+"), "=s800")
 
     private fun initializeExtractor() {
         if (initialized.compareAndSet(false, true)) {
