@@ -65,6 +65,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -110,6 +111,7 @@ private fun MusicHubApp() {
     var duration by remember { mutableStateOf(0L) }
     var seekPosition by remember { mutableStateOf(0f) }
     var isSeeking by remember { mutableStateOf(false) }
+    var fallbackMediaItem by remember { mutableStateOf<MediaItem?>(null) }
 
     val controllerFuture = remember(context) {
         val token = SessionToken(context, ComponentName(context, MusicPlaybackService::class.java))
@@ -188,7 +190,17 @@ private fun MusicHubApp() {
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 Log.e("MusicHubPlayer", "Playback failed: code=${error.errorCodeName}, message=${error.message}", error)
-                status = "Ошибка воспроизведения (${error.errorCodeName}): ${error.message ?: "нет ответа сервера"}"
+                val fallback = fallbackMediaItem
+                if (fallback != null && mediaController != null) {
+                    fallbackMediaItem = null
+                    Log.w("MusicHubPlayer", "DASH playback failed; retrying with direct audio URL")
+                    status = "Переключаемся на резервный аудиопоток…"
+                    mediaController.setMediaItem(fallback)
+                    mediaController.prepare()
+                    mediaController.play()
+                } else {
+                    status = "Ошибка воспроизведения (${error.errorCodeName}): ${error.message ?: "нет ответа сервера"}"
+                }
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 currentTitle = mediaItem?.mediaMetadata?.title?.toString().orEmpty()
@@ -225,13 +237,22 @@ private fun MusicHubApp() {
             resolvingTrackId = track.id
             status = "Получаем аудиопоток: ${track.title}"
             try {
-                val audioUrl = repository.resolveAudioUrl(track.pageUrl, lowDataMode = true)
+                val audioStream = repository.resolveAudioStream(track.pageUrl, lowDataMode = true)
                 val metadata = MediaMetadata.Builder()
                     .setTitle(track.title)
                     .setArtist(track.artist)
                     .setArtworkUri(track.thumbnailUrl?.let(android.net.Uri::parse))
                     .build()
-                val mediaItem = MediaItem.Builder().setUri(audioUrl).setMediaMetadata(metadata).build()
+                val mediaItemBuilder = MediaItem.Builder()
+                    .setUri(audioStream.url)
+                    .setMediaMetadata(metadata)
+                if (audioStream.isDashManifest) {
+                    mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
+                }
+                val mediaItem = mediaItemBuilder.build()
+                fallbackMediaItem = audioStream.fallbackUrl?.let { fallbackUrl ->
+                    MediaItem.Builder().setUri(fallbackUrl).setMediaMetadata(metadata).build()
+                }
                 val activeController = controller ?: error("Плеер ещё подключается. Повтори попытку.")
                 activeController.setMediaItem(mediaItem)
                 activeController.prepare()
