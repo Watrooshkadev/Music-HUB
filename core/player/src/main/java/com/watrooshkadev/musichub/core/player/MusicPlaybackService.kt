@@ -1,7 +1,10 @@
 package com.watrooshkadev.musichub.core.player
 
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
@@ -17,15 +20,22 @@ class MusicPlaybackService : MediaSessionService() {
         // interrupt playback. Startup buffer is also increased slightly.
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                15_000,
+                25_000,
                 90_000,
-                1_200,
-                4_000
+                3_000,
+                6_000
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
+        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("Music HUB/0.3.0 (Android)")
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(45_000)
+            .setAllowCrossProtocolRedirects(true)
+
         player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
             .setLoadControl(loadControl)
             .setHandleAudioBecomingNoisy(true)
             .build()
