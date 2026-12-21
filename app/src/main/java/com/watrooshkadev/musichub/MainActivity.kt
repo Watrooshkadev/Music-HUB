@@ -109,6 +109,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import coil.compose.AsyncImage
+import coil.imageLoader
 import com.watrooshkadev.musichub.core.player.MusicPlaybackService
 import com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicRepository
 import com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack
@@ -581,6 +582,8 @@ private fun MusicHubApp() {
             } else if (selectedTab == 3) {
                 SettingsContent(
                     lowDataMode = lowDataMode,
+                    youtubeMusicConnected = accountCookie.isNotBlank(),
+                    onConnectYouTubeMusic = { selectedTab = 1; if (accountCookie.isBlank()) showGoogleLogin = true },
                     onLowDataModeChange = { enabled ->
                         lowDataMode = enabled
                         context.getSharedPreferences("music_hub_settings", 0).edit()
@@ -1073,6 +1076,106 @@ private fun MusicHubApp() {
     }
 }
 
+
+
+@androidx.compose.runtime.Composable
+private fun SettingsContent(
+    lowDataMode: Boolean,
+    youtubeMusicConnected: Boolean,
+    onConnectYouTubeMusic: () -> Unit,
+    onLowDataModeChange: (Boolean) -> Unit,
+    onClearCache: () -> Unit
+) {
+    val context = LocalContext.current
+    val services = listOf(
+        "Spotify" to "Музыка и плейлисты",
+        "Яндекс Музыка" to "Музыка, Моя волна и коллекция",
+        "VK Музыка" to "Треки и плейлисты",
+        "Apple Music" to "Музыкальная библиотека",
+        "Deezer" to "Музыка и рекомендации",
+        "SoundCloud" to "Независимая музыка и миксы"
+    )
+    Column(Modifier.fillMaxSize().padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("НАСТРОЙКИ", color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        Text("Настройки приложения", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
+            item {
+                Text("МУЗЫКАЛЬНЫЕ СЕРВИСЫ", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth().clickable { onConnectYouTubeMusic() }) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.MusicNote, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            Text("YouTube Music", fontWeight = FontWeight.SemiBold)
+                            Text(if (youtubeMusicConnected) "Аккаунт подключён" else "Подключить аккаунт Google",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(if (youtubeMusicConnected) "Подключён" else "Подключить",
+                            color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+            items(services) { service ->
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        Toast.makeText(context, service.first + " появится в будущих обновлениях", Toast.LENGTH_SHORT).show()
+                    }) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.MusicNote, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(26.dp))
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            Text(service.first, fontWeight = FontWeight.Medium)
+                            Text(service.second, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text("Скоро", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+            item {
+                Text("ВОСПРОИЗВЕДЕНИЕ", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Экономия трафика", fontWeight = FontWeight.SemiBold)
+                            Text("Использовать более экономный режим получения аудио",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = lowDataMode, onCheckedChange = onLowDataModeChange)
+                    }
+                }
+            }
+            item {
+                Text("ХРАНИЛИЩЕ", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Кэш обложек", fontWeight = FontWeight.SemiBold)
+                            Text("Удалить сохранённые изображения и освободить место",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(onClick = onClearCache) { Text("Очистить") }
+                    }
+                }
+            }
+            item {
+                Text("О ПРИЛОЖЕНИИ", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                        Text("Music HUB", fontWeight = FontWeight.SemiBold)
+                        Text("Версия 1.0 · Музыка без границ",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
 
 @androidx.compose.runtime.Composable
 private fun GlassIconControl(
