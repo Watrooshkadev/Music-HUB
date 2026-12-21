@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -383,6 +384,35 @@ private fun MusicHubApp() {
             )
 
             val displayedTracks = if (query.trim().length >= 2) results else popularTracks
+
+            if (displayedTracks.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = { startTrack(displayedTracks.first(), displayedTracks, 0) },
+                        enabled = resolvingTrackId == null,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                        Text("  Слушать всё")
+                    }
+                    Button(
+                        onClick = {
+                            val shuffled = displayedTracks.shuffled()
+                            startTrack(shuffled.first(), shuffled, 0)
+                        },
+                        enabled = resolvingTrackId == null,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Shuffle, contentDescription = null)
+                        Text("  Перемешать")
+                    }
+                }
+            }
 
             LazyColumn(
                 modifier = Modifier.weight(1f),
