@@ -8,6 +8,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cronet.CronetDataSource
 import androidx.media3.datasource.cronet.CronetUtil
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -27,13 +28,13 @@ class MusicPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
 
-        // Allow up to two minutes of media to be buffered for unstable networks.
+        // Larger rebuffer reserve for long recordings and unstable mobile networks.
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                25_000,
-                120_000,
-                3_000,
-                6_000
+                60_000,
+                240_000,
+                5_000,
+                15_000
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
@@ -52,12 +53,14 @@ class MusicPlaybackService : MediaSessionService() {
 
         val exoPlayer = ExoPlayer.Builder(this)
             .setTrackSelector(trackSelector)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(dataSourceFactory)
+                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
+            )
             .setLoadControl(loadControl)
             .setHandleAudioBecomingNoisy(true)
             .build()
 
-        // Detailed load/bandwidth/state events are written to Logcat under Media3.
         exoPlayer.addAnalyticsListener(EventLogger())
         player = exoPlayer
         mediaSession = MediaSession.Builder(this, exoPlayer).build()
@@ -72,15 +75,19 @@ class MusicPlaybackService : MediaSessionService() {
 
         if (engine != null) {
             cronetEngine = engine
-            Log.i(TAG, "Network stack: Cronet (Google Play services provider)")
+            Log.i(TAG, "Network stack: Cronet; readTimeout=90000ms; readBuffer=128KiB")
             return CronetDataSource.Factory(engine, cronetExecutor)
+                .setUserAgent(USER_AGENT)
+                .setConnectionTimeoutMs(15_000)
+                .setReadTimeoutMs(90_000)
+                .setReadBufferSize(128 * 1024)
         }
 
         Log.i(TAG, "Network stack: DefaultHttpDataSource fallback")
         return DefaultHttpDataSource.Factory()
             .setUserAgent(USER_AGENT)
             .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(45_000)
+            .setReadTimeoutMs(90_000)
             .setAllowCrossProtocolRedirects(true)
     }
 
@@ -98,8 +105,8 @@ class MusicPlaybackService : MediaSessionService() {
 
     private companion object {
         const val TAG = "MusicHubNetwork"
-        const val USER_AGENT = "Music HUB/0.3.0 (Android)"
-        val cronetExecutor = Executors.newSingleThreadExecutor { runnable ->
+        const val USER_AGENT = "Music HUB/0.3.2 (Android)"
+        val cronetExecutor = Executors.newFixedThreadPool(4) { runnable ->
             Thread(runnable, "MusicHub-Cronet").apply { isDaemon = true }
         }
     }
