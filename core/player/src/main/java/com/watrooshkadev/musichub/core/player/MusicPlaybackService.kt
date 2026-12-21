@@ -88,7 +88,7 @@ class MusicPlaybackService : MediaSessionService() {
                 val preloadInfo = mediaItem?.localConfiguration?.tag as? Pair<*, *> ?: return
                 val durationSeconds = preloadInfo.first as? Long ?: return
                 val preloadUrl = preloadInfo.second as? String ?: return
-                if (durationSeconds !in 1..1800 || preloadUrl.isBlank()) return
+                if (durationSeconds !in 1L..1800L || preloadUrl.isBlank()) return
                 val uri = android.net.Uri.parse(preloadUrl)
                 val writer = CacheWriter(
                     cacheDataSourceFactory.createDataSource(),
@@ -100,7 +100,7 @@ class MusicPlaybackService : MediaSessionService() {
                         .build(),
                     null,
                     CacheWriter.ProgressListener { requestLength, bytesCached, _ ->
-                        val total = if (requestLength == C.LENGTH_UNSET) "unknown" else requestLength.toString()
+                        val total = if (requestLength == C.LENGTH_UNSET.toLong()) "unknown" else requestLength.toString()
                         Log.i(TAG, "Full-track preload progress: " + bytesCached + "/" + total + " bytes")
                     }
                 )
