@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -66,6 +67,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -143,6 +145,10 @@ private fun MusicHubApp() {
     var accountDisplayName by remember { mutableStateOf("") }
     var accountPlaylists by remember { mutableStateOf(emptyList<YouTubeMusicLibraryItem>()) }
     var accountAlbums by remember { mutableStateOf(emptyList<YouTubeMusicLibraryItem>()) }
+    var selectedLibraryPlaylist by remember { mutableStateOf<YouTubeMusicLibraryItem?>(null) }
+    var libraryPlaylistTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
+    var libraryPlaylistLoading by remember { mutableStateOf(false) }
+    var showQueueDialog by remember { mutableStateOf(false) }
     var accountLoading by remember { mutableStateOf(false) }
     var accountError by remember { mutableStateOf<String?>(null) }
     var showGoogleLogin by remember { mutableStateOf(false) }
@@ -363,7 +369,8 @@ private fun MusicHubApp() {
         startTrack(nextTrack, playbackQueue, nextIndex)
     }
 
-    BackHandler(showFullPlayer) { showFullPlayer = false }
+    BackHandler(showQueueDialog) { showQueueDialog = false }
+    BackHandler(showFullPlayer && !showQueueDialog) { showFullPlayer = false }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -469,7 +476,7 @@ private fun MusicHubApp() {
         }
     ) { padding ->
         val displayedTracks = when (selectedTab) {
-            1 -> playbackQueue
+            1 -> libraryPlaylistTracks
             2 -> favoriteTracks
             else -> if (query.trim().length >= 2) results else popularTracks
         }
@@ -575,7 +582,7 @@ private fun MusicHubApp() {
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
                 Text(
-                    if (selectedTab == 1) "${playbackQueue.size} треков в очереди воспроизведения"
+                    if (selectedTab == 1) "${accountPlaylists.size} плейлистов · ${accountAlbums.size} альбомов"
                     else "${favoriteTracks.size} сохранённых композиций",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -629,6 +636,8 @@ private fun MusicHubApp() {
                                 accountDisplayName = ""
                                 accountPlaylists = emptyList()
                                 accountAlbums = emptyList()
+                                selectedLibraryPlaylist = null
+                                libraryPlaylistTracks = emptyList()
                                 favoriteTracks = emptyList()
                                 accountError = null
                             }) { Text("Выйти") }
@@ -667,7 +676,7 @@ private fun MusicHubApp() {
                     (selectedTab != 1 || (accountCookie.isBlank() || (accountPlaylists.isEmpty() && accountAlbums.isEmpty())))) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
-                            if (selectedTab == 1) "Очередь пока пуста. Найдите музыку на главной."
+                            if (selectedTab == 1) "Войдите в YouTube Music, чтобы загрузить свои плейлисты."
                             else "Здесь появятся треки, добавленные в избранное.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -688,17 +697,39 @@ private fun MusicHubApp() {
                                 }
                                 items(accountPlaylists, key = { "account_playlist_${it.id}" }) { item ->
                                     Row(
-                                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                        Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                            .background(
+                                                if (selectedLibraryPlaylist?.id == item.id) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
+                                                RoundedCornerShape(14.dp)
+                                            )
+                                            .clickable(enabled = !libraryPlaylistLoading) {
+                                                selectedLibraryPlaylist = item
+                                                libraryPlaylistTracks = emptyList()
+                                                scope.launch {
+                                                    libraryPlaylistLoading = true
+                                                    accountError = null
+                                                    runCatching {
+                                                        accountRepository.loadPlaylistTracks(item.id, accountCookie, accountVisitorData, accountDataSyncId)
+                                                    }.onSuccess { tracks ->
+                                                        libraryPlaylistTracks = tracks
+                                                        if (tracks.isEmpty()) accountError = "В плейлисте «${item.title}» не удалось найти композиции."
+                                                    }.onFailure { error ->
+                                                        accountError = error.message ?: "Не удалось загрузить плейлист."
+                                                    }
+                                                    libraryPlaylistLoading = false
+                                                }
+                                            }.padding(8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         AsyncImage(model = item.thumbnailUrl, contentDescription = null,
-                                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
+                                            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(9.dp)),
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                                         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                                             Text(item.title, maxLines = 1, fontWeight = FontWeight.Medium)
                                             Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Открыть плейлист")
                                     }
                                 }
                             }
@@ -726,9 +757,28 @@ private fun MusicHubApp() {
                                 }
                             }
                         }
-                        if (displayedTracks.isEmpty()) {
-                            item(key = "empty_queue") {
-                                Text("Очередь пока пуста. Найдите музыку на главной.",
+                        if (selectedTab == 1 && selectedLibraryPlaylist != null) {
+                            item(key = "selected_playlist_header") {
+                                Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)) {
+                                    Text(selectedLibraryPlaylist?.title.orEmpty(),
+                                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text("${libraryPlaylistTracks.size} композиций",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            if (libraryPlaylistLoading) {
+                                item(key = "playlist_loading") {
+                                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                        Text("  Загружаем композиции…", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                        if (displayedTracks.isEmpty() && selectedTab != 1) {
+                            item(key = "empty_favorites") {
+                                Text("Здесь появятся треки, добавленные в избранное.",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(vertical = 18.dp))
                             }
@@ -784,21 +834,84 @@ private fun MusicHubApp() {
                     accountVisitorData = visitorData
                     accountDataSyncId = dataSyncId
                     accountDisplayName = displayName
-                    runCatching {
-                        accountRepository.loadAccountData(cookie, visitorData, dataSyncId)
-                    }.onSuccess { data ->
-                        accountPlaylists = data.playlists
-                        accountAlbums = data.albums
-                        favoriteTracks = data.likedTracks
-                    }.onFailure {
-                        accountError = it.message ?: "Аккаунт подключён, но библиотеку пока не удалось загрузить."
-                    }
                     showGoogleLogin = false
+                    scope.launch {
+                        try {
+                            runCatching {
+                                accountRepository.loadAccountData(cookie, visitorData, dataSyncId)
+                            }.onSuccess { data ->
+                                accountPlaylists = data.playlists
+                                accountAlbums = data.albums
+                                favoriteTracks = data.likedTracks
+                            }.onFailure {
+                                accountError = it.message ?: "Аккаунт подключён, но библиотеку пока не удалось загрузить."
+                            }
+                        } finally {
+                            accountLoading = false
+                        }
+                    }
                 } finally {
-                    accountLoading = false
+                    if (showGoogleLogin) accountLoading = false
                 }
             }
         )
+    }
+
+    if (showQueueDialog) {
+        Dialog(onDismissRequest = { showQueueDialog = false }) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().fillMaxHeight(0.72f),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Column(Modifier.fillMaxSize().padding(18.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Очередь воспроизведения", style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold)
+                            Text("${playbackQueue.size} композиций",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = { showQueueDialog = false }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Закрыть")
+                        }
+                    }
+                    if (playbackQueue.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("Очередь пока пуста", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            itemsIndexed(playbackQueue, key = { index, track -> "${index}_${track.id}" }) { index, track ->
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .background(
+                                            if (index == queueIndex) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                            RoundedCornerShape(12.dp)
+                                        )
+                                        .clickable(enabled = resolvingTrackId == null) {
+                                            showQueueDialog = false
+                                            startTrack(track, playbackQueue, index)
+                                        }.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AsyncImage(model = track.thumbnailUrl, contentDescription = null,
+                                        modifier = Modifier.size(46.dp).clip(RoundedCornerShape(8.dp)),
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                        Text(track.title, maxLines = 1, fontWeight = FontWeight.SemiBold)
+                                        Text(track.artist, maxLines = 1, style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (index == queueIndex) Icon(Icons.Rounded.PlayArrow, contentDescription = "Сейчас играет")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (showFullPlayer && currentTitle.isNotBlank()) {
@@ -830,7 +943,9 @@ private fun MusicHubApp() {
                         Text("СЕЙЧАС ИГРАЕТ", style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.weight(1f))
-                        Spacer(Modifier.size(48.dp))
+                        IconButton(onClick = { showQueueDialog = true }) {
+                            Icon(Icons.Rounded.QueueMusic, contentDescription = "Очередь воспроизведения", tint = Color.White)
+                        }
                     }
                     Spacer(Modifier.height(18.dp))
                     AsyncImage(model = currentArtwork, contentDescription = "Обложка композиции",
@@ -923,7 +1038,7 @@ private fun MusicHubApp() {
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    Text("Очередь · ${if (queueIndex >= 0) queueIndex + 1 else 0} / ${playbackQueue.size}",
+                    Text("В очереди · ${if (queueIndex >= 0) queueIndex + 1 else 0} / ${playbackQueue.size}",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(18.dp))
