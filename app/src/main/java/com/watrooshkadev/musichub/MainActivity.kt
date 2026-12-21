@@ -413,6 +413,7 @@ private fun MusicHubApp() {
                     Card(
                         Modifier.fillMaxWidth().clickable(enabled = resolvingTrackId == null) {
                             suggestions = emptyList()
+                            suppressedSuggestionQuery = query.trim()
                             keyboard?.hide()
                             focusManager.clearFocus()
                             startTrack(track, displayedTracks, index)
