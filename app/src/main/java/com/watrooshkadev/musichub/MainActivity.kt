@@ -422,29 +422,9 @@ private fun MusicHubApp() {
                         .setTag(preloadInfo).build()
                 }
                 val activeController = controller ?: error("Плеер ещё подключается. Повтори попытку.")
-                val playlist = mutableListOf(mediaItem)
-                val nextTrack = queue.getOrNull(index + 1)
-                if (nextTrack != null) {
-                    runCatching { repository.resolveAudioStream(nextTrack.pageUrl, lowDataMode = lowDataMode) }
-                        .onSuccess { nextStream ->
-                            val nextMetadata = MediaMetadata.Builder()
-                                .setTitle(nextTrack.title)
-                                .setArtist(nextTrack.artist)
-                                .setArtworkUri(nextTrack.thumbnailUrl?.let(android.net.Uri::parse))
-                                .build()
-                            val nextPreloadUrl = nextStream.fallbackUrl
-                                ?: nextStream.url.takeIf { nextStream.manifestMimeType == null }
-                            val nextTag = nextTrack.durationSeconds to nextPreloadUrl
-                            val nextBuilder = MediaItem.Builder()
-                                .setMediaId(nextTrack.id)
-                                .setUri(nextStream.url)
-                                .setMediaMetadata(nextMetadata)
-                                .setTag(nextTag)
-                            nextStream.manifestMimeType?.let(nextBuilder::setMimeType)
-                            playlist.add(nextBuilder.build())
-                        }
-                }
-                activeController.setMediaItems(playlist, 0, 0L)
+                // Start immediately; the transition listener resolves and appends the next item
+                // asynchronously while the current song is already playing.
+                activeController.setMediaItem(mediaItem)
                 activeController.prepare()
                 activeController.play()
                 playbackQueue = queue
@@ -461,7 +441,15 @@ private fun MusicHubApp() {
     fun playQueueOffset(offset: Int) {
         val nextIndex = queueIndex + offset
         val nextTrack = playbackQueue.getOrNull(nextIndex) ?: return
-        startTrack(nextTrack, playbackQueue, nextIndex)
+        val activeController = controller
+        if (offset == 1 && activeController != null &&
+            activeController.currentMediaItemIndex + 1 < activeController.mediaItemCount &&
+            activeController.getMediaItemAt(activeController.currentMediaItemIndex + 1).mediaId == nextTrack.id
+        ) {
+            activeController.seekToNextMediaItem()
+        } else {
+            startTrack(nextTrack, playbackQueue, nextIndex)
+        }
     }
 
     BackHandler(showQueueDialog) { showQueueDialog = false }
@@ -488,9 +476,9 @@ private fun MusicHubApp() {
                         Modifier.fillMaxSize().background(
                             Brush.verticalGradient(
                                 listOf(
-                                    Color.Black.copy(alpha = 0.78f),
-                                    Color.Black.copy(alpha = 0.42f),
-                                    Color.Black.copy(alpha = 0.62f)
+                                    Color.Black.copy(alpha = 0.56f),
+                                    Color.Black.copy(alpha = 0.28f),
+                                    Color.Black.copy(alpha = 0.48f)
                                 )
                             )
                         )
@@ -571,12 +559,32 @@ private fun MusicHubApp() {
             }
         }
     ) { padding ->
-        val displayedTracks = when (selectedTab) {
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            AsyncImage(
+                model = currentArtwork,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize().blur(64.dp),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                alpha = 0.42f
+            )
+            Box(Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(Color(0xAA151A26), Color(0xCC11151F), Color(0xEE101319))
+                )
+            ))
+            Box(Modifier.fillMaxSize().background(
+                Brush.radialGradient(
+                    listOf(Color(0x554C719B), Color(0x334E477F), Color.Transparent),
+                    center = Offset(0.15f, 0.12f),
+                    radius = 1050f
+                )
+            ))
+            val displayedTracks = when (selectedTab) {
             1 -> libraryPlaylistTracks
             2 -> favoriteTracks
             else -> if (query.trim().length >= 2) results else popularTracks
         }
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
             if (selectedTab == 0) {
                 Spacer(Modifier.size(24.dp))
                 Text("MUSIC HUB", color = MaterialTheme.colorScheme.primary,
@@ -933,6 +941,7 @@ private fun MusicHubApp() {
                 }
             }
         }
+        }
     }
 
     if (showGoogleLogin) {
@@ -1040,16 +1049,26 @@ private fun MusicHubApp() {
                 AsyncImage(
                     model = currentArtwork,
                     contentDescription = null,
-                    modifier = Modifier.fillMaxSize().blur(48.dp),
+                    modifier = Modifier.fillMaxSize().blur(66.dp),
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    alpha = 0.72f
+                    alpha = 0.90f
                 )
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                    listOf(
-                        Color.Black.copy(alpha = 0.72f),
-                        Color(0x99111116),
-                        Color(0xCC09090D)
+                Box(Modifier.fillMaxSize().background(
+                    Brush.radialGradient(
+                        colors = listOf(Color(0x997D345F), Color(0x55403E83), Color.Transparent),
+                        center = Offset(0.18f, 0.22f),
+                        radius = 1100f
                     )
+                ))
+                Box(Modifier.fillMaxSize().background(
+                    Brush.radialGradient(
+                        colors = listOf(Color(0x7750A6B8), Color(0x33465D9B), Color.Transparent),
+                        center = Offset(0.88f, 0.52f),
+                        radius = 1050f
+                    )
+                ))
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                    listOf(Color(0x55202435), Color(0x7730384B), Color(0xAA11151F), Color(0xDD090B11))
                 )))
                 Column(Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 24.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
