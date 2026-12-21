@@ -103,7 +103,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
-import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -172,9 +171,6 @@ private fun MusicHubApp() {
     var currentPosition by remember { mutableStateOf(0L) }
     var duration by remember { mutableStateOf(0L) }
     var bufferedPosition by remember { mutableStateOf(0L) }
-    var streamBitrateKbps by remember { mutableStateOf(-1) }
-    var currentBitrateKbps by remember { mutableStateOf(-1) }
-    var currentAudioCodec by remember { mutableStateOf("") }
     var seekPosition by remember { mutableStateOf(0f) }
     var isSeeking by remember { mutableStateOf(false) }
     var fallbackMediaItem by remember { mutableStateOf<MediaItem?>(null) }
@@ -262,15 +258,6 @@ private fun MusicHubApp() {
                 currentPosition = player.currentPosition.coerceAtLeast(0L)
                 duration = player.duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET } ?: 0L
                 bufferedPosition = player.bufferedPosition.coerceAtLeast(0L)
-                val selectedAudioFormat = player.currentTracks.groups
-                    .firstOrNull { it.type == C.TRACK_TYPE_AUDIO }
-                    ?.let { group -> (0 until group.length).firstNotNullOfOrNull { index ->
-                        if (group.isTrackSelected(index)) group.getTrackFormat(index) else null
-                    } }
-                val selectedBitrate = selectedAudioFormat?.bitrate?.takeIf { it > 0 }?.div(1000)
-                currentBitrateKbps = selectedBitrate ?: streamBitrateKbps
-                currentAudioCodec = selectedAudioFormat?.codecs
-                    ?: selectedAudioFormat?.sampleMimeType.orEmpty()
             }
             delay(500)
         }
@@ -312,8 +299,6 @@ private fun MusicHubApp() {
                 currentArtwork = mediaItem?.mediaMetadata?.artworkUri?.toString()
                 suggestions = emptyList()
                 currentPosition = 0L
-                currentBitrateKbps = streamBitrateKbps
-                currentAudioCodec = ""
             }
         }
         mediaController?.addListener(listener)
@@ -347,9 +332,7 @@ private fun MusicHubApp() {
             fallbackMediaItem = null
             status = "Получаем аудиопоток: ${track.title}"
             try {
-                val audioStream = repository.resolveAudioStream(track.pageUrl, lowDataMode = lowDataMode)
-                streamBitrateKbps = audioStream.bitrateKbps
-                currentBitrateKbps = audioStream.bitrateKbps
+                val audioStream = repository.resolveAudioStream(track.pageUrl, lowDataMode = true)
                 val metadata = MediaMetadata.Builder()
                     .setTitle(track.title)
                     .setArtist(track.artist)
@@ -1002,17 +985,8 @@ private fun MusicHubApp() {
                             color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2)
                         Text(currentArtist, style = MaterialTheme.typography.titleMedium,
                             color = Color.White, maxLines = 1)
-                        Spacer(Modifier.height(8.dp))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PlayerInfoChip("Битрейт", currentBitrateKbps.takeIf { it > 0 }?.let { "$it кбит/с" } ?: "—")
-                            val estimatedBytes = if (currentBitrateKbps > 0 && duration > 0L) {
-                                duration * currentBitrateKbps / 8L
-                            } else 0L
-                            PlayerInfoChip("Размер", if (estimatedBytes > 0L) "≈ ${formatFileSize(estimatedBytes)}" else "—")
-                            if (currentAudioCodec.isNotBlank()) PlayerInfoChip("Формат", currentAudioCodec.substringBefore('.').uppercase())
-                        }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(20.dp))
                     val playedFraction = if (duration > 0) (if (isSeeking) seekPosition.toLong() else currentPosition).coerceIn(0L, duration).toFloat() / duration else 0f
                     val bufferedFraction = if (duration > 0) (bufferedPosition.coerceIn(0L, duration).toFloat() / duration).coerceAtLeast(playedFraction) else 0f
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1161,13 +1135,13 @@ private fun SettingsContent(
                 }
             }
             item {
-                Text("ВОСПРОИЗВЕДЕНИЕ", style = MaterialTheme.typography.labelMedium,
+                Text("КАЧЕСТВО ОБЛОЖЕК", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).padding(end = 12.dp)) {
                             Text("Экономия трафика", fontWeight = FontWeight.SemiBold)
-                            Text("Использовать более экономный режим получения аудио",
+                            Text("Загружать обложки в низком качестве",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked = lowDataMode, onCheckedChange = onLowDataModeChange)
@@ -1399,17 +1373,6 @@ private fun PlaybackProgressBar(
             radius = thumbRadius,
             center = thumbCenter
         )
-    }
-}
-
-@androidx.compose.runtime.Composable
-private fun PlayerInfoChip(label: String, value: String) {
-    Column(
-        Modifier.background(Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-    ) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.62f))
-        Text(value, style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.SemiBold)
     }
 }
 
