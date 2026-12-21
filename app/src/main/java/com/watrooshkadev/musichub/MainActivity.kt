@@ -192,10 +192,12 @@ private fun MusicHubApp() {
                 val fallback = fallbackMediaItem
                 if (fallback != null && mediaController != null) {
                     fallbackMediaItem = null
-                    Log.w("MusicHubPlayer", "DASH playback failed; retrying with direct audio URL")
+                    val resumePosition = mediaController.currentPosition.coerceAtLeast(0L)
+                    Log.w("MusicHubPlayer", "Manifest playback failed; retrying with direct audio URL at ${resumePosition}ms")
                     status = "Переключаемся на резервный аудиопоток…"
                     mediaController.setMediaItem(fallback)
                     mediaController.prepare()
+                    if (resumePosition > 0L) mediaController.seekTo(resumePosition)
                     mediaController.play()
                 } else {
                     status = "Ошибка воспроизведения (${error.errorCodeName}): ${error.message ?: "нет ответа сервера"}"
