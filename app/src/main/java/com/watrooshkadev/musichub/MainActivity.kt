@@ -312,8 +312,7 @@ private fun MusicHubApp() {
                 currentArtwork = mediaItem?.mediaMetadata?.artworkUri?.toString()
                 suggestions = emptyList()
                 currentPosition = 0L
-                streamBitrateKbps = -1
-                currentBitrateKbps = -1
+                currentBitrateKbps = streamBitrateKbps
                 currentAudioCodec = ""
             }
         }
