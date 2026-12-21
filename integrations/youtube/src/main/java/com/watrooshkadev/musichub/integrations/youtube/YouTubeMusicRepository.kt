@@ -1,6 +1,7 @@
 package com.watrooshkadev.musichub.integrations.youtube
 
 import android.os.SystemClock
+import android.text.Html
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -66,6 +67,8 @@ class YouTubeMusicRepository {
         initializeExtractor()
         ServiceList.YouTube.suggestionExtractor
             .suggestionList(normalized)
+            .map { Html.fromHtml(it, Html.FROM_HTML_MODE_LEGACY).toString().trim() }
+            .filter(String::isNotBlank)
             .distinct()
             .take(6)
     }
