@@ -17,10 +17,10 @@ class MusicPlaybackService : MediaSessionService() {
         // interrupt playback. Startup buffer is also increased slightly.
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                30_000,
-                120_000,
-                5_000,
-                12_000
+                15_000,
+                90_000,
+                1_200,
+                4_000
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
