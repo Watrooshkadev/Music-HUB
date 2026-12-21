@@ -15,12 +15,11 @@ class MusicPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
 
-        // Keep a larger buffer ready so short network drops do not immediately
-        // interrupt playback. Startup buffer is also increased slightly.
+        // Allow up to two minutes of media to be buffered for unstable networks.
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 25_000,
-                90_000,
+                120_000,
                 3_000,
                 6_000
             )
