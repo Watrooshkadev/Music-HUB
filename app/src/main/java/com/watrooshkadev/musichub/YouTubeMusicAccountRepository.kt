@@ -3,10 +3,12 @@ package com.watrooshkadev.musichub
 import com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -82,7 +84,7 @@ class YouTubeMusicAccountRepository {
                 context(visitorData, dataSyncId).put("target", target), cookie)
         }
 
-    private fun browse(browseId: String, cookie: String, visitorData: String, dataSyncId: String): JSONObject {
+    private suspend fun browse(browseId: String, cookie: String, visitorData: String, dataSyncId: String): JSONObject {
         val body = context(visitorData, dataSyncId).put("browseId", browseId)
         return post("browse", body, cookie)
     }
@@ -99,7 +101,23 @@ class YouTubeMusicAccountRepository {
         return JSONObject().put("context", JSONObject().put("client", client).put("user", user))
     }
 
-    private fun post(path: String, body: JSONObject, cookie: String): JSONObject {
+    private suspend fun post(path: String, body: JSONObject, cookie: String): JSONObject {
+        var lastDnsError: UnknownHostException? = null
+        repeat(3) { attempt ->
+            try {
+                return postOnce(path, body, cookie)
+            } catch (error: UnknownHostException) {
+                lastDnsError = error
+                if (attempt < 2) delay(800L * (attempt + 1))
+            }
+        }
+        throw IllegalStateException(
+            "DNS: не удалось разрешить адрес music.youtube.com после 3 попыток. Проверьте DNS и подключение к интернету.",
+            lastDnsError
+        )
+    }
+
+    private fun postOnce(path: String, body: JSONObject, cookie: String): JSONObject {
         val timestamp = System.currentTimeMillis() / 1000
         val sapisid = parseCookies(cookie)["SAPISID"]
             ?: parseCookies(cookie)["__Secure-3PAPISID"]
