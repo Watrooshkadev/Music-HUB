@@ -20,7 +20,7 @@ internal class NewPipeDownloader : Downloader() {
     override fun execute(request: ExtractorRequest): ExtractorResponse {
         val builder = okhttp3.Request.Builder().url(request.url())
 
-        request.headers()?.forEach { (name, values) ->
+        request.headers()?.forEach { name, values ->
             values.forEach { value -> builder.addHeader(name, value) }
         }
 
