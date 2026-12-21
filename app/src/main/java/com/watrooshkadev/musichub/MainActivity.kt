@@ -16,6 +16,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.blur
@@ -47,10 +48,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
    import androidx.compose.material.icons.rounded.Favorite
@@ -188,6 +191,7 @@ private fun MusicHubApp() {
     var seekPosition by remember { mutableStateOf(0f) }
     var isSeeking by remember { mutableStateOf(false) }
     var fallbackMediaItem by remember { mutableStateOf<MediaItem?>(null) }
+    val queueListState = rememberLazyListState()
 
     val controllerFuture = remember(context) {
         val token = SessionToken(context, ComponentName(context, MusicPlaybackService::class.java))
@@ -486,13 +490,13 @@ private fun MusicHubApp() {
         Toast.makeText(context, "Добавлено в очередь", Toast.LENGTH_SHORT).show()
     }
 
-    fun moveQueueTrack(from: Int, to: Int) {
+    fun moveQueueTrack(from: Int, to: Int, refresh: Boolean = true) {
         if (from <= queueIndex || to <= queueIndex || from !in playbackQueue.indices || to !in playbackQueue.indices) return
         val updated = playbackQueue.toMutableList()
         val moved = updated.removeAt(from)
         updated.add(to, moved)
         playbackQueue = updated
-        refreshUpcomingQueue()
+        if (refresh) refreshUpcomingQueue()
     }
 
     fun removeQueueTrack(index: Int) {
@@ -755,9 +759,17 @@ private fun MusicHubApp() {
                                 Text(track.artist, modifier = Modifier.padding(top = 3.dp),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White, maxLines = 1)
-                                TextButton(onClick = { addTrackToQueue(track) },
+                                val alreadyQueued = playbackQueue.any { it.id == track.id }
+                                TextButton(onClick = { addTrackToQueue(track) }, enabled = !alreadyQueued,
                                     modifier = Modifier.padding(top = 2.dp)) {
-                                    Text("＋ В очередь")
+                                    if (alreadyQueued) {
+                                        Icon(Icons.Rounded.Check, contentDescription = null,
+                                            modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("В очереди")
+                                    } else {
+                                        Text("＋ В очередь")
+                                    }
                                 }
                             }
                         }
@@ -1095,10 +1107,10 @@ private fun MusicHubApp() {
                             Text("Очередь пока пуста", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     } else {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            itemsIndexed(playbackQueue, key = { index, track -> "${index}_${track.id}" }) { index, track ->
+                        LazyColumn(state = queueListState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            itemsIndexed(playbackQueue, key = { _, track -> track.id }) { index, track ->
                                 Row(
-                                    Modifier.fillMaxWidth()
+                                    Modifier.fillMaxWidth().animateItem()
                                         .background(
                                             if (index == queueIndex) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                                             RoundedCornerShape(12.dp)
@@ -1125,21 +1137,46 @@ private fun MusicHubApp() {
                                                 .pointerInput(track.id, queueIndex) {
                                                     var dragDistance = 0f
                                                     var currentIndex = index
+                                                    var didReorder = false
+                                                    var autoScrollInProgress = false
+                                                    val threshold = 58.dp.toPx()
                                                     detectDragGestures(
-                                                        onDragEnd = { dragDistance = 0f },
-                                                        onDragCancel = { dragDistance = 0f },
+                                                        onDragEnd = {
+                                                            if (didReorder) refreshUpcomingQueue()
+                                                        },
+                                                        onDragCancel = {
+                                                            if (didReorder) refreshUpcomingQueue()
+                                                        },
                                                         onDrag = { change, amount ->
                                                             change.consume()
                                                             dragDistance += amount.y
-                                                            val threshold = 58.dp.toPx()
-                                                            if (dragDistance >= threshold && currentIndex + 1 < playbackQueue.size) {
-                                                                moveQueueTrack(currentIndex, currentIndex + 1)
-                                                                currentIndex += 1
+                                                            while (dragDistance >= threshold && currentIndex + 1 < playbackQueue.size) {
+                                                                moveQueueTrack(currentIndex, currentIndex + 1, refresh = false)
+                                                                currentIndex++
                                                                 dragDistance -= threshold
-                                                            } else if (dragDistance <= -threshold && currentIndex - 1 > queueIndex) {
-                                                                moveQueueTrack(currentIndex, currentIndex - 1)
-                                                                currentIndex -= 1
+                                                                didReorder = true
+                                                                val lastVisible = queueListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                                                                if (currentIndex >= (lastVisible ?: currentIndex) && !autoScrollInProgress) {
+                                                                    autoScrollInProgress = true
+                                                                    scope.launch {
+                                                                        queueListState.scrollBy(threshold)
+                                                                        autoScrollInProgress = false
+                                                                    }
+                                                                }
+                                                            }
+                                                            while (dragDistance <= -threshold && currentIndex - 1 > queueIndex) {
+                                                                moveQueueTrack(currentIndex, currentIndex - 1, refresh = false)
+                                                                currentIndex--
                                                                 dragDistance += threshold
+                                                                didReorder = true
+                                                                val firstVisible = queueListState.layoutInfo.visibleItemsInfo.firstOrNull()?.index
+                                                                if (currentIndex <= (firstVisible ?: currentIndex) && !autoScrollInProgress) {
+                                                                    autoScrollInProgress = true
+                                                                    scope.launch {
+                                                                        queueListState.scrollBy(-threshold)
+                                                                        autoScrollInProgress = false
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     )
