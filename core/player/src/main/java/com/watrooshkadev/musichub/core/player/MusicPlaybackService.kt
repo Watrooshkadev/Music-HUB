@@ -85,9 +85,11 @@ class MusicPlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 activePreload?.cancel()
                 activePreload = null
-                val durationSeconds = mediaItem?.localConfiguration?.tag as? Long ?: return
-                val uri = mediaItem.localConfiguration?.uri ?: return
-                if (durationSeconds !in 1..1800) return
+                val preloadInfo = mediaItem?.localConfiguration?.tag as? Pair<*, *> ?: return
+                val durationSeconds = preloadInfo.first as? Long ?: return
+                val preloadUrl = preloadInfo.second as? String ?: return
+                if (durationSeconds !in 1..1800 || preloadUrl.isBlank()) return
+                val uri = android.net.Uri.parse(preloadUrl)
                 val writer = CacheWriter(
                     cacheDataSourceFactory.createDataSource(),
                     DataSpec.Builder().setUri(uri).build(),
