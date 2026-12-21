@@ -1069,7 +1069,7 @@ private fun MusicHubApp() {
             scrimColor = Color.Transparent,
             dragHandle = { Box(modifier = Modifier.padding(vertical = 8.dp).size(width = 42.dp, height = 5.dp).background(Color.White.copy(alpha = 0.65f), RoundedCornerShape(50))) }
         ) {
-            BoxWithConstraints(Modifier.fillMaxWidth().fillMaxHeight()) {
+            Box(Modifier.fillMaxWidth().fillMaxHeight()) {
                 Box(Modifier.fillMaxSize().background(Color(0xFF09090D)))
                 AsyncImage(
                     model = currentArtwork,
