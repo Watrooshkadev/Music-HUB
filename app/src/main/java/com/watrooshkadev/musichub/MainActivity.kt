@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
@@ -419,8 +420,25 @@ private fun MusicHubApp() {
     BackHandler(showQueueDialog) { showQueueDialog = false }
     BackHandler(showFullPlayer && !showQueueDialog) { showFullPlayer = false }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+    Box(Modifier.fillMaxSize().background(Color(0xFF08090D))) {
+        if (selectedTab != 3) {
+            Box(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier.offset(x = (-125).dp, y = 80.dp).size(350.dp)
+                        .blur(115.dp).background(Color(0x88FF7900), CircleShape)
+                )
+                Box(
+                    Modifier.align(Alignment.BottomEnd).offset(x = 115.dp, y = 90.dp).size(370.dp)
+                        .blur(125.dp).background(Color(0x66FFB52E), CircleShape)
+                )
+                Box(
+                    Modifier.align(Alignment.CenterEnd).offset(x = 150.dp, y = (-130).dp).size(260.dp)
+                        .blur(105.dp).background(Color(0x44FF5A00), CircleShape)
+                )
+            }
+        }
+        Scaffold(
+        containerColor = Color.Transparent,
         bottomBar = {
             Column {
             if (currentTitle.isNotBlank()) {
@@ -925,6 +943,7 @@ private fun MusicHubApp() {
                 }
             }
         )
+        }
     }
 
     if (showQueueDialog) {
