@@ -14,7 +14,7 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
 data class ResolvedAudioStream(
     val url: String,
-    val isDashManifest: Boolean,
+    val manifestMimeType: String? = null,
     val fallbackUrl: String? = null
 )
 
@@ -87,17 +87,21 @@ class YouTubeMusicRepository {
 
         val playableStreams = extractor.audioStreams.filter { it.isUrl && it.content.isNotBlank() }
         val directFallback = if (lowDataMode) {
-            playableStreams.minByOrNull {
-                when {
-                    it.averageBitrate in 1..96 -> it.averageBitrate
-                    it.averageBitrate > 96 -> 1_000 + it.averageBitrate
-                    else -> 2_000
-                }
-            }
+            // Avoid always choosing the absolute minimum (48 kbps in the supplied logs).
+            // Prefer a modest 96-128 kbps stream; use the best available if none exists.
+            playableStreams
+                .filter { it.averageBitrate in 96..128 }
+                .minByOrNull { it.averageBitrate }
+                ?: playableStreams
+                    .filter { it.averageBitrate > 0 }
+                    .minByOrNull { it.averageBitrate }
         } else {
             playableStreams.maxByOrNull { it.averageBitrate }
         }?.content?.takeIf(String::isNotBlank)
 
+        val hlsUrl = runCatching { extractor.hlsUrl }
+            .getOrNull()
+            ?.takeIf(String::isNotBlank)
         val dashUrl = runCatching { extractor.dashMpdUrl }
             .getOrNull()
             ?.takeIf(String::isNotBlank)
@@ -105,19 +109,24 @@ class YouTubeMusicRepository {
         Log.i(
             TAG,
             "Resolved in ${extractionMs}ms; directStreams=${playableStreams.size}; " +
-                "DASH=${dashUrl != null}; fallbackBitrate=${playableStreams
-                    .firstOrNull { it.content == directFallback }?.averageBitrate ?: -1}kbps"
+                "HLS=${hlsUrl != null}; DASH=${dashUrl != null}; " +
+                "methods=${playableStreams.groupingBy { it.deliveryMethod }.eachCount()}; " +
+                "fallbackBitrate=${playableStreams.firstOrNull { it.content == directFallback }?.averageBitrate ?: -1}kbps"
         )
 
         when {
+            hlsUrl != null -> ResolvedAudioStream(
+                url = hlsUrl,
+                manifestMimeType = "application/x-mpegURL",
+                fallbackUrl = directFallback
+            )
             dashUrl != null -> ResolvedAudioStream(
                 url = dashUrl,
-                isDashManifest = true,
+                manifestMimeType = "application/dash+xml",
                 fallbackUrl = directFallback
             )
             directFallback != null -> ResolvedAudioStream(
-                url = directFallback,
-                isDashManifest = false
+                url = directFallback
             )
             else -> error("YouTube не предоставил совместимый аудиопоток. Попробуй другую композицию или повтори позже.")
         }
