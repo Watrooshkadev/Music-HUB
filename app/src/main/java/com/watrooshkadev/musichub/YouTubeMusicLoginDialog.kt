@@ -131,8 +131,9 @@ fun YouTubeMusicLoginDialog(
                                     val data = runCatching { JSONObject(json.orEmpty()) }.getOrNull() ?: return
                                     post {
                                         visitorData = data.optString("visitorData")
-                                        dataSyncId = data.optString("dataSyncId")
-                                            .ifBlank { data.optString("delegatedSessionId") }
+                                        val rawSyncId = data.optString("delegatedSessionId")
+                                            .ifBlank { data.optString("dataSyncId") }
+                                        dataSyncId = rawSyncId.substringAfter("||", rawSyncId).ifBlank { rawSyncId.substringBefore("||") }
                                     }
                                 }
                             }, "MusicHubBridge")
