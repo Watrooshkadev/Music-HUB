@@ -3,10 +3,16 @@ package com.watrooshkadev.musichub.core.player
 import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cronet.CronetDataSource
 import androidx.media3.datasource.cronet.CronetUtil
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.ExoPlayer
@@ -24,6 +30,8 @@ class MusicPlaybackService : MediaSessionService() {
     private var player: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
     private var cronetEngine: CronetEngine? = null
+    private var cache: SimpleCache? = null
+    private var activePreload: CacheWriter? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -40,7 +48,18 @@ class MusicPlaybackService : MediaSessionService() {
             .build()
 
         val httpDataSourceFactory = createHttpDataSourceFactory()
-        val dataSourceFactory = DefaultDataSource.Factory(this, httpDataSourceFactory)
+        val upstreamFactory = DefaultDataSource.Factory(this, httpDataSourceFactory)
+        val audioCache = SimpleCache(
+            java.io.File(cacheDir, "music_audio_cache"),
+            LeastRecentlyUsedCacheEvictor(1024L * 1024L * 1024L),
+            StandaloneDatabaseProvider(this)
+        )
+        cache = audioCache
+        val cacheDataSourceFactory = CacheDataSource.Factory()
+            .setCache(audioCache)
+            .setUpstreamDataSourceFactory(upstreamFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val dataSourceFactory = cacheDataSourceFactory
 
         // Music HUB is audio-only. For DASH manifests, do not download video renditions.
         val trackSelector = DefaultTrackSelector(this).apply {
@@ -62,6 +81,35 @@ class MusicPlaybackService : MediaSessionService() {
             .build()
 
         exoPlayer.addAnalyticsListener(EventLogger())
+        exoPlayer.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                activePreload?.cancel()
+                activePreload = null
+                val durationSeconds = mediaItem?.localConfiguration?.tag as? Long ?: return
+                val uri = mediaItem.localConfiguration?.uri ?: return
+                if (durationSeconds !in 1..1800) return
+                val writer = CacheWriter(
+                    cacheDataSourceFactory.createDataSource(),
+                    DataSpec.Builder().setUri(uri).build(),
+                    null,
+                    CacheWriter.ProgressListener { requestLength, bytesCached, _ ->
+                        if (requestLength > 0) {
+                            Log.i(TAG, "Full-track preload: " + bytesCached + "/" + requestLength + " bytes")
+                        }
+                    }
+                )
+                activePreload = writer
+                preloadExecutor.execute {
+                    runCatching { writer.cache() }
+                        .onSuccess { Log.i(TAG, "Full-track preload completed: " + uri) }
+                        .onFailure { error ->
+                            if (error !is java.io.InterruptedIOException) {
+                                Log.w(TAG, "Full-track preload stopped: " + uri, error)
+                            }
+                        }
+                }
+            }
+        })
         player = exoPlayer
         mediaSession = MediaSession.Builder(this, exoPlayer).build()
     }
@@ -96,8 +144,12 @@ class MusicPlaybackService : MediaSessionService() {
     override fun onDestroy() {
         mediaSession?.release()
         mediaSession = null
+        activePreload?.cancel()
+        activePreload = null
         player?.release()
         player = null
+        cache?.release()
+        cache = null
         runCatching { cronetEngine?.shutdown() }
         cronetEngine = null
         super.onDestroy()
@@ -108,6 +160,9 @@ class MusicPlaybackService : MediaSessionService() {
         const val USER_AGENT = "Music HUB/0.3.2 (Android)"
         val cronetExecutor = Executors.newFixedThreadPool(4) { runnable ->
             Thread(runnable, "MusicHub-Cronet").apply { isDaemon = true }
+        }
+        val preloadExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "MusicHub-FullTrackPreload").apply { isDaemon = true }
         }
     }
 }
