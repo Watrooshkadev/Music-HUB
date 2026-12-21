@@ -26,6 +26,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.Arrangement
@@ -301,7 +303,16 @@ private fun MusicHubApp() {
                     Player.STATE_READY -> if (mediaController?.playWhenReady == true) {
                         status = "Воспроизводится: $currentTitle"
                     }
-                    Player.STATE_ENDED -> status = "Композиция завершена."
+                    Player.STATE_ENDED -> {
+                        val nextIndex = queueIndex + 1
+                        val nextTrack = playbackQueue.getOrNull(nextIndex)
+                        if (nextTrack != null) {
+                            status = "Следующая композиция: ${nextTrack.title}"
+                            playQueueOffset(1)
+                        } else {
+                            status = "Композиция завершена."
+                        }
+                    }
                     Player.STATE_IDLE -> if (resolvingTrackId == null) status = "Плеер ожидает композицию."
                 }
             }
@@ -326,7 +337,7 @@ private fun MusicHubApp() {
                 currentArtist = mediaItem?.mediaMetadata?.artist?.toString().orEmpty()
                 currentArtwork = mediaItem?.mediaMetadata?.artworkUri?.toString()
                 val videoId = mediaItem?.mediaId.orEmpty()
-                if (videoId.isNotBlank()) {
+                if (videoId.isNotBlank() && playbackQueue.isEmpty()) {
                     playbackQueue = listOf(
                         YouTubeTrack(
                             id = videoId,
@@ -420,20 +431,21 @@ private fun MusicHubApp() {
     BackHandler(showQueueDialog) { showQueueDialog = false }
     BackHandler(showFullPlayer && !showQueueDialog) { showFullPlayer = false }
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF08090D))) {
+    CompositionLocalProvider(LocalContentColor provides Color(0xFFFFF8F0)) {
+    Box(Modifier.fillMaxSize().background(Color(0xFF17120F))) {
         if (selectedTab != 3) {
             Box(Modifier.fillMaxSize()) {
                 Box(
-                    Modifier.offset(x = (-125).dp, y = 80.dp).size(350.dp)
-                        .blur(115.dp).background(Color(0x88FF7900), CircleShape)
+                    Modifier.offset(x = (-175).dp, y = 35.dp).size(500.dp)
+                        .blur(190.dp).background(Color(0xBFFF7900), CircleShape)
                 )
                 Box(
-                    Modifier.align(Alignment.BottomEnd).offset(x = 115.dp, y = 90.dp).size(370.dp)
-                        .blur(125.dp).background(Color(0x66FFB52E), CircleShape)
+                    Modifier.align(Alignment.BottomEnd).offset(x = 145.dp, y = 105.dp).size(520.dp)
+                        .blur(205.dp).background(Color(0xA6FFB52E), CircleShape)
                 )
                 Box(
-                    Modifier.align(Alignment.CenterEnd).offset(x = 150.dp, y = (-130).dp).size(260.dp)
-                        .blur(105.dp).background(Color(0x44FF5A00), CircleShape)
+                    Modifier.align(Alignment.CenterEnd).offset(x = 125.dp, y = (-145).dp).size(410.dp)
+                        .blur(180.dp).background(Color(0x80FF6500), CircleShape)
                 )
             }
         }
@@ -944,6 +956,7 @@ private fun MusicHubApp() {
             }
         )
         }
+    }
     }
 
     if (showQueueDialog) {
