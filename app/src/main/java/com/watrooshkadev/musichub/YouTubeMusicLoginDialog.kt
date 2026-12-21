@@ -19,6 +19,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +72,10 @@ fun YouTubeMusicLoginDialog(
         }
     }
 
+    LaunchedEffect(ready) {
+        if (ready && !confirming) confirm()
+    }
+
     Dialog(
         onDismissRequest = { if (!confirming) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
@@ -87,10 +92,8 @@ fun YouTubeMusicLoginDialog(
                 ) {
                     TextButton(onClick = onDismiss, enabled = !confirming) { Text("Отмена") }
                     Text("Вход в Google", style = MaterialTheme.typography.titleMedium)
-                    if (confirming) {
+                    if (confirming || ready) {
                         CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                    } else {
-                        TextButton(onClick = ::confirm, enabled = ready) { Text("Готово") }
                     }
                 }
                 if (error != null) {
