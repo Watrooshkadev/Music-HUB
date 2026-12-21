@@ -6,7 +6,11 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +28,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -38,6 +46,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -60,8 +72,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -95,6 +105,9 @@ private fun MusicHubApp() {
     var results by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var popularTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
+    var suppressedSuggestionQuery by remember { mutableStateOf<String?>(null) }
+    var selectedTab by remember { mutableStateOf(0) }
+    var favoriteTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var isSearching by remember { mutableStateOf(false) }
     var resolvingTrackId by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("Загружаем музыку…") }
@@ -108,6 +121,7 @@ private fun MusicHubApp() {
     var showFullPlayer by remember { mutableStateOf(false) }
     var currentPosition by remember { mutableStateOf(0L) }
     var duration by remember { mutableStateOf(0L) }
+    var bufferedPosition by remember { mutableStateOf(0L) }
     var seekPosition by remember { mutableStateOf(0f) }
     var isSeeking by remember { mutableStateOf(false) }
     var fallbackMediaItem by remember { mutableStateOf<MediaItem?>(null) }
@@ -144,8 +158,10 @@ private fun MusicHubApp() {
         }
         delay(350)
         if (query.trim() != searchQuery) return@LaunchedEffect
-        runCatching { repository.getSuggestions(searchQuery) }.onSuccess {
-            if (query.trim() == searchQuery) suggestions = it
+        if (suppressedSuggestionQuery == searchQuery) suggestions = emptyList() else {
+            runCatching { repository.getSuggestions(searchQuery) }.onSuccess {
+                if (query.trim() == searchQuery && suppressedSuggestionQuery != searchQuery) suggestions = it
+            }
         }
         isSearching = true
         status = "Ищем композиции…"
@@ -168,6 +184,7 @@ private fun MusicHubApp() {
             if (player != null) {
                 currentPosition = player.currentPosition.coerceAtLeast(0L)
                 duration = player.duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET } ?: 0L
+                bufferedPosition = player.bufferedPosition.coerceAtLeast(0L)
             }
             delay(500)
         }
@@ -207,6 +224,7 @@ private fun MusicHubApp() {
                 currentTitle = mediaItem?.mediaMetadata?.title?.toString().orEmpty()
                 currentArtist = mediaItem?.mediaMetadata?.artist?.toString().orEmpty()
                 currentArtwork = mediaItem?.mediaMetadata?.artworkUri?.toString()
+                suggestions = emptyList()
                 currentPosition = 0L
             }
         }
@@ -217,6 +235,8 @@ private fun MusicHubApp() {
     fun performSearch() {
         val term = query.trim()
         if (term.length < 2 || isSearching) return
+        suggestions = emptyList()
+        suppressedSuggestionQuery = term
         keyboard?.hide()
         focusManager.clearFocus()
         scope.launch {
@@ -279,6 +299,7 @@ private fun MusicHubApp() {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
+            Column {
             if (currentTitle.isNotBlank()) {
                 Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 4.dp) {
                     Row(
@@ -306,6 +327,13 @@ private fun MusicHubApp() {
                     }
                 }
             }
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                NavigationBarItem(selected = selectedTab == 0, onClick = { selectedTab = 0 }, icon = { Icon(Icons.Rounded.Home, null) }, label = { Text("Главная") })
+                NavigationBarItem(selected = selectedTab == 1, onClick = { selectedTab = 1 }, icon = { Icon(Icons.Rounded.LibraryMusic, null) }, label = { Text("Библиотека") })
+                NavigationBarItem(selected = selectedTab == 2, onClick = { selectedTab = 2 }, icon = { Icon(Icons.Rounded.Favorite, null) }, label = { Text("Избранное") })
+                NavigationBarItem(selected = showFullPlayer, onClick = { if (currentTitle.isNotBlank()) showFullPlayer = true }, icon = { Icon(Icons.Rounded.MusicNote, null) }, label = { Text("Плеер") }, enabled = currentTitle.isNotBlank())
+            }
+            }
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp)) {
@@ -317,7 +345,7 @@ private fun MusicHubApp() {
 
             OutlinedTextField(
                 value = query,
-                onValueChange = { query = it; if (it.trim().length < 2) suggestions = emptyList() },
+                onValueChange = { query = it; suppressedSuggestionQuery = null; if (it.trim().length < 2) suggestions = emptyList() },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
@@ -335,6 +363,7 @@ private fun MusicHubApp() {
                         suggestions.forEach { suggestion ->
                             Text(suggestion, modifier = Modifier.fillMaxWidth().clickable {
                                 query = suggestion
+                                suppressedSuggestionQuery = suggestion.trim()
                                 suggestions = emptyList()
                                 keyboard?.hide()
                                 focusManager.clearFocus()
@@ -353,12 +382,12 @@ private fun MusicHubApp() {
 
             Text(status, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
-            Text(if (query.trim().length >= 2) "Результаты поиска" else "Популярное сейчас",
+            Text(when (selectedTab) { 1 -> "Очередь воспроизведения"; 2 -> "Избранное"; else -> if (query.trim().length >= 2) "Результаты поиска" else "Популярное сейчас" },
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(bottom = 10.dp))
 
-            val displayedTracks = if (query.trim().length >= 2) results else popularTracks
-            if (displayedTracks.isNotEmpty()) {
+            val displayedTracks = when (selectedTab) { 1 -> playbackQueue; 2 -> favoriteTracks; else -> if (query.trim().length >= 2) results else popularTracks }
+            if (displayedTracks.isNotEmpty() && selectedTab == 0) {
                 Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(onClick = { startTrack(displayedTracks.first(), displayedTracks, 0) },
                         enabled = resolvingTrackId == null, modifier = Modifier.weight(1f)) {
@@ -383,6 +412,9 @@ private fun MusicHubApp() {
                 itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
                     Card(
                         Modifier.fillMaxWidth().clickable(enabled = resolvingTrackId == null) {
+                            suggestions = emptyList()
+                            keyboard?.hide()
+                            focusManager.clearFocus()
                             startTrack(track, displayedTracks, index)
                         },
                         shape = RoundedCornerShape(16.dp),
@@ -434,10 +466,11 @@ private fun MusicHubApp() {
     }
 
     if (showFullPlayer && currentTitle.isNotBlank()) {
-        Dialog(onDismissRequest = { showFullPlayer = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 18.dp),
+        ModalBottomSheet(onDismissRequest = { showFullPlayer = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.Transparent,
+            dragHandle = { Surface(Modifier.padding(vertical = 10.dp).size(width = 42.dp, height = 5.dp), color = Color.White.copy(alpha = 0.65f), shape = RoundedCornerShape(50)) }) {
+            Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xFF28233A), Color(0xFF111116), Color(0xFF09090D))))) {
+                AsyncImage(model = currentArtwork, contentDescription = null, modifier = Modifier.fillMaxWidth().height(440.dp).blur(42.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop, alpha = 0.42f)
+                Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { showFullPlayer = false }) {
@@ -449,11 +482,11 @@ private fun MusicHubApp() {
                         Spacer(Modifier.weight(1f))
                         Spacer(Modifier.size(48.dp))
                     }
-                    Spacer(Modifier.weight(0.7f))
+                    Spacer(Modifier.height(18.dp))
                     AsyncImage(model = currentArtwork, contentDescription = "Обложка композиции",
                         modifier = Modifier.fillMaxWidth().aspectRatio(1f).padding(horizontal = 8.dp),
                         contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                    Spacer(Modifier.weight(0.7f))
+                    Spacer(Modifier.height(28.dp))
                     Column(Modifier.fillMaxWidth()) {
                         Text(currentTitle, style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold, maxLines = 2)
@@ -461,6 +494,12 @@ private fun MusicHubApp() {
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     }
                     Spacer(Modifier.height(20.dp))
+                    val playedFraction = if (duration > 0) (if (isSeeking) seekPosition.toLong() else currentPosition).coerceIn(0L, duration).toFloat() / duration else 0f
+                    val bufferedFraction = if (duration > 0) (bufferedPosition.coerceIn(0L, duration).toFloat() / duration).coerceAtLeast(playedFraction) else 0f
+                    Box(Modifier.fillMaxWidth().height(5.dp).background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))) {
+                        Box(Modifier.fillMaxWidth(bufferedFraction).height(5.dp).background(Color.White.copy(alpha = 0.42f), RoundedCornerShape(50)))
+                        Box(Modifier.fillMaxWidth(playedFraction).height(5.dp).background(Color(0xFFB69CFF), RoundedCornerShape(50)))
+                    }
                     Slider(value = if (duration > 0) (if (isSeeking) seekPosition.toLong() else currentPosition).coerceIn(0L, duration).toFloat() else 0f,
                         onValueChange = { seekPosition = it; isSeeking = true },
                         onValueChangeFinished = { controller?.seekTo(seekPosition.toLong()); isSeeking = false },
@@ -471,7 +510,16 @@ private fun MusicHubApp() {
                         Text(formatDuration((duration - currentPosition).coerceAtLeast(0L) / 1000),
                             style = MaterialTheme.typography.labelSmall)
                     }
-                    Spacer(Modifier.height(22.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        IconButton(onClick = {
+                            val active = playbackQueue.getOrNull(queueIndex)
+                            if (active != null) favoriteTracks = if (favoriteTracks.any { it.id == active.id }) favoriteTracks.filterNot { it.id == active.id } else favoriteTracks + active
+                        }) {
+                            val active = playbackQueue.getOrNull(queueIndex)
+                            Icon(if (active != null && favoriteTracks.any { it.id == active.id }) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, contentDescription = "В избранное", tint = Color.White)
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { playQueueOffset(-1) },
