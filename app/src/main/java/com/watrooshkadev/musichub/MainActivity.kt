@@ -4,6 +4,8 @@ import android.content.ComponentName
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -112,6 +114,9 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.imageLoader
 import com.watrooshkadev.musichub.core.player.MusicPlaybackService
@@ -121,6 +126,39 @@ import com.watrooshkadev.musichub.ui.theme.MusicHubTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private data class PlaybackSnapshot(val queue: List<YouTubeTrack>, val queueIndex: Int, val positionMs: Long, val playWhenReady: Boolean)
+
+private fun loadPlaybackSnapshot(prefs: android.content.SharedPreferences): PlaybackSnapshot? = runCatching {
+    val raw = prefs.getString("queue", null) ?: return null
+    val array = JSONArray(raw)
+    val tracks = buildList {
+        for (index in 0 until array.length()) {
+            val item = array.optJSONObject(index) ?: continue
+            val id = item.optString("id")
+            val pageUrl = item.optString("pageUrl")
+            if (id.isBlank() || pageUrl.isBlank()) continue
+            add(YouTubeTrack(id, item.optString("title"), item.optString("artist"),
+                item.optLong("durationSeconds", 0L),
+                item.optString("thumbnailUrl").takeIf { it.isNotBlank() && it != "null" }, pageUrl))
+        }
+    }
+    if (tracks.isEmpty()) return null
+    PlaybackSnapshot(tracks, prefs.getInt("queue_index", 0).coerceIn(0, tracks.lastIndex),
+        prefs.getLong("position_ms", 0L).coerceAtLeast(0L), prefs.getBoolean("play_when_ready", false))
+}.getOrNull()
+
+private fun savePlaybackSnapshot(prefs: android.content.SharedPreferences, queue: List<YouTubeTrack>,
+    queueIndex: Int, positionMs: Long, playWhenReady: Boolean) {
+    if (queue.isEmpty() || queueIndex !in queue.indices) return
+    val array = JSONArray()
+    queue.forEach { track -> array.put(JSONObject().apply {
+        put("id", track.id); put("title", track.title); put("artist", track.artist)
+        put("durationSeconds", track.durationSeconds); put("thumbnailUrl", track.thumbnailUrl)
+        put("pageUrl", track.pageUrl)
+    }) }
+    prefs.edit().putString("queue", array.toString()).putInt("queue_index", queueIndex)
+        .putLong("position_ms", positionMs.coerceAtLeast(0L)).putBoolean("play_when_ready", playWhenReady).apply()
+}
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -184,6 +222,9 @@ private fun MusicHubApp() {
     var currentArtwork by remember { mutableStateOf<String?>(null) }
     var playbackQueue by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var queueIndex by remember { mutableStateOf(-1) }
+    val playbackPrefs = remember(context) { context.getSharedPreferences("music_hub_playback", 0) }
+    var restoredSnapshot by remember { mutableStateOf(loadPlaybackSnapshot(playbackPrefs)) }
+    var restorationHandled by remember { mutableStateOf(false) }
     var showFullPlayer by remember { mutableStateOf(false) }
     var currentPosition by remember { mutableStateOf(0L) }
     var duration by remember { mutableStateOf(0L) }
@@ -270,32 +311,6 @@ private fun MusicHubApp() {
     }
 
     LaunchedEffect(controller) {
-        val player = controller
-        if (player != null) {
-            val item = player.currentMediaItem
-            if (item != null) {
-                currentTitle = item.mediaMetadata.title?.toString().orEmpty()
-                currentArtist = item.mediaMetadata.artist?.toString().orEmpty()
-                currentArtwork = item.mediaMetadata.artworkUri?.toString()
-                isPlaying = player.isPlaying
-                currentPosition = player.currentPosition.coerceAtLeast(0L)
-                duration = player.duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET } ?: 0L
-                bufferedPosition = player.bufferedPosition.coerceAtLeast(0L)
-                val videoId = item.mediaId
-                if (videoId.isNotBlank()) {
-                    val restoredTrack = YouTubeTrack(
-                        id = videoId,
-                        title = currentTitle,
-                        artist = currentArtist,
-                        durationSeconds = duration / 1000L,
-                        thumbnailUrl = currentArtwork,
-                        pageUrl = "https://www.youtube.com/watch?v=$videoId"
-                    )
-                    playbackQueue = listOf(restoredTrack)
-                    queueIndex = 0
-                }
-            }
-        }
         while (true) {
             val activePlayer = controller
             if (activePlayer != null) {
@@ -303,8 +318,11 @@ private fun MusicHubApp() {
                 duration = activePlayer.duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET } ?: 0L
                 bufferedPosition = activePlayer.bufferedPosition.coerceAtLeast(0L)
                 isPlaying = activePlayer.isPlaying
+                if (restorationHandled && playbackQueue.isNotEmpty() && queueIndex in playbackQueue.indices) {
+                    savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex, activePlayer.currentPosition, activePlayer.playWhenReady)
+                }
             }
-            delay(500)
+            delay(3_000)
         }
     }
 
@@ -404,7 +422,7 @@ private fun MusicHubApp() {
         }
     }
 
-    fun startTrack(track: YouTubeTrack, queue: List<YouTubeTrack>, index: Int) {
+    fun startTrack(track: YouTubeTrack, queue: List<YouTubeTrack>, index: Int, shouldPlay: Boolean = true, resumePositionMs: Long = 0L) {
         scope.launch {
             resolvingTrackId = track.id
             fallbackMediaItem = null
@@ -435,11 +453,12 @@ private fun MusicHubApp() {
                 val activeController = controller ?: error("Плеер ещё подключается. Повтори попытку.")
                 // Start immediately; the transition listener resolves and appends the next item
                 // asynchronously while the current song is already playing.
-                activeController.setMediaItem(mediaItem)
-                activeController.prepare()
-                activeController.play()
                 playbackQueue = queue
                 queueIndex = index
+                activeController.setMediaItem(mediaItem, resumePositionMs.coerceAtLeast(0L))
+                activeController.prepare()
+                if (shouldPlay) activeController.play() else activeController.pause()
+                savePlaybackSnapshot(playbackPrefs, queue, index, resumePositionMs, shouldPlay)
                 status = "Подключаем аудиопоток: ${track.title}"
             } catch (error: Throwable) {
                 status = error.message ?: "Не удалось запустить воспроизведение."
@@ -449,6 +468,48 @@ private fun MusicHubApp() {
         }
     }
 
+    LaunchedEffect(controller) {
+        val activeController = controller ?: return@LaunchedEffect
+        if (restorationHandled) return@LaunchedEffect
+        val currentItem = activeController.currentMediaItem
+        val snapshot = restoredSnapshot
+        if (currentItem != null) {
+            currentTitle = currentItem.mediaMetadata.title?.toString().orEmpty()
+            currentArtist = currentItem.mediaMetadata.artist?.toString().orEmpty()
+            currentArtwork = currentItem.mediaMetadata.artworkUri?.toString()
+            isPlaying = activeController.isPlaying
+            currentPosition = activeController.currentPosition.coerceAtLeast(0L)
+            duration = activeController.duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET } ?: 0L
+            bufferedPosition = activeController.bufferedPosition.coerceAtLeast(0L)
+            val activeId = currentItem.mediaId
+            val savedIndex = snapshot?.queue?.indexOfFirst { it.id == activeId } ?: -1
+            if (snapshot != null && savedIndex >= 0) {
+                playbackQueue = snapshot.queue
+                queueIndex = savedIndex
+            } else if (activeId.isNotBlank()) {
+                playbackQueue = listOf(YouTubeTrack(activeId, currentTitle, currentArtist, duration / 1000L, currentArtwork,
+                    "https://www.youtube.com/watch?v=$activeId"))
+                queueIndex = 0
+            }
+        } else if (snapshot != null) {
+            val track = snapshot.queue[snapshot.queueIndex]
+            status = "Восстанавливаем воспроизведение: ${track.title}"
+            startTrack(track, snapshot.queue, snapshot.queueIndex, snapshot.playWhenReady, snapshot.positionMs)
+        }
+        restorationHandled = true
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, controller, restorationHandled) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && restorationHandled && playbackQueue.isNotEmpty() && queueIndex in playbackQueue.indices) {
+                savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex, controller?.currentPosition ?: currentPosition,
+                    controller?.playWhenReady ?: isPlaying)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     fun refreshUpcomingQueue() {
         val activeController = controller ?: return
         val currentIndex = activeController.currentMediaItemIndex
@@ -487,6 +548,7 @@ private fun MusicHubApp() {
         }
         playbackQueue = playbackQueue + track
         if (queueIndex >= 0) refreshUpcomingQueue()
+        savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex, controller?.currentPosition ?: currentPosition, controller?.playWhenReady ?: isPlaying)
         Toast.makeText(context, "Добавлено в очередь", Toast.LENGTH_SHORT).show()
     }
 
@@ -497,12 +559,14 @@ private fun MusicHubApp() {
         updated.add(to, moved)
         playbackQueue = updated
         if (refresh) refreshUpcomingQueue()
+        savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex, controller?.currentPosition ?: currentPosition, controller?.playWhenReady ?: isPlaying)
     }
 
     fun removeQueueTrack(index: Int) {
         if (index <= queueIndex || index !in playbackQueue.indices) return
         playbackQueue = playbackQueue.toMutableList().also { it.removeAt(index) }
         refreshUpcomingQueue()
+        savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex, controller?.currentPosition ?: currentPosition, controller?.playWhenReady ?: isPlaying)
     }
 
     fun clearUpcomingQueue() {
