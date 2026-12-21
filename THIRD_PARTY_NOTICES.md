@@ -2,11 +2,11 @@
 
 ## NewPipeExtractor
 
-Music HUB uses [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) version `v0.26.1` for YouTube stream extraction.
+Music HUB uses [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) version `v0.27.2` for YouTube stream extraction.
 
 - Project: https://github.com/TeamNewPipe/NewPipeExtractor
 - License: GNU General Public License, version 3 or (at your option) any later version (GPL-3.0-or-later).
-- Upstream license text: https://github.com/TeamNewPipe/NewPipeExtractor/blob/v0.26.1/LICENSE
+- Upstream license text: https://github.com/TeamNewPipe/NewPipeExtractor/blob/v0.27.2/LICENSE
 
 NewPipeExtractor is an independent third-party project. Music HUB does not include or copy source code from Vivi Music.
 
