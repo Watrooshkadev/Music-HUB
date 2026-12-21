@@ -42,6 +42,5 @@ dependencies {
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.media3.session)
     implementation(libs.coil.compose)
-    implementation("com.google.android.gms:play-services-auth:21.4.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
