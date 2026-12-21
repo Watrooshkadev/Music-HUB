@@ -15,12 +15,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -85,6 +88,9 @@ private fun MusicHubApp() {
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
     var currentTitle by remember { mutableStateOf("") }
+    var currentArtist by remember { mutableStateOf("") }
+    var playbackQueue by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
+    var queueIndex by remember { mutableStateOf(-1) }
 
     val controllerFuture = remember(context) {
         val token = SessionToken(
@@ -160,10 +166,49 @@ private fun MusicHubApp() {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 currentTitle = mediaItem?.mediaMetadata?.title?.toString().orEmpty()
+                currentArtist = mediaItem?.mediaMetadata?.artist?.toString().orEmpty()
             }
         }
         mediaController?.addListener(listener)
         onDispose { mediaController?.removeListener(listener) }
+    }
+
+    fun startTrack(track: YouTubeTrack, queue: List<YouTubeTrack>, index: Int) {
+        scope.launch {
+            resolvingTrackId = track.id
+            status = "Получаем аудиопоток: ${track.title}"
+            try {
+                val audioUrl = repository.resolveAudioUrl(track.pageUrl)
+                val metadata = MediaMetadata.Builder()
+                    .setTitle(track.title)
+                    .setArtist(track.artist)
+                    .setArtworkUri(track.thumbnailUrl?.let(android.net.Uri::parse))
+                    .build()
+                val mediaItem = MediaItem.Builder()
+                    .setUri(audioUrl)
+                    .setMediaMetadata(metadata)
+                    .build()
+
+                val activeController = controller
+                    ?: error("Плеер ещё подключается. Повтори попытку.")
+                activeController.setMediaItem(mediaItem)
+                activeController.prepare()
+                activeController.play()
+                playbackQueue = queue
+                queueIndex = index
+                status = "Воспроизводится: ${track.title}"
+            } catch (error: Throwable) {
+                status = error.message ?: "Не удалось запустить воспроизведение."
+            } finally {
+                resolvingTrackId = null
+            }
+        }
+    }
+
+    fun playQueueOffset(offset: Int) {
+        val nextIndex = queueIndex + offset
+        val nextTrack = playbackQueue.getOrNull(nextIndex) ?: return
+        startTrack(nextTrack, playbackQueue, nextIndex)
     }
 
     Scaffold(
@@ -199,6 +244,12 @@ private fun MusicHubApp() {
                             )
                         }
                         IconButton(
+                            onClick = { playQueueOffset(-1) },
+                            enabled = queueIndex > 0 && resolvingTrackId == null
+                        ) {
+                            Icon(Icons.Rounded.SkipPrevious, contentDescription = "Предыдущий трек")
+                        }
+                        IconButton(
                             onClick = {
                                 if (controller?.isPlaying == true) controller?.pause()
                                 else controller?.play()
@@ -208,6 +259,12 @@ private fun MusicHubApp() {
                                 if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = if (isPlaying) "Пауза" else "Продолжить"
                             )
+                        }
+                        IconButton(
+                            onClick = { playQueueOffset(1) },
+                            enabled = queueIndex >= 0 && queueIndex < playbackQueue.lastIndex && resolvingTrackId == null
+                        ) {
+                            Icon(Icons.Rounded.SkipNext, contentDescription = "Следующий трек")
                         }
                     }
                 }
@@ -331,37 +388,12 @@ private fun MusicHubApp() {
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(displayedTracks, key = { it.pageUrl }) { track ->
+                itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(enabled = resolvingTrackId == null) {
-                                scope.launch {
-                                    resolvingTrackId = track.id
-                                    status = "Получаем аудиопоток: ${track.title}"
-                                    try {
-                                        val audioUrl = repository.resolveAudioUrl(track.pageUrl)
-                                        val metadata = MediaMetadata.Builder()
-                                            .setTitle(track.title)
-                                            .setArtist(track.artist)
-                                            .build()
-                                        val mediaItem = MediaItem.Builder()
-                                            .setUri(audioUrl)
-                                            .setMediaMetadata(metadata)
-                                            .build()
-
-                                        val activeController = controller
-                                            ?: error("Плеер ещё подключается. Повтори попытку.")
-                                        activeController.setMediaItem(mediaItem)
-                                        activeController.prepare()
-                                        activeController.play()
-                                        status = "Воспроизводится: ${track.title}"
-                                    } catch (error: Throwable) {
-                                        status = error.message ?: "Не удалось запустить воспроизведение."
-                                    } finally {
-                                        resolvingTrackId = null
-                                    }
-                                }
+                                startTrack(track, displayedTracks, index)
                             },
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(
