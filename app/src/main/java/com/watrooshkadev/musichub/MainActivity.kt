@@ -235,6 +235,7 @@ private fun MusicHubApp() {
     fun startTrack(track: YouTubeTrack, queue: List<YouTubeTrack>, index: Int) {
         scope.launch {
             resolvingTrackId = track.id
+            fallbackMediaItem = null
             status = "Получаем аудиопоток: ${track.title}"
             try {
                 val audioStream = repository.resolveAudioStream(track.pageUrl, lowDataMode = true)
