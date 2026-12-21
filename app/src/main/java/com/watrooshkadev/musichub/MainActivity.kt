@@ -283,9 +283,11 @@ private fun MusicHubApp() {
                     .setArtist(track.artist)
                     .setArtworkUri(track.thumbnailUrl?.let(android.net.Uri::parse))
                     .build()
+                val fullTrackUrl = audioStream.fallbackUrl
+                    ?: audioStream.url.takeIf { audioStream.manifestMimeType == null }
                 val shouldPreloadFullTrack = track.durationSeconds in 1..1800 &&
-                    !audioStream.fallbackUrl.isNullOrBlank()
-                val primaryUrl = if (shouldPreloadFullTrack) audioStream.fallbackUrl!! else audioStream.url
+                    !fullTrackUrl.isNullOrBlank()
+                val primaryUrl = if (shouldPreloadFullTrack) fullTrackUrl!! else audioStream.url
                 val mediaItemBuilder = MediaItem.Builder()
                     .setUri(primaryUrl)
                     .setMediaMetadata(metadata)
