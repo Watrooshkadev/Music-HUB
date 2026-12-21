@@ -8,7 +8,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -711,30 +710,56 @@ private fun GlassIconControl(
     iconSize: androidx.compose.ui.unit.Dp = 28.dp
 ) {
     Box(Modifier.size(size)) {
+        // Soft refracted halo outside the glass surface.
         Box(
             Modifier.fillMaxSize()
                 .background(
                     Brush.radialGradient(
-                        listOf(Color.White.copy(alpha = 0.34f), Color(0xFF8AB8FF).copy(alpha = 0.10f), Color.Transparent)
+                        listOf(
+                            Color(0xFFB8E8FF).copy(alpha = 0.34f),
+                            Color(0xFF8B9DFF).copy(alpha = 0.16f),
+                            Color.Transparent
+                        )
                     ),
                     CircleShape
                 )
-                .blur(12.dp)
+                .blur(16.dp)
         )
         Surface(
             modifier = Modifier.fillMaxSize(),
             shape = CircleShape,
-            color = Color.White.copy(alpha = 0.12f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
-            shadowElevation = 7.dp
-        ) {
-            IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxSize()) {
-                Icon(
-                    image,
-                    contentDescription = contentDescription,
-                    tint = if (enabled) Color.White else Color.White.copy(alpha = 0.38f),
-                    modifier = Modifier.size(iconSize)
+            color = Color.White.copy(alpha = 0.075f),
+            border = BorderStroke(
+                1.dp,
+                Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.72f),
+                        Color(0xFFB8E8FF).copy(alpha = 0.30f),
+                        Color.White.copy(alpha = 0.12f)
+                    )
                 )
+            ),
+            shadowElevation = 10.dp
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                // Thin specular highlight, like light catching a curved glass edge.
+                Box(
+                    Modifier.fillMaxWidth().fillMaxHeight(0.48f)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = 0.19f), Color.White.copy(alpha = 0.035f), Color.Transparent)
+                            ),
+                            CircleShape
+                        )
+                )
+                IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxSize()) {
+                    Icon(
+                        image,
+                        contentDescription = contentDescription,
+                        tint = if (enabled) Color.White else Color.White.copy(alpha = 0.38f),
+                        modifier = Modifier.size(iconSize)
+                    )
+                }
             }
         }
     }
@@ -785,8 +810,16 @@ private fun PlaybackProgressBar(
 ) {
     val played = progress.coerceIn(0f, 1f)
     val loaded = buffered.coerceIn(played, 1f)
-    val animatedPlayed by animateFloatAsState(played, tween(180), label = "played-progress")
-    val animatedLoaded by animateFloatAsState(loaded, tween(220), label = "buffered-progress")
+    // Never tween the played position: while dragging, the thumb must be under the finger
+    // on the very same frame. Only the buffered edge may ease forward.
+    val transition = rememberInfiniteTransition(label = "seek-thumb-glow")
+    val glowPhase by transition.animateFloat(
+        initialValue = 0.72f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(850), repeatMode = RepeatMode.Reverse),
+        label = "seek-thumb-pulse"
+    )
+    val animatedLoaded by remember(loaded) { mutableStateOf(loaded) }
     Canvas(
         modifier = modifier.height(24.dp)
             .pointerInput(enabled) {
@@ -823,13 +856,45 @@ private fun PlaybackProgressBar(
         drawRoundRect(
             color = Color.White,
             topLeft = Offset(0f, top),
-            size = Size(size.width * animatedPlayed, thickness),
+            size = Size(size.width * played, thickness),
             cornerRadius = CornerRadius(thickness / 2f)
         )
+        val thumbCenter = Offset(size.width * played, size.height / 2f)
+        val thumbRadius = 5.2.dp.toPx()
+        // A luminous stream trails the moving glass bead.
+        drawLine(
+            brush = Brush.linearGradient(
+                colors = listOf(Color.Transparent, Color(0xFF65DFFF).copy(alpha = 0.18f * glowPhase), Color(0xFFB8E8FF).copy(alpha = 0.78f)),
+                start = Offset((thumbCenter.x - 30.dp.toPx()).coerceAtLeast(0f), thumbCenter.y),
+                end = thumbCenter
+            ),
+            start = Offset((thumbCenter.x - 30.dp.toPx()).coerceAtLeast(0f), thumbCenter.y),
+            end = thumbCenter,
+            strokeWidth = 5.dp.toPx(),
+            cap = StrokeCap.Round
+        )
         drawCircle(
-            color = Color.White,
-            radius = 5.dp.toPx(),
-            center = Offset(size.width * animatedPlayed, size.height / 2f)
+            brush = Brush.radialGradient(
+                listOf(Color.White.copy(alpha = 0.82f * glowPhase), Color(0xFF62DFFF).copy(alpha = 0.42f), Color.Transparent),
+                center = thumbCenter,
+                radius = 17.dp.toPx()
+            ),
+            radius = 17.dp.toPx(),
+            center = thumbCenter
+        )
+        drawCircle(
+            color = Color(0xFF8DEBFF),
+            radius = thumbRadius + 1.8.dp.toPx(),
+            center = thumbCenter
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                listOf(Color.White, Color(0xFFE7FAFF), Color(0xFF8CCBFF)),
+                center = Offset(thumbCenter.x - 1.dp.toPx(), thumbCenter.y - 1.dp.toPx()),
+                radius = thumbRadius * 2.2f
+            ),
+            radius = thumbRadius,
+            center = thumbCenter
         )
     }
 }
