@@ -7,9 +7,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,8 +19,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MusicNote
@@ -335,23 +338,59 @@ private fun MusicHubApp() {
                 }
             }
 
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 18.dp)
+            ) {
                 itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
-                    Card(Modifier.fillMaxWidth().clickable(enabled = resolvingTrackId == null) {
-                        startTrack(track, displayedTracks, index)
-                    }, shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            AsyncImage(model = track.thumbnailUrl, contentDescription = null, modifier = Modifier.size(48.dp))
-                            Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                Text(track.title, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                                Text("${track.artist} · ${formatDuration(track.durationSeconds)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    Card(
+                        Modifier.fillMaxWidth().clickable(enabled = resolvingTrackId == null) {
+                            startTrack(track, displayedTracks, index)
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(9.dp)) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AsyncImage(
+                                    model = track.thumbnailUrl,
+                                    contentDescription = "Обложка ${track.title}",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                )
+                                if (resolvingTrackId == track.id) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(50)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            Modifier.padding(12.dp).size(28.dp),
+                                            strokeWidth = 2.5.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    }
+                                }
                             }
-                            if (resolvingTrackId == track.id) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                            else Icon(Icons.Rounded.PlayArrow, contentDescription = "Воспроизвести",
-                                tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                track.title,
+                                modifier = Modifier.padding(top = 9.dp),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                track.artist,
+                                modifier = Modifier.padding(top = 3.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
