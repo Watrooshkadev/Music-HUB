@@ -819,7 +819,7 @@ private fun PlaybackProgressBar(
         animationSpec = infiniteRepeatable(tween(850), repeatMode = RepeatMode.Reverse),
         label = "seek-thumb-pulse"
     )
-    val animatedLoaded by remember(loaded) { mutableStateOf(loaded) }
+    val animatedLoaded = loaded
     Canvas(
         modifier = modifier.height(24.dp)
             .pointerInput(enabled) {
