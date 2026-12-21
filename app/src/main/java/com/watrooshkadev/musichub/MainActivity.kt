@@ -283,13 +283,18 @@ private fun MusicHubApp() {
                     .setArtist(track.artist)
                     .setArtworkUri(track.thumbnailUrl?.let(android.net.Uri::parse))
                     .build()
+                val shouldPreloadFullTrack = track.durationSeconds in 1..1800 &&
+                    !audioStream.fallbackUrl.isNullOrBlank()
+                val primaryUrl = if (shouldPreloadFullTrack) audioStream.fallbackUrl!! else audioStream.url
                 val mediaItemBuilder = MediaItem.Builder()
-                    .setUri(audioStream.url)
+                    .setUri(primaryUrl)
                     .setMediaMetadata(metadata)
-                audioStream.manifestMimeType?.let(mediaItemBuilder::setMimeType)
+                    .setTag(track.durationSeconds)
+                if (!shouldPreloadFullTrack) audioStream.manifestMimeType?.let(mediaItemBuilder::setMimeType)
                 val mediaItem = mediaItemBuilder.build()
-                fallbackMediaItem = audioStream.fallbackUrl?.let { fallbackUrl ->
-                    MediaItem.Builder().setUri(fallbackUrl).setMediaMetadata(metadata).build()
+                fallbackMediaItem = if (shouldPreloadFullTrack) null else audioStream.fallbackUrl?.let { fallbackUrl ->
+                    MediaItem.Builder().setUri(fallbackUrl).setMediaMetadata(metadata)
+                        .setTag(track.durationSeconds).build()
                 }
                 val activeController = controller ?: error("Плеер ещё подключается. Повтори попытку.")
                 activeController.setMediaItem(mediaItem)
@@ -585,7 +590,7 @@ private fun MusicHubApp() {
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { showFullPlayer = false }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Закрыть плеер")
+                            Icon(Icons.Rounded.Close, contentDescription = "Закрыть плеер", tint = Color.White)
                         }
                         Spacer(Modifier.weight(1f))
                         Text("СЕЙЧАС ИГРАЕТ", style = MaterialTheme.typography.labelLarge,
@@ -639,21 +644,21 @@ private fun MusicHubApp() {
                         IconButton(onClick = { playQueueOffset(-1) },
                             enabled = queueIndex > 0 && resolvingTrackId == null, modifier = Modifier.size(58.dp)) {
                             Icon(Icons.Rounded.SkipPrevious, contentDescription = "Предыдущий трек",
-                                modifier = Modifier.size(36.dp))
+                                tint = Color.White, modifier = Modifier.size(36.dp))
                         }
                         Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.primary) {
                             IconButton(onClick = { if (controller?.isPlaying == true) controller?.pause() else controller?.play() },
                                 modifier = Modifier.size(76.dp)) {
                                 Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = if (isPlaying) "Пауза" else "Продолжить",
-                                    tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(42.dp))
+                                    tint = Color.White, modifier = Modifier.size(42.dp))
                             }
                         }
                         IconButton(onClick = { playQueueOffset(1) },
                             enabled = queueIndex >= 0 && queueIndex < playbackQueue.lastIndex && resolvingTrackId == null,
                             modifier = Modifier.size(58.dp)) {
                             Icon(Icons.Rounded.SkipNext, contentDescription = "Следующий трек",
-                                modifier = Modifier.size(36.dp))
+                                tint = Color.White, modifier = Modifier.size(36.dp))
                         }
                     }
                     Spacer(Modifier.weight(1f))
