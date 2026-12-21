@@ -443,24 +443,33 @@ private fun MusicHubApp() {
         Modifier.fillMaxSize().background(
             Brush.linearGradient(
                 colors = if (selectedTab == 3)
-                    listOf(Color(0xFF241608), Color(0xFF241608))
-                else listOf(Color(0xFFFFC247), Color(0xFFE99A20), Color(0xFFFFD36B), Color(0xFFD98212), Color(0xFFFFB52E))
+                    listOf(Color(0xFF171923), Color(0xFF20202B), Color(0xFF171923))
+                else listOf(Color(0xFF303849), Color(0xFF302B3A), Color(0xFF20232D), Color(0xFF171A22))
             )
         )
     ) {
         if (selectedTab != 3) {
+            // Full-screen blurred color atmosphere: no visible panels or card surfaces.
             Box(Modifier.fillMaxSize()) {
                 Box(
-                    Modifier.offset(x = (-175).dp, y = 35.dp).size(560.dp)
-                        .blur(245.dp).background(Color(0xFFFFE08A).copy(alpha = 0.88f), CircleShape)
+                    Modifier.align(Alignment.TopStart).offset(x = (-210).dp, y = (-175).dp).size(650.dp)
+                        .blur(185.dp).background(Color(0xFFB96B72).copy(alpha = 0.62f), CircleShape)
                 )
                 Box(
-                    Modifier.align(Alignment.BottomEnd).offset(x = 145.dp, y = 105.dp).size(600.dp)
-                        .blur(260.dp).background(Color(0xFFFFA928).copy(alpha = 0.82f), CircleShape)
+                    Modifier.align(Alignment.CenterStart).offset(x = (-245).dp, y = 35.dp).size(720.dp)
+                        .blur(205.dp).background(Color(0xFF087D89).copy(alpha = 0.70f), CircleShape)
                 )
                 Box(
-                    Modifier.align(Alignment.CenterEnd).offset(x = 125.dp, y = (-145).dp).size(500.dp)
-                        .blur(250.dp).background(Color(0xFFFFE6A3).copy(alpha = 0.78f), CircleShape)
+                    Modifier.align(Alignment.BottomStart).offset(x = (-100).dp, y = 260.dp).size(650.dp)
+                        .blur(190.dp).background(Color(0xFF07515B).copy(alpha = 0.62f), CircleShape)
+                )
+                Box(
+                    Modifier.align(Alignment.TopEnd).offset(x = 245.dp, y = (-90).dp).size(620.dp)
+                        .blur(210.dp).background(Color(0xFF654052).copy(alpha = 0.55f), CircleShape)
+                )
+                Box(
+                    Modifier.align(Alignment.BottomEnd).offset(x = 250.dp, y = 180.dp).size(620.dp)
+                        .blur(220.dp).background(Color(0xFF242331).copy(alpha = 0.78f), CircleShape)
                 )
             }
         }
@@ -641,34 +650,24 @@ private fun MusicHubApp() {
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 18.dp)
                 ) {
                     itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
-                        Card(
+                        Column(
                             Modifier.fillMaxWidth().clickable(enabled = resolvingTrackId == null) {
                                 suggestions = emptyList()
                                 suppressedSuggestionQuery = query.trim()
                                 keyboard?.hide()
                                 focusManager.clearFocus()
                                 startTrack(track, displayedTracks, index)
-                            },
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color(0xB85B350B))
-                        ) {
-                            Box(Modifier.fillMaxWidth()) {
-                                AsyncImage(model = track.thumbnailUrl, contentDescription = null,
-                                    modifier = Modifier.matchParentSize().blur(30.dp),
-                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                Box(Modifier.matchParentSize().background(Color(0xB83A2108)))
-                                Column(Modifier.fillMaxWidth().padding(9.dp)) {
-                                    AsyncImage(model = track.thumbnailUrl, contentDescription = "Обложка ${track.title}",
-                                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)),
-                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                    Text(track.title, modifier = Modifier.padding(top = 9.dp),
-                                        color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2,
-                                        style = MaterialTheme.typography.bodyMedium)
-                                    Text(track.artist, modifier = Modifier.padding(top = 3.dp),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color.White.copy(alpha = 0.92f), maxLines = 1)
-                                }
                             }
+                        ) {
+                            AsyncImage(model = track.thumbnailUrl, contentDescription = "Обложка ${track.title}",
+                                modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)),
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                            Text(track.title, modifier = Modifier.padding(top = 9.dp),
+                                color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2,
+                                style = MaterialTheme.typography.bodyMedium)
+                            Text(track.artist, modifier = Modifier.padding(top = 3.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.76f), maxLines = 1)
                         }
                     }
                 }
@@ -817,12 +816,7 @@ private fun MusicHubApp() {
                                         modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
                                 }
                                 items(accountPlaylists, key = { "account_playlist_${it.id}" }) { item ->
-                                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))) {
-                                        AsyncImage(model = item.thumbnailUrl, contentDescription = null,
-                                            modifier = Modifier.matchParentSize().blur(28.dp),
-                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                        Box(Modifier.matchParentSize().background(Color(0xB83A2108)))
-                                        Row(
+                                    Row(
                                             Modifier.fillMaxWidth().clickable(enabled = !libraryPlaylistLoading) {
                                                 selectedLibraryPlaylist = item
                                                 libraryPlaylistTracks = emptyList()
@@ -852,7 +846,6 @@ private fun MusicHubApp() {
                                             }
                                             Icon(Icons.Rounded.PlayArrow, contentDescription = "Открыть плейлист", tint = Color.White)
                                         }
-                                    }
                                 }
                             }
                             if (accountAlbums.isNotEmpty()) {
@@ -863,12 +856,7 @@ private fun MusicHubApp() {
                                         modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
                                 }
                                 items(accountAlbums, key = { "account_album_${it.id}" }) { item ->
-                                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))) {
-                                        AsyncImage(model = item.thumbnailUrl, contentDescription = null,
-                                            modifier = Modifier.matchParentSize().blur(28.dp),
-                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                        Box(Modifier.matchParentSize().background(Color(0xB83A2108)))
-                                        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                             AsyncImage(model = item.thumbnailUrl, contentDescription = null,
                                                 modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
                                                 contentScale = androidx.compose.ui.layout.ContentScale.Crop)
@@ -878,7 +866,6 @@ private fun MusicHubApp() {
                                                     color = Color.White.copy(alpha = 0.92f))
                                             }
                                         }
-                                    }
                                 }
                             }
                         }
@@ -909,12 +896,7 @@ private fun MusicHubApp() {
                             }
                         }
                         itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
-                            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))) {
-                                AsyncImage(model = track.thumbnailUrl, contentDescription = null,
-                                    modifier = Modifier.matchParentSize().blur(28.dp),
-                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                Box(Modifier.matchParentSize().background(Color(0xB83A2108)))
-                                Row(
+                            Row(
                                     Modifier.fillMaxWidth().clickable(enabled = resolvingTrackId == null) {
                                         startTrack(track, displayedTracks, index)
                                     }.padding(10.dp),
@@ -937,8 +919,6 @@ private fun MusicHubApp() {
                                             Icon(Icons.Rounded.PlayArrow, contentDescription = "Воспроизвести", tint = Color.White)
                                         }
                                     }
-                                }
-                            }
                         }
                     }
                 }
