@@ -676,7 +676,8 @@ private fun MusicHubApp() {
                     (selectedTab != 1 || (accountCookie.isBlank() || (accountPlaylists.isEmpty() && accountAlbums.isEmpty())))) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
-                            if (selectedTab == 1) "Войдите в YouTube Music, чтобы загрузить свои плейлисты."
+                            if (selectedTab == 1 && accountCookie.isBlank()) "Войдите в YouTube Music, чтобы загрузить свои плейлисты."
+                            else if (selectedTab == 1) "В аккаунте пока нет плейлистов или альбомов."
                             else "Здесь появятся треки, добавленные в избранное.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
