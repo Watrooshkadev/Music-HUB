@@ -341,15 +341,15 @@ private fun MusicHubApp() {
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: android.content.Context?, intent: Intent?) {
-                if (intent?.action != MusicPlaybackService.ACTION_CACHE_PROGRESS) return
-                cacheProgressTrackId = intent.getStringExtra(MusicPlaybackService.EXTRA_TRACK_ID).orEmpty()
-                cacheProgress = intent.getFloatExtra(MusicPlaybackService.EXTRA_PROGRESS, 0f).coerceIn(0f, 1f)
+                if (intent?.action != "com.watrooshkadev.musichub.CACHE_PROGRESS") return
+                cacheProgressTrackId = intent.getStringExtra("track_id").orEmpty()
+                cacheProgress = intent.getFloatExtra("progress", 0f).coerceIn(0f, 1f)
             }
         }
         ContextCompat.registerReceiver(
             context,
             receiver,
-            IntentFilter(MusicPlaybackService.ACTION_CACHE_PROGRESS),
+            IntentFilter("com.watrooshkadev.musichub.CACHE_PROGRESS"),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         onDispose { context.unregisterReceiver(receiver) }
