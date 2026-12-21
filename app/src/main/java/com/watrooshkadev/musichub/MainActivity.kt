@@ -86,6 +86,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -102,6 +103,9 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.decorView.setBackgroundColor(android.graphics.Color.rgb(9, 9, 13))
+        window.statusBarColor = android.graphics.Color.rgb(9, 9, 13)
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
         setContent { MusicHubTheme { MusicHubApp() } }
     }
 }
@@ -596,7 +600,7 @@ private fun MusicHubApp() {
                     Spacer(Modifier.height(28.dp))
                     Column(Modifier.fillMaxWidth()) {
                         Text(currentTitle, style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold, maxLines = 2)
+                            color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2)
                         Text(currentArtist, style = MaterialTheme.typography.titleMedium,
                             color = Color.White, maxLines = 1)
                     }
