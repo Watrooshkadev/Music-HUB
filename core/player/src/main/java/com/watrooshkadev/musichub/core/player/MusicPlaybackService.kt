@@ -28,13 +28,13 @@ class MusicPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
 
-        // Larger rebuffer reserve for long recordings and unstable mobile networks.
+        // Balanced buffering: start quickly, then keep a reserve for unstable mobile networks.
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                60_000,
-                240_000,
-                5_000,
-                15_000
+                30_000,
+                120_000,
+                2_500,
+                6_000
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
