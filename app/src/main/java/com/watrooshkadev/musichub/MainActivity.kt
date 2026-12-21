@@ -54,6 +54,7 @@ import com.watrooshkadev.musichub.core.player.MusicPlaybackService
 import com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicRepository
 import com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack
 import com.watrooshkadev.musichub.ui.theme.MusicHubTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executor
 
@@ -76,6 +77,7 @@ private fun MusicHubApp() {
 
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
+    var popularTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var isSearching by remember { mutableStateOf(false) }
     var resolvingTrackId by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("Поиск и прослушивание доступны без входа в аккаунт.") }
@@ -100,6 +102,44 @@ private fun MusicHubApp() {
         onDispose {
             MediaController.releaseFuture(controllerFuture)
             controller = null
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching {
+            repository.searchSongs("популярные песни 2026")
+        }.onSuccess { tracks ->
+            popularTracks = tracks
+            if (tracks.isNotEmpty() && query.isBlank()) {
+                status = "Популярные треки"
+            }
+        }.onFailure { error ->
+            if (query.isBlank()) status = error.message ?: "Не удалось загрузить популярные треки."
+        }
+    }
+
+    LaunchedEffect(query) {
+        val searchQuery = query.trim()
+        if (searchQuery.length < 2) {
+            results = emptyList()
+            return@LaunchedEffect
+        }
+
+        delay(550)
+        isSearching = true
+        status = "Подбираем треки…"
+        try {
+            val tracks = repository.searchSongs(searchQuery)
+            if (query.trim() == searchQuery) {
+                results = tracks
+                status = if (tracks.isEmpty()) "Совпадений пока нет." else "Подсказки по запросу «" + searchQuery + "»"
+            }
+        } catch (error: Throwable) {
+            if (query.trim() == searchQuery) {
+                status = error.message ?: "Не удалось выполнить поиск."
+            }
+        } finally {
+            isSearching = false
         }
     }
 
@@ -239,11 +279,20 @@ private fun MusicHubApp() {
                 modifier = Modifier.padding(vertical = 12.dp)
             )
 
+            Text(
+                if (query.trim().length >= 2) "Результаты поиска" else "Популярное сейчас",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(bottom = 10.dp)
+            )
+
+            val displayedTracks = if (query.trim().length >= 2) results else popularTracks
+
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(results, key = { it.pageUrl }) { track ->
+                items(displayedTracks, key = { it.pageUrl }) { track ->
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
