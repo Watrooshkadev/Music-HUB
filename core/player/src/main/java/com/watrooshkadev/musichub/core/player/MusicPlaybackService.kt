@@ -95,7 +95,7 @@ class MusicPlaybackService : MediaSessionService() {
                     DataSpec.Builder()
                         .setUri(uri)
                         .setPosition(0)
-                        .setLength(C.LENGTH_UNSET)
+                        .setLength(C.LENGTH_UNSET.toLong())
                         .setKey(uri.toString())
                         .build(),
                     null,
