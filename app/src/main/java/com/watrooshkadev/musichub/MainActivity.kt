@@ -53,10 +53,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.Favorite
+   import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -1089,12 +1086,7 @@ private fun MusicHubApp() {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        if (playbackQueue.size > queueIndex + 1) {
-                            IconButton(onClick = { clearUpcomingQueue() }) {
-                                Icon(Icons.Rounded.Clear, contentDescription = "Очистить очередь")
-                            }
-                        }
-                        IconButton(onClick = { showQueueDialog = false }) {
+                         IconButton(onClick = { showQueueDialog = false }) {
                             Icon(Icons.Rounded.Close, contentDescription = "Закрыть")
                         }
                     }
@@ -1128,13 +1120,31 @@ private fun MusicHubApp() {
                                     if (index == queueIndex) {
                                         Icon(Icons.Rounded.PlayArrow, contentDescription = "Сейчас играет")
                                     } else if (index > queueIndex) {
-                                        IconButton(onClick = { moveQueueTrack(index, index - 1) },
-                                            enabled = index > queueIndex + 1) {
-                                            Icon(Icons.Rounded.ArrowUpward, contentDescription = "Переместить выше")
-                                        }
-                                        IconButton(onClick = { moveQueueTrack(index, index + 1) },
-                                            enabled = index < playbackQueue.lastIndex) {
-                                            Icon(Icons.Rounded.ArrowDownward, contentDescription = "Переместить ниже")
+                                        var dragDistance = 0f
+                                        Box(
+                                            Modifier.size(width = 34.dp, height = 46.dp)
+                                                .pointerInput(index, queueIndex, playbackQueue) {
+                                                    detectDragGestures(
+                                                        onDragEnd = { dragDistance = 0f },
+                                                        onDragCancel = { dragDistance = 0f },
+                                                        onDrag = { change, amount ->
+                                                            change.consume()
+                                                            dragDistance += amount.y
+                                                            val threshold = 58.dp.toPx()
+                                                            if (dragDistance >= threshold && index + 1 < playbackQueue.size) {
+                                                                moveQueueTrack(index, index + 1)
+                                                                dragDistance -= threshold
+                                                            } else if (dragDistance <= -threshold && index - 1 > queueIndex) {
+                                                                moveQueueTrack(index, index - 1)
+                                                                dragDistance += threshold
+                                                            }
+                                                        }
+                                                    )
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("⠿", color = Color.White.copy(alpha = 0.75f),
+                                                style = MaterialTheme.typography.titleLarge)
                                         }
                                         IconButton(onClick = { removeQueueTrack(index) }) {
                                             Icon(Icons.Rounded.Delete, contentDescription = "Удалить из очереди",
