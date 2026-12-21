@@ -46,29 +46,32 @@ class YouTubeMusicRepository {
             .take(6)
     }
 
-    suspend fun resolveAudioUrl(trackUrl: String): String = withContext(Dispatchers.IO) {
+    /**
+     * Prefer a modest audio bitrate for mobile networks to reduce startup
+     * delay and buffering on weak connections.
+     */
+    suspend fun resolveAudioUrl(trackUrl: String, lowDataMode: Boolean = true): String = withContext(Dispatchers.IO) {
         initializeExtractor()
-
         val extractor = ServiceList.YouTube.getStreamExtractor(trackUrl)
         extractor.fetchPage()
-
-        val streams = extractor.audioStreams
-        val playableStreams = streams.filter { stream ->
-            stream.isUrl && stream.content.isNotBlank()
-        }
-        val selected = playableStreams
-            .sortedWith(
+        val playableStreams = extractor.audioStreams.filter { it.isUrl && it.content.isNotBlank() }
+        val selected = if (lowDataMode) {
+            playableStreams.sortedWith(
+                compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> {
+                    it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP
+                }.thenBy {
+                    if (it.averageBitrate <= 96) 96 - it.averageBitrate else 1000 + it.averageBitrate
+                }
+            ).firstOrNull()
+        } else {
+            playableStreams.sortedWith(
                 compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> {
                     it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP
                 }.thenByDescending { it.averageBitrate }
-            )
-            .firstOrNull()
-
+            ).firstOrNull()
+        }
         selected?.url?.takeIf(String::isNotBlank)
-            ?: error(
-                "YouTube не предоставил совместимый аудиопоток. " +
-                    "Попробуй другую композицию или повтори попытку позже."
-            )
+            ?: error("YouTube не предоставил совместимый аудиопоток. Попробуй другую композицию или повтори позже.")
     }
 
     private fun List<org.schabi.newpipe.extractor.InfoItem>.toTracks(): List<YouTubeTrack> =
