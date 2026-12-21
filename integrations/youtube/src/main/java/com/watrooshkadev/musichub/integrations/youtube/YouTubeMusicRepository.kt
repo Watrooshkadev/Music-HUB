@@ -115,14 +115,16 @@ class YouTubeMusicRepository {
         )
 
         when {
-            hlsUrl != null -> ResolvedAudioStream(
-                url = hlsUrl,
-                manifestMimeType = "application/x-mpegURL",
-                fallbackUrl = directFallback
-            )
+            // DASH provides separate audio representations and segment-based delivery.
+            // Prefer it over HLS when both are exposed by the extractor.
             dashUrl != null -> ResolvedAudioStream(
                 url = dashUrl,
                 manifestMimeType = "application/dash+xml",
+                fallbackUrl = directFallback
+            )
+            hlsUrl != null -> ResolvedAudioStream(
+                url = hlsUrl,
+                manifestMimeType = "application/x-mpegURL",
                 fallbackUrl = directFallback
             )
             directFallback != null -> ResolvedAudioStream(
