@@ -157,6 +157,7 @@ private fun MusicHubApp() {
     var libraryPlaylistTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var libraryPlaylistLoading by remember { mutableStateOf(false) }
     var showQueueDialog by remember { mutableStateOf(false) }
+    var autoAdvanceRequested by remember { mutableStateOf(false) }
     var accountLoading by remember { mutableStateOf(false) }
     var accountError by remember { mutableStateOf<String?>(null) }
     var showGoogleLogin by remember { mutableStateOf(false) }
@@ -308,7 +309,7 @@ private fun MusicHubApp() {
                         val nextTrack = playbackQueue.getOrNull(nextIndex)
                         if (nextTrack != null) {
                             status = "Следующая композиция: ${nextTrack.title}"
-                            playQueueOffset(1)
+                            autoAdvanceRequested = true
                         } else {
                             status = "Композиция завершена."
                         }
@@ -426,6 +427,12 @@ private fun MusicHubApp() {
         val nextIndex = queueIndex + offset
         val nextTrack = playbackQueue.getOrNull(nextIndex) ?: return
         startTrack(nextTrack, playbackQueue, nextIndex)
+    }
+    LaunchedEffect(autoAdvanceRequested) {
+        if (autoAdvanceRequested) {
+            autoAdvanceRequested = false
+            playQueueOffset(1)
+        }
     }
 
     BackHandler(showQueueDialog) { showQueueDialog = false }
