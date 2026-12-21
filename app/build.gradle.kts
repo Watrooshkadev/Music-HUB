@@ -5,14 +5,14 @@ plugins {
 
 android {
     namespace = "com.watrooshkadev.musichub"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.watrooshkadev.musichub"
         minSdk = 28
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     buildFeatures {
@@ -30,6 +30,9 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":core:player"))
+    implementation(project(":integrations:youtube"))
+
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -42,7 +45,6 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
 
-    implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)
 
     debugImplementation("androidx.compose.ui:ui-tooling")
