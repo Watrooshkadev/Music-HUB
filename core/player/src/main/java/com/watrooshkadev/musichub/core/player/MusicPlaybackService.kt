@@ -1,6 +1,5 @@
 package com.watrooshkadev.musichub.core.player
 
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
