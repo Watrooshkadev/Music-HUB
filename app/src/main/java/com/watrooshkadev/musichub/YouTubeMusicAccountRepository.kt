@@ -42,10 +42,13 @@ class YouTubeMusicAccountRepository {
                 cookie
             )
             val activeHeader = findObjects(response, "activeAccountHeaderRenderer").firstOrNull()
-            val title = activeHeader?.optJSONObject("accountName")?.optString("simpleText")
-                ?: activeHeader?.optJSONObject("accountName")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text")
-                ?: activeHeader?.optJSONObject("accountPhoto")?.optString("accessibility")
-            title?.takeIf { it.isNotBlank() } ?: "YouTube Music"
+            val accountName = activeHeader?.optJSONObject("accountName")
+            val title = accountName?.optString("simpleText").orEmpty().ifBlank {
+                accountName?.optJSONArray("runs")?.optJSONObject(0)?.optString("text").orEmpty()
+            }.ifBlank {
+                activeHeader?.optJSONObject("accountPhoto")?.optString("accessibility").orEmpty()
+            }
+            title.ifBlank { "YouTube Music" }
         }
 
     suspend fun loadAccountData(cookie: String, visitorData: String, dataSyncId: String): YouTubeMusicAccountData =
@@ -167,6 +170,7 @@ class YouTubeMusicAccountRepository {
             val playlistId = findObjects(renderer, "watchPlaylistEndpoint").firstOrNull()
                 ?.optString("playlistId")?.takeIf { it.isNotBlank() }
                 ?: browseId.removePrefix("VL").takeIf { kind == "playlist" }
+            if (kind == "playlist" && (playlistId == "LM" || playlistId == "SE")) return@mapNotNull null
             YouTubeMusicLibraryItem(
                 id = browseId,
                 title = title,
