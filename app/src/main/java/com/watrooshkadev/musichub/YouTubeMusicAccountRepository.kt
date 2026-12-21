@@ -64,6 +64,16 @@ class YouTubeMusicAccountRepository {
             )
         }
 
+    suspend fun loadPlaylistTracks(
+        browseId: String,
+        cookie: String,
+        visitorData: String,
+        dataSyncId: String
+    ): List<YouTubeTrack> = withContext(Dispatchers.IO) {
+        require(browseId.isNotBlank()) { "Не удалось определить идентификатор плейлиста." }
+        parseTracks(browse(browseId, cookie, visitorData, dataSyncId))
+    }
+
     suspend fun setLiked(cookie: String, visitorData: String, dataSyncId: String, videoId: String, liked: Boolean) =
         withContext(Dispatchers.IO) {
             require(cookieHasAuth(cookie)) { "Сначала войди в Google-аккаунт." }
