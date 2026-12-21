@@ -25,12 +25,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -364,135 +367,178 @@ private fun MusicHubApp() {
             }
         }
     ) { padding ->
+        val displayedTracks = when (selectedTab) {
+            1 -> playbackQueue
+            2 -> favoriteTracks
+            else -> if (query.trim().length >= 2) results else popularTracks
+        }
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp)) {
-            Spacer(Modifier.size(24.dp))
-            Text("MUSIC HUB", color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-            Text("Музыка без границ", style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp, bottom = 18.dp))
-
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it; suppressedSuggestionQuery = null; if (it.trim().length < 2) suggestions = emptyList() },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                label = { Text("Трек, исполнитель или альбом") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { performSearch() })
-            )
-
-            if (suggestions.isNotEmpty() && query.trim().length >= 2) {
-                Card(Modifier.fillMaxWidth().padding(top = 6.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                    Column(Modifier.padding(vertical = 4.dp)) {
-                        suggestions.forEach { suggestion ->
-                            Text(suggestion, modifier = Modifier.fillMaxWidth().clickable {
-                                query = suggestion
-                                suppressedSuggestionQuery = suggestion.trim()
-                                suggestions = emptyList()
-                                keyboard?.hide()
-                                focusManager.clearFocus()
-                            }.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
+            if (selectedTab == 0) {
+                Spacer(Modifier.size(24.dp))
+                Text("MUSIC HUB", color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Text("Музыка без границ", style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp, bottom = 18.dp))
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it; suppressedSuggestionQuery = null; if (it.trim().length < 2) suggestions = emptyList() },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    label = { Text("Трек, исполнитель или альбом") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { performSearch() })
+                )
+                if (suggestions.isNotEmpty() && query.trim().length >= 2) {
+                    Card(Modifier.fillMaxWidth().padding(top = 6.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(Modifier.padding(vertical = 4.dp)) {
+                            suggestions.forEach { suggestion ->
+                                Text(suggestion, modifier = Modifier.fillMaxWidth().clickable {
+                                    query = suggestion
+                                    suppressedSuggestionQuery = suggestion.trim()
+                                    suggestions = emptyList()
+                                    keyboard?.hide()
+                                    focusManager.clearFocus()
+                                }.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
                     }
                 }
-            }
-
-            Button(onClick = { performSearch() }, enabled = query.trim().length >= 2 && !isSearching,
-                modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
-                if (isSearching) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                else Icon(Icons.Rounded.Search, contentDescription = null)
-                Text(if (isSearching) "  Поиск…" else "  Найти музыку")
-            }
-
-            Text(status, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
-            Text(when (selectedTab) { 1 -> "Очередь воспроизведения"; 2 -> "Избранное"; else -> if (query.trim().length >= 2) "Результаты поиска" else "Популярное сейчас" },
-                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(bottom = 10.dp))
-
-            val displayedTracks = when (selectedTab) { 1 -> playbackQueue; 2 -> favoriteTracks; else -> if (query.trim().length >= 2) results else popularTracks }
-            if (displayedTracks.isNotEmpty() && selectedTab == 0) {
-                Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = { startTrack(displayedTracks.first(), displayedTracks, 0) },
-                        enabled = resolvingTrackId == null, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null); Text("  Слушать всё")
-                    }
-                    Button(onClick = {
-                        val shuffled = displayedTracks.shuffled()
-                        startTrack(shuffled.first(), shuffled, 0)
-                    }, enabled = resolvingTrackId == null, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Rounded.Shuffle, contentDescription = null); Text("  Перемешать")
+                Button(onClick = { performSearch() }, enabled = query.trim().length >= 2 && !isSearching,
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                    if (isSearching) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Rounded.Search, contentDescription = null)
+                    Text(if (isSearching) "  Поиск…" else "  Найти музыку")
+                }
+                Text(status, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
+                Text(if (query.trim().length >= 2) "Результаты поиска" else "Популярное сейчас",
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(bottom = 10.dp))
+                if (displayedTracks.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = { startTrack(displayedTracks.first(), displayedTracks, 0) },
+                            enabled = resolvingTrackId == null, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null); Text("  Слушать всё")
+                        }
+                        Button(onClick = {
+                            val shuffled = displayedTracks.shuffled()
+                            startTrack(shuffled.first(), shuffled, 0)
+                        }, enabled = resolvingTrackId == null, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.Shuffle, contentDescription = null); Text("  Перемешать")
+                        }
                     }
                 }
-            }
-
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 18.dp)
-            ) {
-                itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
-                    Card(
-                        Modifier.fillMaxWidth().clickable(enabled = resolvingTrackId == null) {
-                            suggestions = emptyList()
-                            suppressedSuggestionQuery = query.trim()
-                            keyboard?.hide()
-                            focusManager.clearFocus()
-                            startTrack(track, displayedTracks, index)
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 18.dp)
+                ) {
+                    itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
+                        Card(
+                            Modifier.fillMaxWidth().clickable(enabled = resolvingTrackId == null) {
+                                suggestions = emptyList()
+                                suppressedSuggestionQuery = query.trim()
+                                keyboard?.hide()
+                                focusManager.clearFocus()
+                                startTrack(track, displayedTracks, index)
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(9.dp)) {
+                                AsyncImage(model = track.thumbnailUrl, contentDescription = "Обложка ${track.title}",
+                                    modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                Text(track.title, modifier = Modifier.padding(top = 9.dp),
+                                    fontWeight = FontWeight.SemiBold, maxLines = 2,
+                                    style = MaterialTheme.typography.bodyMedium)
+                                Text(track.artist, modifier = Modifier.padding(top = 3.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Spacer(Modifier.size(28.dp))
+                Text(if (selectedTab == 1) "МОЯ МУЗЫКА" else "КОЛЛЕКЦИЯ",
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                Text(if (selectedTab == 1) "Библиотека" else "Избранное",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
+                Text(
+                    if (selectedTab == 1) "${playbackQueue.size} треков в очереди воспроизведения"
+                    else "${favoriteTracks.size} сохранённых композиций",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 18.dp)
+                )
+                if (displayedTracks.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = { startTrack(displayedTracks.first(), displayedTracks, 0) },
+                            enabled = resolvingTrackId == null, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                            Text("  Воспроизвести")
+                        }
+                        Button(onClick = {
+                            val shuffled = displayedTracks.shuffled()
+                            startTrack(shuffled.first(), shuffled, 0)
+                        }, enabled = resolvingTrackId == null, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.Shuffle, contentDescription = null)
+                            Text("  Перемешать")
+                        }
+                    }
+                }
+                if (displayedTracks.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            if (selectedTab == 1) "Очередь пока пуста. Найдите музыку на главной."
+                            else "Здесь появятся треки, добавленные в избранное.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
                     ) {
-                        Column(Modifier.fillMaxWidth().padding(9.dp)) {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().aspectRatio(1f),
-                                contentAlignment = Alignment.Center
+                        itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
+                            Row(
+                                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface,
+                                    RoundedCornerShape(14.dp)).clickable(enabled = resolvingTrackId == null) {
+                                    startTrack(track, displayedTracks, index)
+                                }.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                AsyncImage(
-                                    model = track.thumbnailUrl,
-                                    contentDescription = "Обложка ${track.title}",
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                )
-                                if (resolvingTrackId == track.id) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
-                                        shape = RoundedCornerShape(50)
-                                    ) {
-                                        CircularProgressIndicator(
-                                            Modifier.padding(12.dp).size(28.dp),
-                                            strokeWidth = 2.5.dp,
-                                            color = MaterialTheme.colorScheme.onPrimary
-                                        )
-                                    }
+                                AsyncImage(model = track.thumbnailUrl, contentDescription = null,
+                                    modifier = Modifier.size(58.dp).background(MaterialTheme.colorScheme.surfaceVariant,
+                                        RoundedCornerShape(10.dp)),
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                    Text(track.title, maxLines = 1, fontWeight = FontWeight.SemiBold)
+                                    Text(track.artist, maxLines = 1, style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                IconButton(onClick = { startTrack(track, displayedTracks, index) },
+                                    enabled = resolvingTrackId == null) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Воспроизвести")
                                 }
                             }
-                            Text(
-                                track.title,
-                                modifier = Modifier.padding(top = 9.dp),
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 2,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Text(
-                                track.artist,
-                                modifier = Modifier.padding(top = 3.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
                         }
                     }
                 }
             }
         }
-    }
+
 
     if (showFullPlayer && currentTitle.isNotBlank()) {
         ModalBottomSheet(onDismissRequest = { showFullPlayer = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.Transparent,
