@@ -784,7 +784,6 @@ private fun MusicHubApp() {
                     accountVisitorData = visitorData
                     accountDataSyncId = dataSyncId
                     accountDisplayName = displayName
-                    showGoogleLogin = false
                     runCatching {
                         accountRepository.loadAccountData(cookie, visitorData, dataSyncId)
                     }.onSuccess { data ->
@@ -794,6 +793,7 @@ private fun MusicHubApp() {
                     }.onFailure {
                         accountError = it.message ?: "Аккаунт подключён, но библиотеку пока не удалось загрузить."
                     }
+                    showGoogleLogin = false
                 } finally {
                     accountLoading = false
                 }
