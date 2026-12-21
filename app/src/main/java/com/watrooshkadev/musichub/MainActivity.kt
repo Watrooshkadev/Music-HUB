@@ -65,7 +65,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -247,9 +246,7 @@ private fun MusicHubApp() {
                 val mediaItemBuilder = MediaItem.Builder()
                     .setUri(audioStream.url)
                     .setMediaMetadata(metadata)
-                if (audioStream.isDashManifest) {
-                    mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
-                }
+                audioStream.manifestMimeType?.let(mediaItemBuilder::setMimeType)
                 val mediaItem = mediaItemBuilder.build()
                 fallbackMediaItem = audioStream.fallbackUrl?.let { fallbackUrl ->
                     MediaItem.Builder().setUri(fallbackUrl).setMediaMetadata(metadata).build()
