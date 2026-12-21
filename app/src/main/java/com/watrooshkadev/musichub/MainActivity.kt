@@ -815,40 +815,42 @@ private fun MusicHubApp() {
                                         modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
                                 }
                                 items(accountPlaylists, key = { "account_playlist_${it.id}" }) { item ->
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                                            .background(
-                                                if (selectedLibraryPlaylist?.id == item.id) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
-                                                RoundedCornerShape(14.dp)
-                                            )
-                                            .clickable(enabled = !libraryPlaylistLoading) {
-                                                selectedLibraryPlaylist = item
-                                                libraryPlaylistTracks = emptyList()
-                                                scope.launch {
-                                                    libraryPlaylistLoading = true
-                                                    accountError = null
-                                                    runCatching {
-                                                        accountRepository.loadPlaylistTracks(item.id, accountCookie, accountVisitorData, accountDataSyncId)
-                                                    }.onSuccess { tracks ->
-                                                        libraryPlaylistTracks = tracks
-                                                        if (tracks.isEmpty()) accountError = "В плейлисте «${item.title}» не удалось найти композиции."
-                                                    }.onFailure { error ->
-                                                        accountError = error.message ?: "Не удалось загрузить плейлист."
-                                                    }
-                                                    libraryPlaylistLoading = false
-                                                }
-                                            }.padding(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
+                                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))) {
                                         AsyncImage(model = item.thumbnailUrl, contentDescription = null,
-                                            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(9.dp)),
+                                            modifier = Modifier.matchParentSize().blur(30.dp),
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                                            Text(item.title, maxLines = 1, fontWeight = FontWeight.Medium)
-                                            Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Box(Modifier.matchParentSize().background(Color(0xB83A2108)))
+                                        Row(
+                                            Modifier.fillMaxWidth()
+                                                .clickable(enabled = !libraryPlaylistLoading) {
+                                                    selectedLibraryPlaylist = item
+                                                    libraryPlaylistTracks = emptyList()
+                                                    scope.launch {
+                                                        libraryPlaylistLoading = true
+                                                        accountError = null
+                                                        runCatching {
+                                                            accountRepository.loadPlaylistTracks(item.id, accountCookie, accountVisitorData, accountDataSyncId)
+                                                        }.onSuccess { tracks ->
+                                                            libraryPlaylistTracks = tracks
+                                                            if (tracks.isEmpty()) accountError = "В плейлисте «${item.title}» не удалось найти композиции."
+                                                        }.onFailure { error ->
+                                                            accountError = error.message ?: "Не удалось загрузить плейлист."
+                                                        }
+                                                        libraryPlaylistLoading = false
+                                                    }
+                                                }.padding(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            AsyncImage(model = item.thumbnailUrl, contentDescription = null,
+                                                modifier = Modifier.size(52.dp).clip(RoundedCornerShape(9.dp)),
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                                Text(item.title, maxLines = 1, fontWeight = FontWeight.Medium, color = Color.White)
+                                                Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall,
+                                                    color = Color.White.copy(alpha = 0.92f))
+                                            }
+                                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Открыть плейлист", tint = Color.White)
                                         }
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Открыть плейлист")
                                     }
                                 }
                             }
