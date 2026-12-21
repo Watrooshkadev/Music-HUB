@@ -648,24 +648,18 @@ private fun MusicHubApp() {
                                 startTrack(track, displayedTracks, index)
                             },
                             shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color(0xA85B350B))
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                         ) {
-                            Box(Modifier.fillMaxWidth()) {
-                                AsyncImage(model = track.thumbnailUrl, contentDescription = null,
-                                    modifier = Modifier.matchParentSize().blur(30.dp),
+                            Column(Modifier.fillMaxWidth().padding(9.dp)) {
+                                AsyncImage(model = track.thumbnailUrl, contentDescription = "Обложка ${track.title}",
+                                    modifier = Modifier.fillMaxWidth().aspectRatio(1f),
                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                Box(Modifier.matchParentSize().background(Color(0xA83A2108)))
-                                Column(Modifier.fillMaxWidth().padding(9.dp)) {
-                                    AsyncImage(model = track.thumbnailUrl, contentDescription = "Обложка ${track.title}",
-                                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)),
-                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                    Text(track.title, modifier = Modifier.padding(top = 9.dp),
-                                        color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2,
-                                        style = MaterialTheme.typography.bodyMedium)
-                                    Text(track.artist, modifier = Modifier.padding(top = 3.dp),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color.White.copy(alpha = 0.92f), maxLines = 1)
-                                }
+                                Text(track.title, modifier = Modifier.padding(top = 9.dp),
+                                    fontWeight = FontWeight.SemiBold, maxLines = 2,
+                                    style = MaterialTheme.typography.bodyMedium)
+                                Text(track.artist, modifier = Modifier.padding(top = 3.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                             }
                         }
                     }
@@ -815,42 +809,40 @@ private fun MusicHubApp() {
                                         modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
                                 }
                                 items(accountPlaylists, key = { "account_playlist_${it.id}" }) { item ->
-                                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))) {
-                                        AsyncImage(model = item.thumbnailUrl, contentDescription = null,
-                                            modifier = Modifier.matchParentSize().blur(30.dp),
-                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                        Box(Modifier.matchParentSize().background(Color(0xB83A2108)))
-                                        Row(
-                                            Modifier.fillMaxWidth()
-                                                .clickable(enabled = !libraryPlaylistLoading) {
-                                                    selectedLibraryPlaylist = item
-                                                    libraryPlaylistTracks = emptyList()
-                                                    scope.launch {
-                                                        libraryPlaylistLoading = true
-                                                        accountError = null
-                                                        runCatching {
-                                                            accountRepository.loadPlaylistTracks(item.id, accountCookie, accountVisitorData, accountDataSyncId)
-                                                        }.onSuccess { tracks ->
-                                                            libraryPlaylistTracks = tracks
-                                                            if (tracks.isEmpty()) accountError = "В плейлисте «${item.title}» не удалось найти композиции."
-                                                        }.onFailure { error ->
-                                                            accountError = error.message ?: "Не удалось загрузить плейлист."
-                                                        }
-                                                        libraryPlaylistLoading = false
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                            .background(
+                                                if (selectedLibraryPlaylist?.id == item.id) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
+                                                RoundedCornerShape(14.dp)
+                                            )
+                                            .clickable(enabled = !libraryPlaylistLoading) {
+                                                selectedLibraryPlaylist = item
+                                                libraryPlaylistTracks = emptyList()
+                                                scope.launch {
+                                                    libraryPlaylistLoading = true
+                                                    accountError = null
+                                                    runCatching {
+                                                        accountRepository.loadPlaylistTracks(item.id, accountCookie, accountVisitorData, accountDataSyncId)
+                                                    }.onSuccess { tracks ->
+                                                        libraryPlaylistTracks = tracks
+                                                        if (tracks.isEmpty()) accountError = "В плейлисте «${item.title}» не удалось найти композиции."
+                                                    }.onFailure { error ->
+                                                        accountError = error.message ?: "Не удалось загрузить плейлист."
                                                     }
-                                                }.padding(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            AsyncImage(model = item.thumbnailUrl, contentDescription = null,
-                                                modifier = Modifier.size(52.dp).clip(RoundedCornerShape(9.dp)),
-                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                                                Text(item.title, maxLines = 1, fontWeight = FontWeight.Medium, color = Color.White)
-                                                Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall,
-                                                    color = Color.White.copy(alpha = 0.92f))
-                                            }
-                                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Открыть плейлист", tint = Color.White)
+                                                    libraryPlaylistLoading = false
+                                                }
+                                            }.padding(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        AsyncImage(model = item.thumbnailUrl, contentDescription = null,
+                                            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(9.dp)),
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                            Text(item.title, maxLines = 1, fontWeight = FontWeight.Medium)
+                                            Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Открыть плейлист")
                                     }
                                 }
                             }
@@ -862,20 +854,17 @@ private fun MusicHubApp() {
                                         modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
                                 }
                                 items(accountAlbums, key = { "account_album_${it.id}" }) { item ->
-                                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                         AsyncImage(model = item.thumbnailUrl, contentDescription = null,
-                                            modifier = Modifier.matchParentSize().blur(28.dp),
+                                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                        Box(Modifier.matchParentSize().background(Color(0xB83A2108)))
-                                        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            AsyncImage(model = item.thumbnailUrl, contentDescription = null,
-                                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
-                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                                                Text(item.title, maxLines = 1, fontWeight = FontWeight.Medium, color = Color.White)
-                                                Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall,
-                                                    color = Color.White.copy(alpha = 0.92f))
-                                            }
+                                        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                            Text(item.title, maxLines = 1, fontWeight = FontWeight.Medium)
+                                            Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
                                 }
@@ -909,26 +898,21 @@ private fun MusicHubApp() {
                         }
                         itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
                             Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                                    .clickable(enabled = resolvingTrackId == null) {
-                                        startTrack(track, displayedTracks, index)
-                                    },
+                                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface,
+                                    RoundedCornerShape(14.dp)).clickable(enabled = resolvingTrackId == null) {
+                                    startTrack(track, displayedTracks, index)
+                                }.padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(Modifier.fillMaxWidth()) {
-                                    AsyncImage(model = track.thumbnailUrl, contentDescription = null,
-                                        modifier = Modifier.matchParentSize().blur(28.dp),
-                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                    Box(Modifier.matchParentSize().background(Color(0xB83A2108)))
-                                    Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        AsyncImage(model = track.thumbnailUrl, contentDescription = null,
-                                            modifier = Modifier.size(58.dp).clip(RoundedCornerShape(10.dp)),
-                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                            Text(track.title, maxLines = 1, fontWeight = FontWeight.SemiBold, color = Color.White)
-                                            Text(track.artist, maxLines = 1, style = MaterialTheme.typography.bodySmall,
-                                                color = Color.White.copy(alpha = 0.92f))
-                                        }
+                                AsyncImage(model = track.thumbnailUrl, contentDescription = null,
+                                    modifier = Modifier.size(58.dp).background(MaterialTheme.colorScheme.surfaceVariant,
+                                        RoundedCornerShape(10.dp)),
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                    Text(track.title, maxLines = 1, fontWeight = FontWeight.SemiBold)
+                                    Text(track.artist, maxLines = 1, style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                                 val isActiveTrack = playbackQueue.getOrNull(queueIndex)?.id == track.id
                                 if (resolvingTrackId == track.id || (isActiveTrack && isPlaying)) {
                                     LightFlowIndicator()
