@@ -113,7 +113,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.decorView.setBackgroundColor(android.graphics.Color.rgb(9, 9, 13))
-        window.statusBarColor = android.graphics.Color.rgb(9, 9, 13)
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
         setContent { MusicHubTheme { MusicHubApp() } }
     }
@@ -369,19 +368,30 @@ private fun MusicHubApp() {
                                 Text(currentArtist.ifBlank { "YouTube Music" }, style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.70f), maxLines = 1)
                             }
-                            GlassIconControl(Icons.Rounded.SkipPrevious, "Предыдущий трек",
-                                onClick = { playQueueOffset(-1) }, enabled = queueIndex > 0 && resolvingTrackId == null,
-                                size = 42.dp, iconSize = 23.dp)
-                            GlassIconControl(
-                                if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                if (isPlaying) "Пауза" else "Продолжить",
+                            IconButton(
+                                onClick = { playQueueOffset(-1) },
+                                enabled = queueIndex > 0 && resolvingTrackId == null,
+                                modifier = Modifier.size(42.dp)
+                            ) {
+                                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Предыдущий трек",
+                                    tint = Color.White, modifier = Modifier.size(23.dp))
+                            }
+                            IconButton(
                                 onClick = { if (controller?.isPlaying == true) controller?.pause() else controller?.play() },
-                                size = 46.dp, iconSize = 29.dp
-                            )
-                            GlassIconControl(Icons.Rounded.SkipNext, "Следующий трек",
+                                modifier = Modifier.size(46.dp)
+                            ) {
+                                Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isPlaying) "Пауза" else "Продолжить",
+                                    tint = Color.White, modifier = Modifier.size(29.dp))
+                            }
+                            IconButton(
                                 onClick = { playQueueOffset(1) },
                                 enabled = queueIndex >= 0 && queueIndex < playbackQueue.lastIndex && resolvingTrackId == null,
-                                size = 42.dp, iconSize = 23.dp)
+                                modifier = Modifier.size(42.dp)
+                            ) {
+                                Icon(Icons.Rounded.SkipNext, contentDescription = "Следующий трек",
+                                    tint = Color.White, modifier = Modifier.size(23.dp))
+                            }
                         }
                         Spacer(Modifier.height(5.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
