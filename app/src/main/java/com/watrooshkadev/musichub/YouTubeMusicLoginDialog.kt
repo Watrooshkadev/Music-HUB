@@ -115,7 +115,7 @@ fun YouTubeMusicLoginDialog(
                                         null
                                     )
                                     if (url?.startsWith("https://music.youtube.com") == true) {
-                                        ready = true
+                                        ready = false
                                     }
                                 }
                             }
@@ -134,6 +134,7 @@ fun YouTubeMusicLoginDialog(
                                         val rawSyncId = data.optString("delegatedSessionId")
                                             .ifBlank { data.optString("dataSyncId") }
                                         dataSyncId = rawSyncId.substringAfter("||", rawSyncId).ifBlank { rawSyncId.substringBefore("||") }
+                                        ready = visitorData.isNotBlank() && webView?.url?.startsWith("https://music.youtube.com") == true
                                     }
                                 }
                             }, "MusicHubBridge")
