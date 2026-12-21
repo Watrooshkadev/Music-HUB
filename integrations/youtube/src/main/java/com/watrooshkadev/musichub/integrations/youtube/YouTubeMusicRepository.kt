@@ -7,6 +7,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+import java.io.IOException
 import java.time.Year
 import java.util.concurrent.atomic.AtomicBoolean
 import org.schabi.newpipe.extractor.NewPipe
@@ -84,8 +86,9 @@ class YouTubeMusicRepository {
     ): ResolvedAudioStream = withContext(Dispatchers.IO) {
         initializeExtractor()
         val startedAt = SystemClock.elapsedRealtime()
-        val extractor = ServiceList.YouTube.getStreamExtractor(trackUrl)
-        extractor.fetchPage()
+        val extractor = retryIo("stream extraction") {
+            ServiceList.YouTube.getStreamExtractor(trackUrl).also { it.fetchPage() }
+        }
         val extractionMs = SystemClock.elapsedRealtime() - startedAt
 
         val playableStreams = extractor.audioStreams.filter { it.isUrl && it.content.isNotBlank() }
@@ -169,6 +172,34 @@ class YouTubeMusicRepository {
     private fun upgradeThumbnailUrl(url: String): String =
         url.replace(Regex("=w\\d+-h\\d+"), "=w800-h800")
             .replace(Regex("=s\\d+"), "=s800")
+
+    /**
+     * Retry only transport-level failures. Extractor/YouTube rejection responses
+     * are not retried, to avoid amplifying rate limits or bot checks.
+     */
+    private suspend fun <T> retryIo(
+        operationName: String,
+        maxAttempts: Int = 3,
+        operation: () -> T
+    ): T {
+        var lastError: IOException? = null
+        repeat(maxAttempts) { attempt ->
+            try {
+                return operation()
+            } catch (error: IOException) {
+                lastError = error
+                if (attempt < maxAttempts - 1) {
+                    val waitMs = 700L * (attempt + 1)
+                    Log.w(TAG, "$operationName failed (attempt ${attempt + 1}/$maxAttempts); retrying in ${waitMs}ms", error)
+                    delay(waitMs)
+                }
+            }
+        }
+        throw IOException(
+            "Не удалось получить аудиопоток после $maxAttempts попыток. Проверьте подключение и DNS.",
+            lastError
+        )
+    }
 
     private fun initializeExtractor() {
         if (initialized.compareAndSet(false, true)) {
