@@ -26,8 +26,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.Arrangement
@@ -44,7 +42,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
@@ -125,7 +122,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.decorView.setBackgroundColor(android.graphics.Color.rgb(9, 9, 13))
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
-        setContent { MusicHubTheme { MusicHubApp() } }
+        setContent {
+            MusicHubTheme {
+                Box(Modifier.fillMaxSize()) {
+                    AmbientMusicBackground()
+                    MusicHubApp()
+                }
+            }
+        }
     }
 }
 
@@ -157,7 +161,6 @@ private fun MusicHubApp() {
     var libraryPlaylistTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var libraryPlaylistLoading by remember { mutableStateOf(false) }
     var showQueueDialog by remember { mutableStateOf(false) }
-    var autoAdvanceRequested by remember { mutableStateOf(false) }
     var accountLoading by remember { mutableStateOf(false) }
     var accountError by remember { mutableStateOf<String?>(null) }
     var showGoogleLogin by remember { mutableStateOf(false) }
@@ -304,16 +307,7 @@ private fun MusicHubApp() {
                     Player.STATE_READY -> if (mediaController?.playWhenReady == true) {
                         status = "Воспроизводится: $currentTitle"
                     }
-                    Player.STATE_ENDED -> {
-                        val nextIndex = queueIndex + 1
-                        val nextTrack = playbackQueue.getOrNull(nextIndex)
-                        if (nextTrack != null) {
-                            status = "Следующая композиция: ${nextTrack.title}"
-                            autoAdvanceRequested = true
-                        } else {
-                            status = "Композиция завершена."
-                        }
-                    }
+                    Player.STATE_ENDED -> status = "Композиция завершена."
                     Player.STATE_IDLE -> if (resolvingTrackId == null) status = "Плеер ожидает композицию."
                 }
             }
@@ -338,18 +332,37 @@ private fun MusicHubApp() {
                 currentArtist = mediaItem?.mediaMetadata?.artist?.toString().orEmpty()
                 currentArtwork = mediaItem?.mediaMetadata?.artworkUri?.toString()
                 val videoId = mediaItem?.mediaId.orEmpty()
-                if (videoId.isNotBlank() && playbackQueue.isEmpty()) {
-                    playbackQueue = listOf(
-                        YouTubeTrack(
-                            id = videoId,
-                            title = currentTitle,
-                            artist = currentArtist,
-                            durationSeconds = (mediaController?.duration?.coerceAtLeast(0L) ?: 0L) / 1000L,
-                            thumbnailUrl = currentArtwork,
-                            pageUrl = "https://www.youtube.com/watch?v=$videoId"
-                        )
-                    )
-                    queueIndex = 0
+                if (videoId.isNotBlank()) {
+                    val transitionedIndex = playbackQueue.indexOfFirst { it.id == videoId }
+                    if (transitionedIndex >= 0) queueIndex = transitionedIndex
+                    val nextIndex = if (transitionedIndex >= 0) transitionedIndex + 1 else -1
+                    val nextTrack = playbackQueue.getOrNull(nextIndex)
+                    if (nextTrack != null && mediaController != null &&
+                        mediaController.mediaItemCount <= mediaController.currentMediaItemIndex + 1
+                    ) {
+                        scope.launch {
+                            runCatching { repository.resolveAudioStream(nextTrack.pageUrl, lowDataMode = lowDataMode) }
+                                .onSuccess { nextStream ->
+                                    val nextMetadata = MediaMetadata.Builder()
+                                        .setTitle(nextTrack.title)
+                                        .setArtist(nextTrack.artist)
+                                        .setArtworkUri(nextTrack.thumbnailUrl?.let(android.net.Uri::parse))
+                                        .build()
+                                    val nextPreloadUrl = nextStream.fallbackUrl
+                                        ?: nextStream.url.takeIf { nextStream.manifestMimeType == null }
+                                    val nextTag = nextTrack.durationSeconds to nextPreloadUrl
+                                    val builder = MediaItem.Builder()
+                                        .setMediaId(nextTrack.id)
+                                        .setUri(nextStream.url)
+                                        .setMediaMetadata(nextMetadata)
+                                        .setTag(nextTag)
+                                    nextStream.manifestMimeType?.let(builder::setMimeType)
+                                    if (mediaController.mediaItemCount <= mediaController.currentMediaItemIndex + 1) {
+                                        mediaController.addMediaItem(builder.build())
+                                    }
+                                }
+                        }
+                    }
                 }
                 suggestions = emptyList()
                 currentPosition = 0L
@@ -386,7 +399,7 @@ private fun MusicHubApp() {
             fallbackMediaItem = null
             status = "Получаем аудиопоток: ${track.title}"
             try {
-                val audioStream = repository.resolveAudioStream(track.pageUrl, lowDataMode = true)
+                val audioStream = repository.resolveAudioStream(track.pageUrl, lowDataMode = lowDataMode)
                 val metadata = MediaMetadata.Builder()
                     .setTitle(track.title)
                     .setArtist(track.artist)
@@ -409,6 +422,8 @@ private fun MusicHubApp() {
                         .setTag(preloadInfo).build()
                 }
                 val activeController = controller ?: error("Плеер ещё подключается. Повтори попытку.")
+                // Start immediately; the transition listener resolves and appends the next item
+                // asynchronously while the current song is already playing.
                 activeController.setMediaItem(mediaItem)
                 activeController.prepare()
                 activeController.play()
@@ -426,37 +441,21 @@ private fun MusicHubApp() {
     fun playQueueOffset(offset: Int) {
         val nextIndex = queueIndex + offset
         val nextTrack = playbackQueue.getOrNull(nextIndex) ?: return
-        startTrack(nextTrack, playbackQueue, nextIndex)
-    }
-    LaunchedEffect(autoAdvanceRequested) {
-        if (autoAdvanceRequested) {
-            autoAdvanceRequested = false
-            playQueueOffset(1)
+        val activeController = controller
+        if (offset == 1 && activeController != null &&
+            activeController.currentMediaItemIndex + 1 < activeController.mediaItemCount &&
+            activeController.getMediaItemAt(activeController.currentMediaItemIndex + 1).mediaId == nextTrack.id
+        ) {
+            activeController.seekToNextMediaItem()
+        } else {
+            startTrack(nextTrack, playbackQueue, nextIndex)
         }
     }
 
     BackHandler(showQueueDialog) { showQueueDialog = false }
     BackHandler(showFullPlayer && !showQueueDialog) { showFullPlayer = false }
 
-    CompositionLocalProvider(LocalContentColor provides Color(0xFFFFF8F0)) {
-    Box(Modifier.fillMaxSize().background(Color(0xFF17120F))) {
-        if (selectedTab != 3) {
-            Box(Modifier.fillMaxSize()) {
-                Box(
-                    Modifier.offset(x = (-175).dp, y = 35.dp).size(500.dp)
-                        .blur(190.dp).background(Color(0xBFFF7900), CircleShape)
-                )
-                Box(
-                    Modifier.align(Alignment.BottomEnd).offset(x = 145.dp, y = 105.dp).size(520.dp)
-                        .blur(205.dp).background(Color(0xA6FFB52E), CircleShape)
-                )
-                Box(
-                    Modifier.align(Alignment.CenterEnd).offset(x = 125.dp, y = (-145).dp).size(410.dp)
-                        .blur(180.dp).background(Color(0x80FF6500), CircleShape)
-                )
-            }
-        }
-        Scaffold(
+    Scaffold(
         containerColor = Color.Transparent,
         bottomBar = {
             Column {
@@ -468,7 +467,7 @@ private fun MusicHubApp() {
                         .clickable { showFullPlayer = true }
                 ) {
                     AsyncImage(
-                        model = sizedArtworkUrl(currentArtwork, lowDataMode),
+                        model = currentArtwork,
                         contentDescription = null,
                         modifier = Modifier.fillMaxSize().blur(30.dp),
                         contentScale = androidx.compose.ui.layout.ContentScale.Crop
@@ -477,16 +476,16 @@ private fun MusicHubApp() {
                         Modifier.fillMaxSize().background(
                             Brush.verticalGradient(
                                 listOf(
-                                    Color.Black.copy(alpha = 0.78f),
-                                    Color.Black.copy(alpha = 0.42f),
-                                    Color.Black.copy(alpha = 0.62f)
+                                    Color.Black.copy(alpha = 0.56f),
+                                    Color.Black.copy(alpha = 0.28f),
+                                    Color.Black.copy(alpha = 0.48f)
                                 )
                             )
                         )
                     )
                     Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            AsyncImage(model = sizedArtworkUrl(currentArtwork, lowDataMode), contentDescription = null,
+                            AsyncImage(model = currentArtwork, contentDescription = null,
                                 modifier = Modifier.size(52.dp).background(Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp)),
                                 contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                             Column(Modifier.weight(1f).padding(start = 12.dp)) {
@@ -560,12 +559,32 @@ private fun MusicHubApp() {
             }
         }
     ) { padding ->
-        val displayedTracks = when (selectedTab) {
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            AsyncImage(
+                model = currentArtwork,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize().blur(64.dp),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                alpha = 0.42f
+            )
+            Box(Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(Color(0xAA151A26), Color(0xCC11151F), Color(0xEE101319))
+                )
+            ))
+            Box(Modifier.fillMaxSize().background(
+                Brush.radialGradient(
+                    listOf(Color(0x554C719B), Color(0x334E477F), Color.Transparent),
+                    center = Offset(0.15f, 0.12f),
+                    radius = 1050f
+                )
+            ))
+            val displayedTracks = when (selectedTab) {
             1 -> libraryPlaylistTracks
             2 -> favoriteTracks
             else -> if (query.trim().length >= 2) results else popularTracks
         }
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
             if (selectedTab == 0) {
                 Spacer(Modifier.size(24.dp))
                 Text("MUSIC HUB", color = MaterialTheme.colorScheme.primary,
@@ -645,7 +664,7 @@ private fun MusicHubApp() {
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                         ) {
                             Column(Modifier.fillMaxWidth().padding(9.dp)) {
-                                AsyncImage(model = sizedArtworkUrl(track.thumbnailUrl, lowDataMode), contentDescription = "Обложка ${track.title}",
+                                AsyncImage(model = track.thumbnailUrl, contentDescription = "Обложка ${track.title}",
                                     modifier = Modifier.fillMaxWidth().aspectRatio(1f),
                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                                 Text(track.title, modifier = Modifier.padding(top = 9.dp),
@@ -828,7 +847,7 @@ private fun MusicHubApp() {
                                             }.padding(8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        AsyncImage(model = sizedArtworkUrl(item.thumbnailUrl, lowDataMode), contentDescription = null,
+                                        AsyncImage(model = item.thumbnailUrl, contentDescription = null,
                                             modifier = Modifier.size(52.dp).clip(RoundedCornerShape(9.dp)),
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                                         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
@@ -852,7 +871,7 @@ private fun MusicHubApp() {
                                         Modifier.fillMaxWidth().padding(vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        AsyncImage(model = sizedArtworkUrl(item.thumbnailUrl, lowDataMode), contentDescription = null,
+                                        AsyncImage(model = item.thumbnailUrl, contentDescription = null,
                                             modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                                         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
@@ -898,7 +917,7 @@ private fun MusicHubApp() {
                                 }.padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                AsyncImage(model = sizedArtworkUrl(track.thumbnailUrl, lowDataMode), contentDescription = null,
+                                AsyncImage(model = track.thumbnailUrl, contentDescription = null,
                                     modifier = Modifier.size(58.dp).background(MaterialTheme.colorScheme.surfaceVariant,
                                         RoundedCornerShape(10.dp)),
                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop)
@@ -921,6 +940,7 @@ private fun MusicHubApp() {
                     }
                 }
             }
+        }
         }
     }
 
@@ -962,8 +982,6 @@ private fun MusicHubApp() {
                 }
             }
         )
-        }
-    }
     }
 
     if (showQueueDialog) {
@@ -1005,7 +1023,7 @@ private fun MusicHubApp() {
                                         }.padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    AsyncImage(model = sizedArtworkUrl(track.thumbnailUrl, lowDataMode), contentDescription = null,
+                                    AsyncImage(model = track.thumbnailUrl, contentDescription = null,
                                         modifier = Modifier.size(46.dp).clip(RoundedCornerShape(8.dp)),
                                         contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                                     Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
@@ -1029,18 +1047,28 @@ private fun MusicHubApp() {
             BoxWithConstraints(Modifier.fillMaxWidth().fillMaxHeight()) {
                 Box(Modifier.fillMaxSize().background(Color(0xFF09090D)))
                 AsyncImage(
-                    model = sizedArtworkUrl(currentArtwork, lowDataMode),
+                    model = currentArtwork,
                     contentDescription = null,
-                    modifier = Modifier.fillMaxSize().blur(48.dp),
+                    modifier = Modifier.fillMaxSize().blur(66.dp),
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    alpha = 0.72f
+                    alpha = 0.90f
                 )
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                    listOf(
-                        Color.Black.copy(alpha = 0.72f),
-                        Color(0x99111116),
-                        Color(0xCC09090D)
+                Box(Modifier.fillMaxSize().background(
+                    Brush.radialGradient(
+                        colors = listOf(Color(0x997D345F), Color(0x55403E83), Color.Transparent),
+                        center = Offset(0.18f, 0.22f),
+                        radius = 1100f
                     )
+                ))
+                Box(Modifier.fillMaxSize().background(
+                    Brush.radialGradient(
+                        colors = listOf(Color(0x7750A6B8), Color(0x33465D9B), Color.Transparent),
+                        center = Offset(0.88f, 0.52f),
+                        radius = 1050f
+                    )
+                ))
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                    listOf(Color(0x55202435), Color(0x7730384B), Color(0xAA11151F), Color(0xDD090B11))
                 )))
                 Column(Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 24.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1057,7 +1085,7 @@ private fun MusicHubApp() {
                         }
                     }
                     Spacer(Modifier.height(18.dp))
-                    AsyncImage(model = sizedArtworkUrl(currentArtwork, lowDataMode), contentDescription = "Обложка композиции",
+                    AsyncImage(model = currentArtwork, contentDescription = "Обложка композиции",
                         modifier = Modifier.fillMaxWidth().aspectRatio(1f).padding(horizontal = 8.dp),
                         contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                     Spacer(Modifier.height(28.dp))
@@ -1245,13 +1273,13 @@ private fun SettingsContent(
                 }
             }
             item {
-                Text("КАЧЕСТВО ОБЛОЖЕК", style = MaterialTheme.typography.labelMedium,
+                Text("ВОСПРОИЗВЕДЕНИЕ", style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).padding(end = 12.dp)) {
                             Text("Экономия трафика", fontWeight = FontWeight.SemiBold)
-                            Text("Загружать обложки в низком качестве",
+                            Text("Использовать более экономный режим получения аудио",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked = lowDataMode, onCheckedChange = onLowDataModeChange)
@@ -1486,22 +1514,45 @@ private fun PlaybackProgressBar(
     }
 }
 
-private fun sizedArtworkUrl(url: String?, lowDataMode: Boolean): String? {
-    if (url.isNullOrBlank()) return url
-    val edge = if (lowDataMode) 160 else 1000
-    return url
-        .replace(Regex("=w\\d+-h\\d+"), "=w$edge-h$edge")
-        .replace(Regex("=s\\d+"), "=s$edge")
-}
-
-private fun formatFileSize(bytes: Long): String = when {
-    bytes >= 1_000_000_000L -> "%.2f ГБ".format(bytes / 1_000_000_000.0)
-    bytes >= 1_000_000L -> "%.1f МБ".format(bytes / 1_000_000.0)
-    bytes >= 1_000L -> "%.0f КБ".format(bytes / 1_000.0)
-    else -> "$bytes Б"
-}
-
 private fun formatDuration(seconds: Long): String {
     if (seconds < 0) return "—:—"
     return "%d:%02d".format(seconds / 60, seconds % 60)
+}
+
+@androidx.compose.runtime.Composable
+private fun AmbientMusicBackground() {
+    Box(
+        Modifier.fillMaxSize().background(
+            Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFF17131D),
+                    Color(0xFF11151D),
+                    Color(0xFF17121A),
+                    Color(0xFF10151B)
+                )
+            )
+        )
+    ) {
+        Box(
+            Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 72.dp)
+                .size(300.dp).background(Color(0xFFB52E55).copy(alpha = 0.48f), CircleShape)
+                .blur(105.dp)
+        )
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(end = 4.dp, top = 190.dp)
+                .size(270.dp).background(Color(0xFF493C9B).copy(alpha = 0.52f), CircleShape)
+                .blur(110.dp)
+        )
+        Box(
+            Modifier.align(Alignment.CenterStart).padding(start = 20.dp)
+                .size(250.dp).background(Color(0xFF176B83).copy(alpha = 0.38f), CircleShape)
+                .blur(115.dp)
+        )
+        Box(
+            Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 110.dp)
+                .size(310.dp).background(Color(0xFF8A315D).copy(alpha = 0.34f), CircleShape)
+                .blur(120.dp)
+        )
+        Box(Modifier.fillMaxSize().background(Color(0x6610141B)))
+    }
 }

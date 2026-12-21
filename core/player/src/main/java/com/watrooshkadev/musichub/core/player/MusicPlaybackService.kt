@@ -23,6 +23,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import org.chromium.net.CronetEngine
 import java.util.concurrent.Executors
+import java.util.concurrent.ConcurrentHashMap
 
 @OptIn(UnstableApi::class)
 class MusicPlaybackService : MediaSessionService() {
@@ -31,7 +32,7 @@ class MusicPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var cronetEngine: CronetEngine? = null
     private var cache: SimpleCache? = null
-    private var activePreload: CacheWriter? = null
+    private val activePreloads = ConcurrentHashMap.newKeySet<CacheWriter>()
 
     override fun onCreate() {
         super.onCreate()
@@ -83,8 +84,6 @@ class MusicPlaybackService : MediaSessionService() {
         exoPlayer.addAnalyticsListener(EventLogger())
         exoPlayer.addListener(object : androidx.media3.common.Player.Listener {
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
-                activePreload?.cancel()
-                activePreload = null
                 val preloadInfo = mediaItem?.localConfiguration?.tag as? Pair<*, *> ?: return
                 val durationSeconds = preloadInfo.first as? Long ?: return
                 val preloadUrl = preloadInfo.second as? String ?: return
@@ -104,16 +103,20 @@ class MusicPlaybackService : MediaSessionService() {
                         Log.i(TAG, "Full-track preload progress: " + bytesCached + "/" + total + " bytes")
                     }
                 )
-                activePreload = writer
+                activePreloads.add(writer)
                 Log.i(TAG, "Full-track preload started from byte 0: " + uri)
                 preloadExecutor.execute {
-                    runCatching { writer.cache() }
-                        .onSuccess { Log.i(TAG, "Full-track preload completed; entire resource cached: " + uri) }
-                        .onFailure { error ->
-                            if (error !is java.io.InterruptedIOException) {
-                                Log.w(TAG, "Full-track preload stopped: " + uri, error)
+                    try {
+                        runCatching { writer.cache() }
+                            .onSuccess { Log.i(TAG, "Full-track preload completed; entire resource cached: " + uri) }
+                            .onFailure { error ->
+                                if (error !is java.io.InterruptedIOException) {
+                                    Log.w(TAG, "Full-track preload stopped: " + uri, error)
+                                }
                             }
-                        }
+                    } finally {
+                        activePreloads.remove(writer)
+                    }
                 }
             }
         })
@@ -151,8 +154,8 @@ class MusicPlaybackService : MediaSessionService() {
     override fun onDestroy() {
         mediaSession?.release()
         mediaSession = null
-        activePreload?.cancel()
-        activePreload = null
+        activePreloads.forEach { runCatching { it.cancel() } }
+        activePreloads.clear()
         player?.release()
         player = null
         cache?.release()
@@ -168,7 +171,7 @@ class MusicPlaybackService : MediaSessionService() {
         val cronetExecutor = Executors.newFixedThreadPool(4) { runnable ->
             Thread(runnable, "MusicHub-Cronet").apply { isDaemon = true }
         }
-        val preloadExecutor = Executors.newSingleThreadExecutor { runnable ->
+        val preloadExecutor = Executors.newFixedThreadPool(2) { runnable ->
             Thread(runnable, "MusicHub-FullTrackPreload").apply { isDaemon = true }
         }
     }
