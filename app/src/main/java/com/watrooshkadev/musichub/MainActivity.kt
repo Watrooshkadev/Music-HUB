@@ -863,17 +863,20 @@ private fun MusicHubApp() {
                                         modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
                                 }
                                 items(accountAlbums, key = { "account_album_${it.id}" }) { item ->
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
+                                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))) {
                                         AsyncImage(model = item.thumbnailUrl, contentDescription = null,
-                                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
+                                            modifier = Modifier.matchParentSize().blur(28.dp),
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                                            Text(item.title, maxLines = 1, fontWeight = FontWeight.Medium)
-                                            Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Box(Modifier.matchParentSize().background(Color(0xB83A2108)))
+                                        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            AsyncImage(model = item.thumbnailUrl, contentDescription = null,
+                                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                                Text(item.title, maxLines = 1, fontWeight = FontWeight.Medium, color = Color.White)
+                                                Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall,
+                                                    color = Color.White.copy(alpha = 0.92f))
+                                            }
                                         }
                                     }
                                 }
