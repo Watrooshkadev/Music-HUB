@@ -78,6 +78,7 @@ private fun MusicHubApp() {
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var popularTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
+    var suggestions by remember { mutableStateOf(emptyList<String>()) }
     var isSearching by remember { mutableStateOf(false) }
     var resolvingTrackId by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("Поиск и прослушивание доступны без входа в аккаунт.") }
@@ -107,7 +108,7 @@ private fun MusicHubApp() {
 
     LaunchedEffect(Unit) {
         runCatching {
-            repository.searchSongs("популярные песни 2026")
+            repository.getTrendingMusic()
         }.onSuccess { tracks ->
             popularTracks = tracks
             if (tracks.isNotEmpty() && query.isBlank()) {
@@ -125,14 +126,21 @@ private fun MusicHubApp() {
             return@LaunchedEffect
         }
 
-        delay(550)
+        delay(350)
+        if (query.trim() != searchQuery) return@LaunchedEffect
+
+        runCatching { repository.getSuggestions(searchQuery) }
+            .onSuccess { values ->
+                if (query.trim() == searchQuery) suggestions = values
+            }
+
         isSearching = true
-        status = "Подбираем треки…"
+        status = "Ищем композиции…"
         try {
             val tracks = repository.searchSongs(searchQuery)
             if (query.trim() == searchQuery) {
                 results = tracks
-                status = if (tracks.isEmpty()) "Совпадений пока нет." else "Подсказки по запросу «" + searchQuery + "»"
+                status = if (tracks.isEmpty()) "Совпадений пока нет." else "Найдено композиций: " + tracks.size
             }
         } catch (error: Throwable) {
             if (query.trim() == searchQuery) {
@@ -228,13 +236,44 @@ private fun MusicHubApp() {
 
             OutlinedTextField(
                 value = query,
-                onValueChange = { query = it },
+                onValueChange = {
+                    query = it
+                    if (it.trim().length < 2) suggestions = emptyList()
+                },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
                 label = { Text("Трек, исполнитель или альбом") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) }
             )
+
+            if (suggestions.isNotEmpty() && query.trim().length >= 2) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                        suggestions.forEach { suggestion ->
+                            Text(
+                                text = suggestion,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        query = suggestion
+                                        suggestions = emptyList()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            }
 
             Button(
                 onClick = {
