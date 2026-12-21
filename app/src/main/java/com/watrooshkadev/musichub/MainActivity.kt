@@ -470,7 +470,7 @@ private fun MusicHubApp() {
 
     if (showFullPlayer && currentTitle.isNotBlank()) {
         ModalBottomSheet(onDismissRequest = { showFullPlayer = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.Transparent,
-            dragHandle = { Surface(modifier = Modifier.padding(vertical = 10.dp).size(width = 42.dp, height = 5.dp), color = Color.White.copy(alpha = 0.65f), shape = RoundedCornerShape(50)) }) {
+            dragHandle = { Box(modifier = Modifier.padding(vertical = 10.dp).size(width = 42.dp, height = 5.dp).background(Color.White.copy(alpha = 0.65f), RoundedCornerShape(50))) }) {
             Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xFF28233A), Color(0xFF111116), Color(0xFF09090D))))) {
                 AsyncImage(model = currentArtwork, contentDescription = null, modifier = Modifier.fillMaxWidth().height(440.dp).blur(42.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop, alpha = 0.42f)
                 Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp),
