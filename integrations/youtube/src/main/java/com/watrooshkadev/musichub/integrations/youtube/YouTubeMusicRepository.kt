@@ -4,7 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
-import org.schabi.newpipe.extractor.linkhandler.SearchQueryHandler
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -22,14 +22,64 @@ class YouTubeMusicRepository {
         )
         val extractor = service.getSearchExtractor(queryHandler)
         extractor.fetchPage()
+        extractor.initialPage.items.toTracks()
+    }
 
-        extractor.initialPage.items
-            .filterIsInstance<StreamInfoItem>()
+    /**
+     * Real YouTube Music chart feed instead of pretending that a generic
+     * search query is a "popular" list.
+     */
+    suspend fun getTrendingMusic(): List<YouTubeTrack> = withContext(Dispatchers.IO) {
+        initializeExtractor()
+        val extractor = ServiceList.YouTube.kioskList.getExtractorById("trending_music", null)
+        extractor.fetchPage()
+        extractor.initialPage.items.toTracks()
+    }
+
+    suspend fun getSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
+        val normalized = query.trim()
+        if (normalized.length < 2) return@withContext emptyList()
+        initializeExtractor()
+        ServiceList.YouTube.suggestionExtractor
+            .suggestionList(normalized)
+            .distinct()
+            .take(6)
+    }
+
+    suspend fun resolveAudioUrl(trackUrl: String): String = withContext(Dispatchers.IO) {
+        initializeExtractor()
+
+        val extractor = ServiceList.YouTube.getStreamExtractor(trackUrl)
+        extractor.fetchPage()
+
+        val streams = extractor.audioStreams
+        val playableStreams = streams.filter { stream ->
+            stream.isUrl && stream.content.isNotBlank()
+        }
+        val selected = playableStreams
+            .sortedWith(
+                compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> {
+                    it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP
+                }.thenByDescending { it.averageBitrate }
+            )
+            .firstOrNull()
+
+        selected?.url?.takeIf(String::isNotBlank)
+            ?: error(
+                "YouTube не предоставил совместимый аудиопоток. " +
+                    "Попробуй другую композицию или повтори попытку позже."
+            )
+    }
+
+    private fun List<org.schabi.newpipe.extractor.InfoItem>.toTracks(): List<YouTubeTrack> =
+        filterIsInstance<StreamInfoItem>()
             .mapNotNull { item ->
                 runCatching {
                     val url = item.url
+                    val videoId = VIDEO_ID.find(url)?.groupValues?.getOrNull(1)
+                        ?: return@runCatching null
                     YouTubeTrack(
-                        id = url.substringAfter("v=").substringBefore("&"),
+                        id = videoId,
                         title = item.name,
                         artist = item.uploaderName.orEmpty().ifBlank { "YouTube Music" },
                         durationSeconds = item.duration,
@@ -38,23 +88,7 @@ class YouTubeMusicRepository {
                     )
                 }.getOrNull()
             }
-            .distinctBy { it.pageUrl }
-    }
-
-    suspend fun resolveAudioUrl(trackUrl: String): String = withContext(Dispatchers.IO) {
-        initializeExtractor()
-
-        val service = ServiceList.YouTube
-        val linkHandler = service.streamLHFactory.fromUrl(trackUrl)
-        val extractor = service.getStreamExtractor(linkHandler)
-        extractor.fetchPage()
-
-        extractor.audioStreams
-            .firstOrNull()
-            ?.content
-            ?.takeIf(String::isNotBlank)
-            ?: error("YouTube не вернул доступный аудиопоток для этой композиции")
-    }
+            .distinctBy { it.id }
 
     private fun initializeExtractor() {
         if (initialized.compareAndSet(false, true)) {
@@ -69,5 +103,6 @@ class YouTubeMusicRepository {
 
     private companion object {
         val initialized = AtomicBoolean(false)
+        val VIDEO_ID = Regex("(?:v=|youtu\\.be/)([A-Za-z0-9_-]{11})")
     }
 }
