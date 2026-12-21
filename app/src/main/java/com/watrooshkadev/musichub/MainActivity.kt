@@ -1,6 +1,9 @@
 package com.watrooshkadev.musichub
 
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
@@ -229,6 +232,8 @@ private fun MusicHubApp() {
     var currentPosition by remember { mutableStateOf(0L) }
     var duration by remember { mutableStateOf(0L) }
     var bufferedPosition by remember { mutableStateOf(0L) }
+    var cacheProgress by remember { mutableStateOf(0f) }
+    var cacheProgressTrackId by remember { mutableStateOf("") }
     var seekPosition by remember { mutableStateOf(0f) }
     var isSeeking by remember { mutableStateOf(false) }
     var fallbackMediaItem by remember { mutableStateOf<MediaItem?>(null) }
@@ -331,6 +336,23 @@ private fun MusicHubApp() {
             // Update the seek bar frequently; persistence remains throttled to every 3 seconds.
             delay(100)
         }
+    }
+
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context?, intent: Intent?) {
+                if (intent?.action != MusicPlaybackService.ACTION_CACHE_PROGRESS) return
+                cacheProgressTrackId = intent.getStringExtra(MusicPlaybackService.EXTRA_TRACK_ID).orEmpty()
+                cacheProgress = intent.getFloatExtra(MusicPlaybackService.EXTRA_PROGRESS, 0f).coerceIn(0f, 1f)
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(MusicPlaybackService.ACTION_CACHE_PROGRESS),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose { context.unregisterReceiver(receiver) }
     }
 
     DisposableEffect(controller) {
@@ -676,7 +698,7 @@ private fun MusicHubApp() {
                                 maxLines = 1)
                             PlaybackProgressBar(
                                 progress = if (duration > 0L) ((if (isSeeking) seekPosition.toLong() else currentPosition).toFloat() / duration).coerceIn(0f, 1f) else 0f,
-                                buffered = if (duration > 0L) (bufferedPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f,
+                                buffered = if (cacheProgressTrackId == controller?.currentMediaItem?.mediaId) cacheProgress else 0f,
                                 modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
                                 onSeek = { fraction ->
                                     if (duration > 0L) {
@@ -1329,13 +1351,13 @@ private fun MusicHubApp() {
                     }
                     Spacer(Modifier.height(20.dp))
                     val playedFraction = if (duration > 0) (if (isSeeking) seekPosition.toLong() else currentPosition).coerceIn(0L, duration).toFloat() / duration else 0f
-                    val bufferedFraction = if (duration > 0) (bufferedPosition.coerceIn(0L, duration).toFloat() / duration).coerceAtLeast(playedFraction) else 0f
+                    val cachedFraction = if (cacheProgressTrackId == controller?.currentMediaItem?.mediaId) cacheProgress else 0f
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(formatDuration((if (isSeeking) seekPosition.toLong() else currentPosition) / 1000),
                             style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
                         PlaybackProgressBar(
                             progress = playedFraction,
-                            buffered = bufferedFraction,
+                            buffered = cachedFraction,
                             modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
                             enabled = duration > 0,
                             onSeek = { fraction ->
