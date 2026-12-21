@@ -775,7 +775,6 @@ private fun MusicHubApp() {
                 accountError = null
                 try {
                     val displayName = accountRepository.validateSession(cookie, visitorData, dataSyncId)
-                    val data = accountRepository.loadAccountData(cookie, visitorData, dataSyncId)
                     context.getSharedPreferences("youtube_music_account", 0).edit()
                         .putString("cookie", cookie)
                         .putString("visitor_data", visitorData)
@@ -785,10 +784,16 @@ private fun MusicHubApp() {
                     accountVisitorData = visitorData
                     accountDataSyncId = dataSyncId
                     accountDisplayName = displayName
-                    accountPlaylists = data.playlists
-                    accountAlbums = data.albums
-                    favoriteTracks = data.likedTracks
                     showGoogleLogin = false
+                    runCatching {
+                        accountRepository.loadAccountData(cookie, visitorData, dataSyncId)
+                    }.onSuccess { data ->
+                        accountPlaylists = data.playlists
+                        accountAlbums = data.albums
+                        favoriteTracks = data.likedTracks
+                    }.onFailure {
+                        accountError = it.message ?: "Аккаунт подключён, но библиотеку пока не удалось загрузить."
+                    }
                 } finally {
                     accountLoading = false
                 }
