@@ -2,12 +2,15 @@
 
 Music HUB is an Android music player built with Kotlin and Jetpack Compose.
 
+**License:** GPL-3.0-or-later. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## Project principles
 
 - YouTube Music guest playback is the primary listening experience; account connection is optional.
 - External services are independent integrations. A service is only used for playback when its supported access model permits it; otherwise Music HUB can import metadata and match tracks to available sources.
 - Integrations are isolated behind provider interfaces so one provider failure does not break the player.
 - The project is implemented independently. Vivi Music is a technical reference only; its source code is not copied.
+- The YouTube extraction integration currently uses NewPipeExtractor, which is licensed under GPL-3.0-or-later.
 
 ## Tech stack
 
