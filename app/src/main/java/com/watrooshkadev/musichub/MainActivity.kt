@@ -106,6 +106,7 @@ private fun MusicHubApp() {
     var currentPosition by remember { mutableStateOf(0L) }
     var duration by remember { mutableStateOf(0L) }
     var seekPosition by remember { mutableStateOf(0f) }
+    var isSeeking by remember { mutableStateOf(false) }
 
     val controllerFuture = remember(context) {
         val token = SessionToken(context, ComponentName(context, MusicPlaybackService::class.java))
@@ -386,9 +387,9 @@ private fun MusicHubApp() {
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     }
                     Spacer(Modifier.height(20.dp))
-                    Slider(value = if (duration > 0) currentPosition.coerceAtMost(duration).toFloat() else 0f,
-                        onValueChange = { seekPosition = it },
-                        onValueChangeFinished = { controller?.seekTo(seekPosition.toLong()) },
+                    Slider(value = if (duration > 0) (if (isSeeking) seekPosition.toLong() else currentPosition).coerceIn(0L, duration).toFloat() else 0f,
+                        onValueChange = { seekPosition = it; isSeeking = true },
+                        onValueChangeFinished = { controller?.seekTo(seekPosition.toLong()); isSeeking = false },
                         valueRange = 0f..(duration.coerceAtLeast(1L).toFloat()),
                         enabled = duration > 0)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
