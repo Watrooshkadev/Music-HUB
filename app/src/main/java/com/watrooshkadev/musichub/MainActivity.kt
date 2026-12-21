@@ -909,29 +909,33 @@ private fun MusicHubApp() {
                             }
                         }
                         itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
-                            Row(
-                                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface,
-                                    RoundedCornerShape(14.dp)).clickable(enabled = resolvingTrackId == null) {
-                                    startTrack(track, displayedTracks, index)
-                                }.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))) {
                                 AsyncImage(model = track.thumbnailUrl, contentDescription = null,
-                                    modifier = Modifier.size(58.dp).background(MaterialTheme.colorScheme.surfaceVariant,
-                                        RoundedCornerShape(10.dp)),
+                                    modifier = Modifier.matchParentSize().blur(28.dp),
                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                    Text(track.title, maxLines = 1, fontWeight = FontWeight.SemiBold)
-                                    Text(track.artist, maxLines = 1, style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                val isActiveTrack = playbackQueue.getOrNull(queueIndex)?.id == track.id
-                                if (resolvingTrackId == track.id || (isActiveTrack && isPlaying)) {
-                                    LightFlowIndicator()
-                                } else {
-                                    IconButton(onClick = { startTrack(track, displayedTracks, index) },
-                                        enabled = resolvingTrackId == null) {
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Воспроизвести")
+                                Box(Modifier.matchParentSize().background(Color(0xB83A2108)))
+                                Row(
+                                    Modifier.fillMaxWidth().clickable(enabled = resolvingTrackId == null) {
+                                        startTrack(track, displayedTracks, index)
+                                    }.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AsyncImage(model = track.thumbnailUrl, contentDescription = null,
+                                        modifier = Modifier.size(58.dp).clip(RoundedCornerShape(10.dp)),
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                        Text(track.title, maxLines = 1, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                        Text(track.artist, maxLines = 1, style = MaterialTheme.typography.bodySmall,
+                                            color = Color.White.copy(alpha = 0.92f))
+                                    }
+                                    val isActiveTrack = playbackQueue.getOrNull(queueIndex)?.id == track.id
+                                    if (resolvingTrackId == track.id || (isActiveTrack && isPlaying)) {
+                                        LightFlowIndicator()
+                                    } else {
+                                        IconButton(onClick = { startTrack(track, displayedTracks, index) },
+                                            enabled = resolvingTrackId == null) {
+                                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Воспроизвести", tint = Color.White)
+                                        }
                                     }
                                 }
                             }
