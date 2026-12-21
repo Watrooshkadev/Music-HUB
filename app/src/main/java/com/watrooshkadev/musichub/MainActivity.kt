@@ -122,7 +122,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.decorView.setBackgroundColor(android.graphics.Color.rgb(9, 9, 13))
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
-        setContent { MusicHubTheme { MusicHubApp() } }
+        setContent {
+            MusicHubTheme {
+                Box(Modifier.fillMaxSize()) {
+                    AmbientMusicBackground()
+                    MusicHubApp()
+                }
+            }
+        }
     }
 }
 
@@ -420,7 +427,7 @@ private fun MusicHubApp() {
     BackHandler(showFullPlayer && !showQueueDialog) { showFullPlayer = false }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = Color.Transparent,
         bottomBar = {
             Column {
             if (currentTitle.isNotBlank()) {
@@ -1450,4 +1457,42 @@ private fun PlaybackProgressBar(
 private fun formatDuration(seconds: Long): String {
     if (seconds < 0) return "—:—"
     return "%d:%02d".format(seconds / 60, seconds % 60)
+}
+
+@androidx.compose.runtime.Composable
+private fun AmbientMusicBackground() {
+    Box(
+        Modifier.fillMaxSize().background(
+            Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFF17131D),
+                    Color(0xFF11151D),
+                    Color(0xFF17121A),
+                    Color(0xFF10151B)
+                )
+            )
+        )
+    ) {
+        Box(
+            Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 72.dp)
+                .size(300.dp).background(Color(0xFFB52E55).copy(alpha = 0.48f), CircleShape)
+                .blur(105.dp)
+        )
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(end = 4.dp, top = 190.dp)
+                .size(270.dp).background(Color(0xFF493C9B).copy(alpha = 0.52f), CircleShape)
+                .blur(110.dp)
+        )
+        Box(
+            Modifier.align(Alignment.CenterStart).padding(start = 20.dp)
+                .size(250.dp).background(Color(0xFF176B83).copy(alpha = 0.38f), CircleShape)
+                .blur(115.dp)
+        )
+        Box(
+            Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 110.dp)
+                .size(310.dp).background(Color(0xFF8A315D).copy(alpha = 0.34f), CircleShape)
+                .blur(120.dp)
+        )
+        Box(Modifier.fillMaxSize().background(Color(0x6610141B)))
+    }
 }
