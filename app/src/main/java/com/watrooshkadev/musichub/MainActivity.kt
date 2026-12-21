@@ -438,21 +438,27 @@ private fun MusicHubApp() {
     BackHandler(showQueueDialog) { showQueueDialog = false }
     BackHandler(showFullPlayer && !showQueueDialog) { showFullPlayer = false }
 
-    CompositionLocalProvider(LocalContentColor provides Color(0xFFFFF8F0)) {
-    Box(Modifier.fillMaxSize().background(Color(0xFF17120F))) {
+    CompositionLocalProvider(LocalContentColor provides Color.White) {
+    Box(
+        Modifier.fillMaxSize().background(
+            if (selectedTab == 3) Color(0xFF241608) else Brush.linearGradient(
+                colors = listOf(Color(0xFFFFC247), Color(0xFFE99A20), Color(0xFFFFD36B), Color(0xFFD98212), Color(0xFFFFB52E))
+            )
+        )
+    ) {
         if (selectedTab != 3) {
             Box(Modifier.fillMaxSize()) {
                 Box(
-                    Modifier.offset(x = (-175).dp, y = 35.dp).size(500.dp)
-                        .blur(190.dp).background(Color(0xBFFF7900), CircleShape)
+                    Modifier.offset(x = (-175).dp, y = 35.dp).size(560.dp)
+                        .blur(245.dp).background(Color(0xFFFFE08A).copy(alpha = 0.88f), CircleShape)
                 )
                 Box(
-                    Modifier.align(Alignment.BottomEnd).offset(x = 145.dp, y = 105.dp).size(520.dp)
-                        .blur(205.dp).background(Color(0xA6FFB52E), CircleShape)
+                    Modifier.align(Alignment.BottomEnd).offset(x = 145.dp, y = 105.dp).size(600.dp)
+                        .blur(260.dp).background(Color(0xFFFFA928).copy(alpha = 0.82f), CircleShape)
                 )
                 Box(
-                    Modifier.align(Alignment.CenterEnd).offset(x = 125.dp, y = (-145).dp).size(410.dp)
-                        .blur(180.dp).background(Color(0x80FF6500), CircleShape)
+                    Modifier.align(Alignment.CenterEnd).offset(x = 125.dp, y = (-145).dp).size(500.dp)
+                        .blur(250.dp).background(Color(0xFFFFE6A3).copy(alpha = 0.78f), CircleShape)
                 )
             }
         }
@@ -642,18 +648,24 @@ private fun MusicHubApp() {
                                 startTrack(track, displayedTracks, index)
                             },
                             shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            colors = CardDefaults.cardColors(containerColor = Color(0xA85B350B))
                         ) {
-                            Column(Modifier.fillMaxWidth().padding(9.dp)) {
-                                AsyncImage(model = track.thumbnailUrl, contentDescription = "Обложка ${track.title}",
-                                    modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+                            Box(Modifier.fillMaxWidth()) {
+                                AsyncImage(model = track.thumbnailUrl, contentDescription = null,
+                                    modifier = Modifier.matchParentSize().blur(30.dp),
                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                Text(track.title, modifier = Modifier.padding(top = 9.dp),
-                                    fontWeight = FontWeight.SemiBold, maxLines = 2,
-                                    style = MaterialTheme.typography.bodyMedium)
-                                Text(track.artist, modifier = Modifier.padding(top = 3.dp),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                Box(Modifier.matchParentSize().background(Color(0xA83A2108)))
+                                Column(Modifier.fillMaxWidth().padding(9.dp)) {
+                                    AsyncImage(model = track.thumbnailUrl, contentDescription = "Обложка ${track.title}",
+                                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)),
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                    Text(track.title, modifier = Modifier.padding(top = 9.dp),
+                                        color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2,
+                                        style = MaterialTheme.typography.bodyMedium)
+                                    Text(track.artist, modifier = Modifier.padding(top = 3.dp),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White.copy(alpha = 0.92f), maxLines = 1)
+                                }
                             }
                         }
                     }
@@ -892,21 +904,26 @@ private fun MusicHubApp() {
                         }
                         itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
                             Row(
-                                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface,
-                                    RoundedCornerShape(14.dp)).clickable(enabled = resolvingTrackId == null) {
-                                    startTrack(track, displayedTracks, index)
-                                }.padding(10.dp),
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                    .clickable(enabled = resolvingTrackId == null) {
+                                        startTrack(track, displayedTracks, index)
+                                    },
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                AsyncImage(model = track.thumbnailUrl, contentDescription = null,
-                                    modifier = Modifier.size(58.dp).background(MaterialTheme.colorScheme.surfaceVariant,
-                                        RoundedCornerShape(10.dp)),
-                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                    Text(track.title, maxLines = 1, fontWeight = FontWeight.SemiBold)
-                                    Text(track.artist, maxLines = 1, style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                                Box(Modifier.fillMaxWidth()) {
+                                    AsyncImage(model = track.thumbnailUrl, contentDescription = null,
+                                        modifier = Modifier.matchParentSize().blur(28.dp),
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                    Box(Modifier.matchParentSize().background(Color(0xB83A2108)))
+                                    Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        AsyncImage(model = track.thumbnailUrl, contentDescription = null,
+                                            modifier = Modifier.size(58.dp).clip(RoundedCornerShape(10.dp)),
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                            Text(track.title, maxLines = 1, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                            Text(track.artist, maxLines = 1, style = MaterialTheme.typography.bodySmall,
+                                                color = Color.White.copy(alpha = 0.92f))
+                                        }
                                 val isActiveTrack = playbackQueue.getOrNull(queueIndex)?.id == track.id
                                 if (resolvingTrackId == track.id || (isActiveTrack && isPlaying)) {
                                     LightFlowIndicator()
