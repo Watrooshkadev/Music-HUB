@@ -10,8 +10,13 @@ import java.time.Year
 import java.util.concurrent.atomic.AtomicBoolean
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
-import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+
+data class ResolvedAudioStream(
+    val url: String,
+    val isDashManifest: Boolean,
+    val fallbackUrl: String? = null
+)
 
 class YouTubeMusicRepository {
 
@@ -66,10 +71,14 @@ class YouTubeMusicRepository {
     }
 
     /**
-     * Prefer YouTube's adaptive DASH audio representation. Progressive HTTP
-     * remains a fallback for videos where an adaptive URL is unavailable.
+     * Prefer YouTube's DASH manifest so Media3 can request audio segments and
+     * adapt to the available bandwidth. A low-bitrate direct stream is retained
+     * as a fallback for devices/videos where the manifest cannot be played.
      */
-    suspend fun resolveAudioUrl(trackUrl: String, lowDataMode: Boolean = true): String = withContext(Dispatchers.IO) {
+    suspend fun resolveAudioStream(
+        trackUrl: String,
+        lowDataMode: Boolean = true
+    ): ResolvedAudioStream = withContext(Dispatchers.IO) {
         initializeExtractor()
         val startedAt = SystemClock.elapsedRealtime()
         val extractor = ServiceList.YouTube.getStreamExtractor(trackUrl)
@@ -77,44 +86,41 @@ class YouTubeMusicRepository {
         val extractionMs = SystemClock.elapsedRealtime() - startedAt
 
         val playableStreams = extractor.audioStreams.filter { it.isUrl && it.content.isNotBlank() }
+        val directFallback = if (lowDataMode) {
+            playableStreams.minByOrNull {
+                when {
+                    it.averageBitrate in 1..96 -> it.averageBitrate
+                    it.averageBitrate > 96 -> 1_000 + it.averageBitrate
+                    else -> 2_000
+                }
+            }
+        } else {
+            playableStreams.maxByOrNull { it.averageBitrate }
+        }?.content?.takeIf(String::isNotBlank)
+
+        val dashUrl = runCatching { extractor.dashMpdUrl }
+            .getOrNull()
+            ?.takeIf(String::isNotBlank)
+
         Log.i(
             TAG,
-            "Stream extraction completed in ${extractionMs}ms; " +
-                "playable=${playableStreams.size}; " +
-                "methods=${playableStreams.groupingBy { it.deliveryMethod }.eachCount()}"
+            "Resolved in ${extractionMs}ms; directStreams=${playableStreams.size}; " +
+                "DASH=${dashUrl != null}; fallbackBitrate=${playableStreams
+                    .firstOrNull { it.content == directFallback }?.averageBitrate ?: -1}kbps"
         )
 
-        val selected = if (lowDataMode) {
-            playableStreams.sortedWith(
-                compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> {
-                    it.deliveryMethod == DeliveryMethod.DASH
-                }.thenBy {
-                    when {
-                        it.averageBitrate in 1..96 -> it.averageBitrate
-                        it.averageBitrate > 96 -> 1_000 + it.averageBitrate
-                        else -> 2_000
-                    }
-                }
-            ).firstOrNull()
-        } else {
-            playableStreams.sortedWith(
-                compareByDescending<org.schabi.newpipe.extractor.stream.AudioStream> {
-                    it.deliveryMethod == DeliveryMethod.DASH
-                }.thenByDescending { it.averageBitrate }
-            ).firstOrNull()
-        }
-
-        selected?.let {
-            val host = runCatching { android.net.Uri.parse(it.content).host }.getOrNull()
-            Log.i(
-                TAG,
-                "Selected audio: method=${it.deliveryMethod}, bitrate=${it.averageBitrate}kbps, " +
-                    "format=${it.format}, host=${host ?: "unknown"}"
+        when {
+            dashUrl != null -> ResolvedAudioStream(
+                url = dashUrl,
+                isDashManifest = true,
+                fallbackUrl = directFallback
             )
+            directFallback != null -> ResolvedAudioStream(
+                url = directFallback,
+                isDashManifest = false
+            )
+            else -> error("YouTube не предоставил совместимый аудиопоток. Попробуй другую композицию или повтори позже.")
         }
-
-        selected?.content?.takeIf(String::isNotBlank)
-            ?: error("YouTube не предоставил совместимый аудиопоток. Попробуй другую композицию или повтори позже.")
     }
 
     private fun List<org.schabi.newpipe.extractor.InfoItem>.toTracks(): List<YouTubeTrack> =
