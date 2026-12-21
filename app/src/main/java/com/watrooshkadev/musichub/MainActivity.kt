@@ -193,7 +193,7 @@ private fun MusicHubApp() {
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
                 label = { Text("Трек, исполнитель или альбом") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) )
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) }
             }
 
             Button(
