@@ -1,6 +1,7 @@
 package com.watrooshkadev.musichub.core.player
 
 import android.util.Log
+import android.content.Intent
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
@@ -100,16 +101,24 @@ class MusicPlaybackService : MediaSessionService() {
                         .build(),
                     null,
                     CacheWriter.ProgressListener { requestLength, bytesCached, _ ->
+                        val progress = if (requestLength > 0L && requestLength != C.LENGTH_UNSET.toLong()) {
+                            (bytesCached.toFloat() / requestLength.toFloat()).coerceIn(0f, 1f)
+                        } else 0f
+                        publishCacheProgress(trackCacheKey, progress)
                         val total = if (requestLength == C.LENGTH_UNSET.toLong()) "unknown" else requestLength.toString()
                         Log.i(TAG, "Full-track preload progress: " + bytesCached + "/" + total + " bytes")
                     }
                 )
                 activePreloads.add(writer)
+                publishCacheProgress(trackCacheKey, 0f)
                 Log.i(TAG, "Full-track preload started from byte 0 for " + trackCacheKey)
                 preloadExecutor.execute {
                     try {
                         runCatching { writer.cache() }
-                            .onSuccess { Log.i(TAG, "Full-track preload completed; entire resource cached: " + uri) }
+                            .onSuccess {
+                                publishCacheProgress(trackCacheKey, 1f)
+                                Log.i(TAG, "Full-track preload completed; entire resource cached: " + uri)
+                            }
                             .onFailure { error ->
                                 if (error !is java.io.InterruptedIOException) {
                                     Log.w(TAG, "Full-track preload stopped: " + uri, error)
@@ -123,6 +132,15 @@ class MusicPlaybackService : MediaSessionService() {
         })
         player = exoPlayer
         mediaSession = MediaSession.Builder(this, exoPlayer).build()
+    }
+
+    private fun publishCacheProgress(trackId: String, progress: Float) {
+        sendBroadcast(
+            Intent(ACTION_CACHE_PROGRESS)
+                .setPackage(packageName)
+                .putExtra(EXTRA_TRACK_ID, trackId)
+                .putExtra(EXTRA_PROGRESS, progress.coerceIn(0f, 1f))
+        )
     }
 
     private fun createHttpDataSourceFactory(): androidx.media3.datasource.DataSource.Factory {
@@ -167,6 +185,9 @@ class MusicPlaybackService : MediaSessionService() {
     }
 
     private companion object {
+        const val ACTION_CACHE_PROGRESS = "com.watrooshkadev.musichub.CACHE_PROGRESS"
+        const val EXTRA_TRACK_ID = "track_id"
+        const val EXTRA_PROGRESS = "progress"
         const val TAG = "MusicHubNetwork"
         const val USER_AGENT = "Music HUB/0.3.2 (Android)"
         val cronetExecutor = Executors.newFixedThreadPool(4) { runnable ->
