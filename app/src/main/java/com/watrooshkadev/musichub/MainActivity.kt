@@ -234,7 +234,6 @@ private fun MusicHubApp() {
     var bufferedPosition by remember { mutableStateOf(0L) }
     var cacheProgress by remember { mutableStateOf(0f) }
     var cacheProgressTrackId by remember { mutableStateOf("") }
-    var cacheLoading by remember { mutableStateOf(false) }
     var seekPosition by remember { mutableStateOf(0f) }
     var isSeeking by remember { mutableStateOf(false) }
     var fallbackMediaItem by remember { mutableStateOf<MediaItem?>(null) }
@@ -345,7 +344,6 @@ private fun MusicHubApp() {
                 if (intent?.action != "com.watrooshkadev.musichub.CACHE_PROGRESS") return
                 cacheProgressTrackId = intent.getStringExtra("track_id").orEmpty()
                 cacheProgress = intent.getFloatExtra("progress", 0f).coerceIn(0f, 1f)
-                cacheLoading = intent.getBooleanExtra("active", false)
             }
         }
         ContextCompat.registerReceiver(
@@ -700,8 +698,7 @@ private fun MusicHubApp() {
                                 maxLines = 1)
                             PlaybackProgressBar(
                                 progress = if (duration > 0L) ((if (isSeeking) seekPosition.toLong() else currentPosition).toFloat() / duration).coerceIn(0f, 1f) else 0f,
-                                buffered = if (cacheProgressTrackId == controller?.currentMediaItem?.mediaId) cacheProgress else 0f,
-                                loading = cacheLoading && cacheProgressTrackId == controller?.currentMediaItem?.mediaId,
+                                buffered = if (cacheProgressTrackId == controller?.currentMediaItem?.mediaId && cacheProgress >= 1f) 1f else if (duration > 0L) (bufferedPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f,
                                 modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
                                 onSeek = { fraction ->
                                     if (duration > 0L) {
@@ -1354,14 +1351,12 @@ private fun MusicHubApp() {
                     }
                     Spacer(Modifier.height(20.dp))
                     val playedFraction = if (duration > 0) (if (isSeeking) seekPosition.toLong() else currentPosition).coerceIn(0L, duration).toFloat() / duration else 0f
-                    val cachedFraction = if (cacheProgressTrackId == controller?.currentMediaItem?.mediaId) cacheProgress else 0f
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(formatDuration((if (isSeeking) seekPosition.toLong() else currentPosition) / 1000),
                             style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
                         PlaybackProgressBar(
                             progress = playedFraction,
-                            buffered = cachedFraction,
-                            loading = cacheLoading && cacheProgressTrackId == controller?.currentMediaItem?.mediaId,
+                            buffered = if (cacheProgressTrackId == controller?.currentMediaItem?.mediaId && cacheProgress >= 1f) 1f else if (duration > 0L) (bufferedPosition.toFloat() / duration).coerceIn(0f, 1f) else playedFraction,
                             modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
                             enabled = duration > 0,
                             onSeek = { fraction ->
@@ -1680,7 +1675,6 @@ private fun LightFlowIndicator() {
 private fun PlaybackProgressBar(
     progress: Float,
     buffered: Float,
-    loading: Boolean = false,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     onSeek: (Float) -> Unit,
@@ -1698,13 +1692,6 @@ private fun PlaybackProgressBar(
         label = "seek-thumb-pulse"
     )
     val animatedLoaded = loaded
-    val cacheTransition = rememberInfiniteTransition(label = "cache-loading")
-    val cachePhase by cacheTransition.animateFloat(
-        initialValue = -0.28f,
-        targetValue = 1.28f,
-        animationSpec = infiniteRepeatable(tween(1150), repeatMode = RepeatMode.Restart),
-        label = "cache-loading-phase"
-    )
     Canvas(
         modifier = modifier.height(24.dp)
             .pointerInput(enabled) {
@@ -1732,19 +1719,6 @@ private fun PlaybackProgressBar(
             size = Size(size.width, thickness),
             cornerRadius = CornerRadius(thickness / 2f)
         )
-        if (loading) {
-            val segmentWidth = size.width * 0.24f
-            val start = (size.width * cachePhase).coerceIn(-segmentWidth, size.width)
-            drawRoundRect(
-                brush = Brush.linearGradient(
-                    listOf(Color.Transparent, Color(0xFF62DFFF).copy(alpha = 0.95f), Color.White, Color(0xFFB7A2FF).copy(alpha = 0.95f), Color.Transparent),
-                    start = Offset(start, top), end = Offset(start + segmentWidth, top)
-                ),
-                topLeft = Offset(start, top),
-                size = Size(segmentWidth, thickness),
-                cornerRadius = CornerRadius(thickness / 2f)
-            )
-        }
         drawRoundRect(
             color = Color.White.copy(alpha = 0.48f),
             topLeft = Offset(0f, top),
