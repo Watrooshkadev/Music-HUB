@@ -698,7 +698,7 @@ private fun MusicHubApp() {
                                 maxLines = 1)
                             PlaybackProgressBar(
                                 progress = if (duration > 0L) ((if (isSeeking) seekPosition.toLong() else currentPosition).toFloat() / duration).coerceIn(0f, 1f) else 0f,
-                                buffered = if (cacheProgressTrackId == controller?.currentMediaItem?.mediaId) cacheProgress else 0f,
+                                buffered = if (cacheProgressTrackId == controller?.currentMediaItem?.mediaId && cacheProgress >= 1f) 1f else if (duration > 0L) (bufferedPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f,
                                 modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
                                 onSeek = { fraction ->
                                     if (duration > 0L) {
@@ -1351,13 +1351,12 @@ private fun MusicHubApp() {
                     }
                     Spacer(Modifier.height(20.dp))
                     val playedFraction = if (duration > 0) (if (isSeeking) seekPosition.toLong() else currentPosition).coerceIn(0L, duration).toFloat() / duration else 0f
-                    val cachedFraction = if (cacheProgressTrackId == controller?.currentMediaItem?.mediaId) cacheProgress else 0f
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(formatDuration((if (isSeeking) seekPosition.toLong() else currentPosition) / 1000),
                             style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
                         PlaybackProgressBar(
                             progress = playedFraction,
-                            buffered = cachedFraction,
+                            buffered = if (cacheProgressTrackId == controller?.currentMediaItem?.mediaId && cacheProgress >= 1f) 1f else if (duration > 0L) (bufferedPosition.toFloat() / duration).coerceIn(0f, 1f) else playedFraction,
                             modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
                             enabled = duration > 0,
                             onSeek = { fraction ->

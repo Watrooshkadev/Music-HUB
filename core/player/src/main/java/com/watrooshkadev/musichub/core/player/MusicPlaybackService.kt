@@ -104,22 +104,23 @@ class MusicPlaybackService : MediaSessionService() {
                         val progress = if (requestLength > 0L && requestLength != C.LENGTH_UNSET.toLong()) {
                             (bytesCached.toFloat() / requestLength.toFloat()).coerceIn(0f, 1f)
                         } else 0f
-                        publishCacheProgress(trackCacheKey, progress)
+                        publishCacheProgress(trackCacheKey, progress, true)
                         val total = if (requestLength == C.LENGTH_UNSET.toLong()) "unknown" else requestLength.toString()
                         Log.i(TAG, "Full-track preload progress: " + bytesCached + "/" + total + " bytes")
                     }
                 )
                 activePreloads.add(writer)
-                publishCacheProgress(trackCacheKey, 0f)
+                publishCacheProgress(trackCacheKey, 0f, true)
                 Log.i(TAG, "Full-track preload started from byte 0 for " + trackCacheKey)
                 preloadExecutor.execute {
                     try {
                         runCatching { writer.cache() }
                             .onSuccess {
-                                publishCacheProgress(trackCacheKey, 1f)
+                                publishCacheProgress(trackCacheKey, 1f, false)
                                 Log.i(TAG, "Full-track preload completed; entire resource cached: " + uri)
                             }
                             .onFailure { error ->
+                                publishCacheProgress(trackCacheKey, 0f, false)
                                 if (error !is java.io.InterruptedIOException) {
                                     Log.w(TAG, "Full-track preload stopped: " + uri, error)
                                 }
@@ -134,12 +135,13 @@ class MusicPlaybackService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, exoPlayer).build()
     }
 
-    private fun publishCacheProgress(trackId: String, progress: Float) {
+    private fun publishCacheProgress(trackId: String, progress: Float, active: Boolean) {
         sendBroadcast(
             Intent(ACTION_CACHE_PROGRESS)
                 .setPackage(packageName)
                 .putExtra(EXTRA_TRACK_ID, trackId)
                 .putExtra(EXTRA_PROGRESS, progress.coerceIn(0f, 1f))
+                .putExtra(EXTRA_ACTIVE, active)
         )
     }
 
@@ -188,6 +190,7 @@ class MusicPlaybackService : MediaSessionService() {
         const val ACTION_CACHE_PROGRESS = "com.watrooshkadev.musichub.CACHE_PROGRESS"
         const val EXTRA_TRACK_ID = "track_id"
         const val EXTRA_PROGRESS = "progress"
+        const val EXTRA_ACTIVE = "active"
         const val TAG = "MusicHubNetwork"
         const val USER_AGENT = "Music HUB/0.3.2 (Android)"
         val cronetExecutor = Executors.newFixedThreadPool(4) { runnable ->
