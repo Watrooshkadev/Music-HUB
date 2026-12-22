@@ -224,14 +224,21 @@ class YouTubeMusicAccountRepository {
 
     private fun firstThumbnail(root: JSONObject): String? {
         val candidates = findObjects(root, "musicThumbnailRenderer") + findObjects(root, "thumbnailRenderer")
-        for (candidate in candidates) {
-            val thumbs = candidate.optJSONObject("thumbnail")?.optJSONArray("thumbnails") ?: continue
-            for (index in thumbs.length() - 1 downTo 0) {
-                val url = thumbs.optJSONObject(index)?.optString("url")
-                if (!url.isNullOrBlank()) return url
+        val bestThumbnail = candidates
+            .flatMap { candidate ->
+                val thumbs = candidate.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+                    ?: return@flatMap emptyList<JSONObject>()
+                (0 until thumbs.length()).mapNotNull { index -> thumbs.optJSONObject(index) }
             }
-        }
-        return null
+            .maxByOrNull { thumbnail ->
+                thumbnail.optInt("width").coerceAtLeast(0).toLong() *
+                    thumbnail.optInt("height").coerceAtLeast(0).toLong()
+            }
+        val url = bestThumbnail?.optString("url")?.takeIf { it.isNotBlank() } ?: return null
+        // Keep artwork quality independent from the audio traffic-saving setting.
+        // YouTube Music often supplies small size hints even when larger renditions exist.
+        return url.replace(Regex("=w\\d+-h\\d+"), "=w800-h800")
+            .replace(Regex("=s\\d+"), "=s800")
     }
 
     private fun findObjects(value: JSONObject, key: String): List<JSONObject> {
