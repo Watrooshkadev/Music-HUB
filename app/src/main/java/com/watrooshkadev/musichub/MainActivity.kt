@@ -1161,6 +1161,93 @@ private fun MusicHubApp() {
                         )
                     }
                 } else {
+                    if (selectedTab == 2) {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
+                        ) {
+                            itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
+                                val isCurrentTrack = controller?.currentMediaItem?.mediaId == track.id
+                                val alreadyQueued = playbackQueue.any { it.id == track.id }
+                                GlassCard(
+                                    modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(index),
+                                    shape = RoundedCornerShape(18.dp),
+                                    backgroundColor = if (isCurrentTrack) Color(0x3DFF2D55) else Color(0x24FFFFFF),
+                                    borderColor = if (isCurrentTrack) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0x33FFFFFF),
+                                    onClick = {
+                                        if (resolvingTrackId == null && !isCurrentTrack) {
+                                            startTrack(track, displayedTracks, index)
+                                        } else if (isCurrentTrack) {
+                                            showFullPlayer = true
+                                        }
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            Modifier.size(58.dp).clip(RoundedCornerShape(12.dp))
+                                                .background(Color.White.copy(alpha = 0.08f))
+                                        ) {
+                                            AsyncImage(
+                                                model = track.thumbnailUrl,
+                                                contentDescription = "Обложка ${track.title}",
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                            )
+                                            if (isCurrentTrack) {
+                                                Box(
+                                                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    AnimatedPlayPauseIcon(isPlaying, Color.White, 26.dp)
+                                                }
+                                            }
+                                        }
+                                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                            Text(
+                                                track.title,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.titleSmall
+                                            )
+                                            Text(
+                                                track.artist,
+                                                color = Color.White.copy(alpha = 0.70f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                modifier = Modifier.padding(top = 2.dp)
+                                            )
+                                            if (isCurrentTrack) {
+                                                Text(
+                                                    if (isPlaying) "Сейчас играет" else "Сейчас выбрано",
+                                                    color = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.padding(top = 3.dp)
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { addTrackToQueue(track) },
+                                            enabled = !alreadyQueued
+                                        ) {
+                                            Icon(
+                                                if (alreadyQueued) Icons.Rounded.Check else Icons.Rounded.QueueMusic,
+                                                contentDescription = if (alreadyQueued) "Уже в очереди" else "Добавить в очередь",
+                                                tint = if (alreadyQueued) com.watrooshkadev.musichub.ui.theme.HubAccent else Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
                         modifier = Modifier.weight(1f),
@@ -1282,6 +1369,760 @@ private fun MusicHubApp() {
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+    if (showGoogleLogin) {
+        YouTubeMusicLoginDialog(
+            onDismiss = { showGoogleLogin = false },
+            onAuthenticated = { cookie, visitorData, dataSyncId ->
+                accountLoading = true
+                accountError = null
+                try {
+                    val displayName = accountRepository.validateSession(cookie, visitorData, dataSyncId)
+                    context.getSharedPreferences("youtube_music_account", 0).edit()
+                        .putString("cookie", cookie)
+                        .putString("visitor_data", visitorData)
+                        .putString("data_sync_id", dataSyncId)
+                        .apply()
+                    accountCookie = cookie
+                    accountVisitorData = visitorData
+                    accountDataSyncId = dataSyncId
+                    accountDisplayName = displayName
+                    showGoogleLogin = false
+                    scope.launch {
+                        try {
+                            runCatching {
+                                accountRepository.loadAccountData(cookie, visitorData, dataSyncId)
+                            }.onSuccess { data ->
+                                accountPlaylists = data.playlists
+                                accountAlbums = data.albums
+                                favoriteTracks = data.likedTracks
+                            }.onFailure {
+                                accountError = it.message ?: "Аккаунт подключён, но библиотеку пока не удалось загрузить."
+                            }
+                        } finally {
+                            accountLoading = false
+                        }
+                    }
+                } finally {
+                    if (showGoogleLogin) accountLoading = false
+                }
+            }
+        )
+    }
+
+    if (showQueueDialog) {
+        Dialog(onDismissRequest = { showQueueDialog = false }) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().fillMaxHeight(0.72f),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Column(Modifier.fillMaxSize().padding(18.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Очередь воспроизведения", style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold)
+                            Text("${playbackQueue.size} композиций",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                         IconButton(onClick = { showQueueDialog = false }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Закрыть")
+                        }
+                    }
+                    if (playbackQueue.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("Очередь пока пуста", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else {
+                        LazyColumn(state = queueListState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            itemsIndexed(playbackQueue, key = { _, track -> track.id }) { index, track ->
+                                Row(
+                                    Modifier.fillMaxWidth().animateItem()
+                                        .background(
+                                            if (index == queueIndex) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                            RoundedCornerShape(12.dp)
+                                        )
+                                        .clickable(enabled = resolvingTrackId == null) {
+                                            showQueueDialog = false
+                                            startTrack(track, playbackQueue, index)
+                                        }.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AsyncImage(model = track.thumbnailUrl, contentDescription = null,
+                                        modifier = Modifier.size(46.dp).clip(RoundedCornerShape(8.dp)),
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                        Text(track.title, maxLines = 1, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                        Text(track.artist, maxLines = 1, style = MaterialTheme.typography.bodySmall,
+                                            color = Color.White)
+                                    }
+                                    if (index == queueIndex) {
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Сейчас играет")
+                                    } else if (index > queueIndex) {
+                                        Box(
+                                            Modifier.size(width = 34.dp, height = 46.dp)
+                                                .pointerInput(track.id, queueIndex) {
+                                                    var dragDistance = 0f
+                                                    var currentIndex = index
+                                                    var didReorder = false
+                                                    var autoScrollInProgress = false
+                                                    val threshold = 58.dp.toPx()
+                                                    detectDragGestures(
+                                                        onDragEnd = {
+                                                            if (didReorder) refreshUpcomingQueue()
+                                                        },
+                                                        onDragCancel = {
+                                                            if (didReorder) refreshUpcomingQueue()
+                                                        },
+                                                        onDrag = { change, amount ->
+                                                            change.consume()
+                                                            dragDistance += amount.y
+                                                            while (dragDistance >= threshold && currentIndex + 1 < playbackQueue.size) {
+                                                                moveQueueTrack(currentIndex, currentIndex + 1, refresh = false)
+                                                                currentIndex++
+                                                                dragDistance -= threshold
+                                                                didReorder = true
+                                                                val lastVisible = queueListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                                                                if (currentIndex >= (lastVisible ?: currentIndex) && !autoScrollInProgress) {
+                                                                    autoScrollInProgress = true
+                                                                    scope.launch {
+                                                                        queueListState.scrollBy(threshold)
+                                                                        autoScrollInProgress = false
+                                                                    }
+                                                                }
+                                                            }
+                                                            while (dragDistance <= -threshold && currentIndex - 1 > queueIndex) {
+                                                                moveQueueTrack(currentIndex, currentIndex - 1, refresh = false)
+                                                                currentIndex--
+                                                                dragDistance += threshold
+                                                                didReorder = true
+                                                                val firstVisible = queueListState.layoutInfo.visibleItemsInfo.firstOrNull()?.index
+                                                                if (currentIndex <= (firstVisible ?: currentIndex) && !autoScrollInProgress) {
+                                                                    autoScrollInProgress = true
+                                                                    scope.launch {
+                                                                        queueListState.scrollBy(-threshold)
+                                                                        autoScrollInProgress = false
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    )
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("⠿", color = Color.White.copy(alpha = 0.75f),
+                                                style = MaterialTheme.typography.titleLarge)
+                                        }
+                                        IconButton(onClick = { removeQueueTrack(index) }) {
+                                            Icon(Icons.Rounded.Delete, contentDescription = "Удалить из очереди",
+                                                tint = MaterialTheme.colorScheme.error)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showFullPlayer && currentTitle.isNotBlank()) {
+        ModalBottomSheet(
+            onDismissRequest = { showFullPlayer = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = Color.Transparent,
+            scrimColor = Color.Transparent,
+            dragHandle = { Box(modifier = Modifier.padding(vertical = 8.dp).size(width = 42.dp, height = 5.dp).background(Color.White.copy(alpha = 0.65f), RoundedCornerShape(50))) }
+        ) {
+            val backdropTransition = rememberInfiniteTransition(label = "backdrop")
+            val backdropDrift by backdropTransition.animateFloat(
+                initialValue = 1.12f,
+                targetValue = 1.34f,
+                animationSpec = infiniteRepeatable(tween(16000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+                label = "backdrop-drift"
+            )
+            Box(Modifier.fillMaxWidth().fillMaxHeight()) {
+                Box(Modifier.fillMaxSize().background(Color(0xFF09090D)))
+                Crossfade(targetState = currentArtwork, animationSpec = tween(700), label = "backdrop-art") { art ->
+                    AsyncImage(
+                        model = art,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize()
+                            .graphicsLayer { scaleX = backdropDrift; scaleY = backdropDrift }
+                            .blur(66.dp),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        // Modifier.blur is a no-op below Android 12: keep the sharp picture faint there.
+                        alpha = if (android.os.Build.VERSION.SDK_INT >= 31) 0.90f else 0.30f
+                    )
+                }
+                Box(Modifier.fillMaxSize().background(
+                    Brush.radialGradient(
+                        colors = listOf(Color(0x997D345F), Color(0x55403E83), Color.Transparent),
+                        center = Offset(0.18f, 0.22f),
+                        radius = 1100f
+                    )
+                ))
+                Box(Modifier.fillMaxSize().background(
+                    Brush.radialGradient(
+                        colors = listOf(Color(0x7750A6B8), Color(0x33465D9B), Color.Transparent),
+                        center = Offset(0.88f, 0.52f),
+                        radius = 1050f
+                    )
+                ))
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                    listOf(Color(0x55202435), Color(0x7730384B), Color(0xAA11151F), Color(0xDD090B11))
+                )))
+                Column(Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 24.dp).padding(top = 30.dp, bottom = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    StaggerIn(0) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            PlayerIconButton(onClick = { showFullPlayer = false }, size = 44.dp) {
+                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Свернуть плеер",
+                                    tint = Color.White, modifier = Modifier.size(32.dp))
+                            }
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                Text("СЕЙЧАС ИГРАЕТ", style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White.copy(alpha = 0.78f), fontWeight = FontWeight.Bold)
+                            }
+                            PlayerIconButton(onClick = { showQueueDialog = true }, size = 44.dp) {
+                                Icon(Icons.Rounded.QueueMusic, contentDescription = "Очередь воспроизведения",
+                                    tint = Color.White, modifier = Modifier.size(26.dp))
+                            }
+                        }
+                    }
+                    // The cover takes whatever height is left, so small screens never overflow.
+                    StaggerIn(1, Modifier.weight(1f)) {
+                        Box(Modifier.fillMaxSize().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                            PlayerArtwork(currentArtwork, isPlaying)
+                        }
+                    }
+                    StaggerIn(2) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            AnimatedTrackInfo(currentTitle, currentArtist, Modifier.weight(1f))
+                            val activeTrack = playbackQueue.getOrNull(queueIndex)
+                            val activeIsLiked = activeTrack != null && favoriteTracks.any { it.id == activeTrack.id }
+                            LikeButton(liked = activeIsLiked, onClick = {
+                            val active = activeTrack ?: return@LikeButton
+                            val shouldLike = !activeIsLiked
+                            val previousFavorites = favoriteTracks
+                            favoriteTracks = if (shouldLike) previousFavorites + active else previousFavorites.filterNot { it.id == active.id }
+                            if (accountCookie.isNotBlank()) {
+                                scope.launch {
+                                    runCatching {
+                                        accountRepository.setLiked(
+                                            accountCookie, accountVisitorData, accountDataSyncId, active.id, shouldLike
+                                        )
+                                    }.onFailure {
+                                        favoriteTracks = previousFavorites
+                                        accountError = it.message ?: "Не удалось обновить отметку «Нравится»."
+                                    }
+                                }
+                            }
+                        })
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    StaggerIn(3) {
+                        Column(Modifier.fillMaxWidth()) {
+                    val playedFraction = if (duration > 0) (if (isSeeking) seekPosition.toLong() else currentPosition).coerceIn(0L, duration).toFloat() / duration else 0f
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(formatDuration((if (isSeeking) seekPosition.toLong() else currentPosition) / 1000),
+                            style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
+                        PlaybackProgressBar(
+                            progress = playedFraction,
+                            buffered = if (cacheProgressTrackId == controller?.currentMediaItem?.mediaId && cacheProgress >= 1f) 1f else if (duration > 0L) (bufferedPosition.toFloat() / duration).coerceIn(0f, 1f) else playedFraction,
+                            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                            enabled = duration > 0,
+                            onSeek = { fraction ->
+                                if (duration > 0) {
+                                    seekPosition = duration * fraction
+                                    isSeeking = true
+                                }
+                            },
+                            onSeekFinished = {
+                                if (duration > 0 && isSeeking) controller?.seekTo(seekPosition.toLong())
+                                isSeeking = false
+                            }
+                        )
+                        Text(formatDuration((duration - (if (isSeeking) seekPosition.toLong() else currentPosition)).coerceAtLeast(0L) / 1000),
+                            style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
+                    }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    StaggerIn(4) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            PlayerIconButton(
+                                onClick = { playQueueOffset(-1) },
+                                enabled = queueIndex > 0 && resolvingTrackId == null,
+                                size = 64.dp
+                            ) {
+                                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Предыдущий трек",
+                                    tint = Color.White, modifier = Modifier.size(38.dp))
+                            }
+                            PlayPauseButton(
+                                isPlaying = isPlaying,
+                                onClick = { if (controller?.isPlaying == true) controller?.pause() else controller?.play() }
+                            )
+                            PlayerIconButton(
+                                onClick = { playQueueOffset(1) },
+                                enabled = queueIndex >= 0 && queueIndex < playbackQueue.lastIndex && resolvingTrackId == null,
+                                size = 64.dp
+                            ) {
+                                Icon(Icons.Rounded.SkipNext, contentDescription = "Следующий трек",
+                                    tint = Color.White, modifier = Modifier.size(38.dp))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    StaggerIn(5) {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text("В очереди · ${if (queueIndex >= 0) queueIndex + 1 else 0} / ${playbackQueue.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White.copy(alpha = 0.72f))
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                }
+            }
+        }
+    }
+}
+
+}
+}
+
+@androidx.compose.runtime.Composable
+private fun SettingsContent(
+    youtubeMusicConnected: Boolean,
+    youtubeMusicAccountName: String,
+    accountLoading: Boolean,
+    accountError: String?,
+    onConnectYouTubeMusic: () -> Unit,
+    onRefreshYouTubeMusic: () -> Unit,
+    onLogoutYouTubeMusic: () -> Unit,
+    onClearCache: () -> Unit
+) {
+    val context = LocalContext.current
+    val services = listOf(
+        "Spotify" to "Музыка и плейлисты",
+        "Яндекс Музыка" to "Музыка, Моя волна и коллекция",
+        "VK Музыка" to "Треки и плейлисты",
+        "Apple Music" to "Музыкальная библиотека",
+        "Deezer" to "Музыка и рекомендации",
+        "SoundCloud" to "Независимая музыка и миксы"
+    )
+    val glassBackground = Color(0x24FFFFFF)
+    val glassBorder = Color(0x33FFFFFF)
+
+    Column(Modifier.fillMaxSize().padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("НАСТРОЙКИ", color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        Text("Настройки приложения", color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
+            item {
+                Text("МУЗЫКАЛЬНЫЕ СЕРВИСЫ", style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 8.dp))
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    backgroundColor = glassBackground,
+                    borderColor = glassBorder
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.MusicNote, null, tint = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                                modifier = Modifier.size(28.dp))
+                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                Text("YouTube Music", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    if (youtubeMusicConnected) youtubeMusicAccountName.ifBlank { "Аккаунт подключён" }
+                                    else "Подключить аккаунт Google",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.68f)
+                                )
+                            }
+                            Text(if (youtubeMusicConnected) "Подключён" else "Не подключён",
+                                color = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                                style = MaterialTheme.typography.labelMedium)
+                        }
+                        if (youtubeMusicConnected) {
+                            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = onRefreshYouTubeMusic, enabled = !accountLoading) {
+                                    if (accountLoading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    else Text("Обновить", color = Color.White)
+                                }
+                                TextButton(onClick = onLogoutYouTubeMusic, enabled = !accountLoading) {
+                                    Text("Выйти", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        } else {
+                            Box(
+                                Modifier.fillMaxWidth().padding(top = 10.dp).height(42.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0x26FFFFFF))
+                                    .border(1.dp, glassBorder, RoundedCornerShape(14.dp))
+                                    .pressClickable(onClick = onConnectYouTubeMusic),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Подключить Google", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        accountError?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                        }
+                    }
+                }
+            }
+            items(services) { service ->
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    backgroundColor = glassBackground,
+                    borderColor = glassBorder,
+                    onClick = {
+                        Toast.makeText(context, service.first + " появится в будущих обновлениях", Toast.LENGTH_SHORT).show()
+                    }
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.MusicNote, null, tint = Color.White.copy(alpha = 0.82f), modifier = Modifier.size(26.dp))
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            Text(service.first, color = Color.White, fontWeight = FontWeight.Medium)
+                            Text(service.second, style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.66f))
+                        }
+                        Text("Скоро", color = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                            style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+            item {
+                Text("ХРАНИЛИЩЕ", style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 8.dp))
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    backgroundColor = glassBackground,
+                    borderColor = glassBorder
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Кэш обложек", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("Удалить сохранённые изображения и освободить место",
+                                style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.66f))
+                        }
+                        TextButton(onClick = onClearCache) { Text("Очистить", color = Color.White) }
+                    }
+                }
+            }
+            item {
+                Text("О ПРИЛОЖЕНИИ", style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 8.dp))
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    backgroundColor = glassBackground,
+                    borderColor = glassBorder
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                        Text("Music HUB", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Версия 1.0 · Музыка без границ",
+                            style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.66f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun GlassIconControl(
+    image: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    size: androidx.compose.ui.unit.Dp = 54.dp,
+    iconSize: androidx.compose.ui.unit.Dp = 28.dp
+) {
+    Box(Modifier.size(size)) {
+        // Soft refracted halo outside the glass surface.
+        Box(
+            Modifier.fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        listOf(
+                            Color(0xFFB8E8FF).copy(alpha = 0.34f),
+                            Color(0xFF8B9DFF).copy(alpha = 0.16f),
+                            Color.Transparent
+                        )
+                    ),
+                    CircleShape
+                )
+                .blur(16.dp)
+        )
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            shape = CircleShape,
+            color = Color.White.copy(alpha = 0.075f),
+            border = BorderStroke(
+                1.dp,
+                Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.72f),
+                        Color(0xFFB8E8FF).copy(alpha = 0.30f),
+                        Color.White.copy(alpha = 0.12f)
+                    )
+                )
+            ),
+            shadowElevation = 10.dp
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                // Thin specular highlight, like light catching a curved glass edge.
+                Box(
+                    Modifier.fillMaxWidth().fillMaxHeight(0.48f)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = 0.19f), Color.White.copy(alpha = 0.035f), Color.Transparent)
+                            ),
+                            CircleShape
+                        )
+                )
+                IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxSize()) {
+                    Icon(
+                        image,
+                        contentDescription = contentDescription,
+                        tint = if (enabled) Color.White else Color.White.copy(alpha = 0.38f),
+                        modifier = Modifier.size(iconSize)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun LightFlowIndicator() {
+    val transition = rememberInfiniteTransition(label = "track-light-flow")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1050), repeatMode = RepeatMode.Restart),
+        label = "track-light-phase"
+    )
+    Canvas(Modifier.size(width = 42.dp, height = 26.dp).blur(5.dp)) {
+        val centerY = size.height / 2f
+        val streakWidth = size.width * 0.34f
+        val startX = phase * (size.width + streakWidth) - streakWidth
+        drawLine(
+            color = Color.White.copy(alpha = 0.18f),
+            start = Offset(2.dp.toPx(), centerY),
+            end = Offset(size.width - 2.dp.toPx(), centerY),
+            strokeWidth = 2.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            brush = Brush.linearGradient(
+                colors = listOf(Color.Transparent, Color(0xFF8CCBFF), Color.White, Color(0xFFB7A2FF), Color.Transparent),
+                start = Offset(startX, centerY),
+                end = Offset(startX + streakWidth, centerY)
+            ),
+            start = Offset(startX, centerY),
+            end = Offset(startX + streakWidth, centerY),
+            strokeWidth = 5.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun PlaybackProgressBar(
+    progress: Float,
+    buffered: Float,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onSeek: (Float) -> Unit,
+    onSeekFinished: () -> Unit = {}
+) {
+    val played = progress.coerceIn(0f, 1f)
+    val loaded = buffered.coerceIn(played, 1f)
+    // Never tween the played position: while dragging, the thumb must be under the finger
+    // on the very same frame. Only the buffered edge may ease forward.
+    val transition = rememberInfiniteTransition(label = "seek-thumb-glow")
+    val glowPhase by transition.animateFloat(
+        initialValue = 0.72f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(850), repeatMode = RepeatMode.Reverse),
+        label = "seek-thumb-pulse"
+    )
+    val animatedLoaded = loaded
+    Canvas(
+        modifier = modifier.height(24.dp)
+            .pointerInput(enabled) {
+                if (enabled) detectTapGestures { offset ->
+                    onSeek((offset.x / size.width).coerceIn(0f, 1f))
+                    onSeekFinished()
+                }
+            }
+            .pointerInput(enabled) {
+                if (enabled) detectDragGestures(
+                    onDragStart = { offset -> onSeek((offset.x / size.width).coerceIn(0f, 1f)) },
+                    onDragEnd = onSeekFinished,
+                    onDragCancel = onSeekFinished,
+                    onDrag = { change, _ ->
+                        onSeek((change.position.x / size.width).coerceIn(0f, 1f))
+                    }
+                )
+            }
+    ) {
+        val thickness = 4.dp.toPx()
+        val top = (size.height - thickness) / 2f
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.20f),
+            topLeft = Offset(0f, top),
+            size = Size(size.width, thickness),
+            cornerRadius = CornerRadius(thickness / 2f)
+        )
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.48f),
+            topLeft = Offset(0f, top),
+            size = Size(size.width * animatedLoaded, thickness),
+            cornerRadius = CornerRadius(thickness / 2f)
+        )
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(0f, top),
+            size = Size(size.width * played, thickness),
+            cornerRadius = CornerRadius(thickness / 2f)
+        )
+        val thumbCenter = Offset(size.width * played, size.height / 2f)
+        val thumbRadius = 5.2.dp.toPx()
+        // A luminous stream trails the moving glass bead.
+        drawLine(
+            brush = Brush.linearGradient(
+                colors = listOf(Color.Transparent, Color(0xFF65DFFF).copy(alpha = 0.18f * glowPhase), Color(0xFFB8E8FF).copy(alpha = 0.78f)),
+                start = Offset((thumbCenter.x - 30.dp.toPx()).coerceAtLeast(0f), thumbCenter.y),
+                end = thumbCenter
+            ),
+            start = Offset((thumbCenter.x - 30.dp.toPx()).coerceAtLeast(0f), thumbCenter.y),
+            end = thumbCenter,
+            strokeWidth = 5.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                listOf(Color.White.copy(alpha = 0.82f * glowPhase), Color(0xFF62DFFF).copy(alpha = 0.42f), Color.Transparent),
+                center = thumbCenter,
+                radius = 17.dp.toPx()
+            ),
+            radius = 17.dp.toPx(),
+            center = thumbCenter
+        )
+        drawCircle(
+            color = Color(0xFF8DEBFF),
+            radius = thumbRadius + 1.8.dp.toPx(),
+            center = thumbCenter
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                listOf(Color.White, Color(0xFFE7FAFF), Color(0xFF8CCBFF)),
+                center = Offset(thumbCenter.x - 1.dp.toPx(), thumbCenter.y - 1.dp.toPx()),
+                radius = thumbRadius * 2.2f
+            ),
+            radius = thumbRadius,
+            center = thumbCenter
+        )
+    }
+}
+
+private fun formatDuration(seconds: Long): String {
+    if (seconds < 0) return "—:—"
+    return "%d:%02d".format(seconds / 60, seconds % 60)
+}
+
+@androidx.compose.runtime.Composable
+private fun AmbientMusicBackground() {
+    val transition = rememberInfiniteTransition(label = "ambient-bg-transition")
+    val shiftX by transition.animateFloat(
+        initialValue = -30f,
+        targetValue = 30f,
+        animationSpec = infiniteRepeatable(tween(12000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "shift-x"
+    )
+    val shiftY by transition.animateFloat(
+        initialValue = -40f,
+        targetValue = 40f,
+        animationSpec = infiniteRepeatable(tween(16000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "shift-y"
+    )
+
+    Box(
+        Modifier.fillMaxSize().background(
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color(0xFF0D0E15),
+                    Color(0xFF141724),
+                    Color(0xFF0F1018),
+                    Color(0xFF08090D)
+                )
+            )
+        )
+    ) {
+        Box(
+            Modifier.align(Alignment.TopStart)
+                .graphicsLayer {
+                    translationX = shiftX * 1.5f
+                    translationY = shiftY * 1.2f
+                }
+                .padding(start = 0.dp, top = 40.dp)
+                .size(320.dp).background(Color(0xFFFF2D55).copy(alpha = 0.42f), CircleShape)
+                .blur(110.dp)
+        )
+        Box(
+            Modifier.align(Alignment.TopEnd)
+                .graphicsLayer {
+                    translationX = -shiftX * 1.8f
+                    translationY = -shiftY * 1.5f
+                }
+                .padding(end = 0.dp, top = 160.dp)
+                .size(290.dp).background(Color(0xFF6B3CE9).copy(alpha = 0.45f), CircleShape)
+                .blur(115.dp)
+        )
+        Box(
+            Modifier.align(Alignment.CenterStart)
+                .graphicsLayer {
+                    translationX = shiftY * 1.4f
+                    translationY = shiftX * 1.6f
+                }
+                .padding(start = 10.dp)
+                .size(260.dp).background(Color(0xFF007AFF).copy(alpha = 0.35f), CircleShape)
+                .blur(120.dp)
+        )
+        Box(
+            Modifier.align(Alignment.BottomEnd)
+                .graphicsLayer {
+                    translationX = -shiftX * 1.3f
+                    translationY = shiftY * 1.4f
+                }
+                .padding(end = 10.dp, bottom = 90.dp)
+                .size(330.dp).background(Color(0xFFD8286A).copy(alpha = 0.38f), CircleShape)
+                .blur(125.dp)
+        )
+        Box(Modifier.fillMaxSize().background(Color(0x3D090A0F)))
+    }
+}
+
                     }
                 }
             }
