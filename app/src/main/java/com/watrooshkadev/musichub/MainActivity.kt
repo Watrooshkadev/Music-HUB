@@ -1237,8 +1237,8 @@ private fun MusicHubApp() {
                             GlassCard(
                                 modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(index),
                                 shape = RoundedCornerShape(20.dp),
-                                backgroundColor = Color(0x1FFFFFFF),
-                                borderColor = Color(0x26FFFFFF),
+                                backgroundColor = if (selectedTab == 2) Color(0x2AFFFFFF) else Color(0x1FFFFFFF),
+                                borderColor = if (selectedTab == 2) Color(0x40FFFFFF) else Color(0x26FFFFFF),
                                 onClick = {
                                     if (resolvingTrackId == null) {
                                         startTrack(track, displayedTracks, index)
@@ -1632,6 +1632,9 @@ private fun SettingsContent(
         "Deezer" to "Музыка и рекомендации",
         "SoundCloud" to "Независимая музыка и миксы"
     )
+    val glassBackground = Color(0x24FFFFFF)
+    val glassBorder = Color(0x33FFFFFF)
+
     Column(Modifier.fillMaxSize().padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("НАСТРОЙКИ", color = MaterialTheme.colorScheme.primary,
             style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -1640,36 +1643,51 @@ private fun SettingsContent(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
             item {
                 Text("МУЗЫКАЛЬНЫЕ СЕРВИСЫ", style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    color = Color.White.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 8.dp))
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    backgroundColor = glassBackground,
+                    borderColor = glassBorder
+                ) {
                     Column(Modifier.fillMaxWidth().padding(14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.MusicNote, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+                            Icon(Icons.Rounded.MusicNote, null, tint = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                                modifier = Modifier.size(28.dp))
                             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                Text("YouTube Music", fontWeight = FontWeight.SemiBold)
+                                Text("YouTube Music", color = Color.White, fontWeight = FontWeight.SemiBold)
                                 Text(
                                     if (youtubeMusicConnected) youtubeMusicAccountName.ifBlank { "Аккаунт подключён" }
                                     else "Подключить аккаунт Google",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = Color.White.copy(alpha = 0.68f)
                                 )
                             }
                             Text(if (youtubeMusicConnected) "Подключён" else "Не подключён",
-                                color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                                color = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                                style = MaterialTheme.typography.labelMedium)
                         }
                         if (youtubeMusicConnected) {
                             Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TextButton(onClick = onRefreshYouTubeMusic, enabled = !accountLoading) {
                                     if (accountLoading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                    else Text("Обновить")
+                                    else Text("Обновить", color = Color.White)
                                 }
                                 TextButton(onClick = onLogoutYouTubeMusic, enabled = !accountLoading) {
                                     Text("Выйти", color = MaterialTheme.colorScheme.error)
                                 }
                             }
                         } else {
-                            Button(onClick = onConnectYouTubeMusic, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
-                                Text("Подключить Google")
+                            Box(
+                                Modifier.fillMaxWidth().padding(top = 10.dp).height(42.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0x26FFFFFF))
+                                    .border(1.dp, glassBorder, RoundedCornerShape(14.dp))
+                                    .pressClickable(onClick = onConnectYouTubeMusic),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Подключить Google", color = Color.White, fontWeight = FontWeight.SemiBold)
                             }
                         }
                         accountError?.let {
@@ -1680,43 +1698,61 @@ private fun SettingsContent(
                 }
             }
             items(services) { service ->
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    modifier = Modifier.fillMaxWidth().clickable {
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    backgroundColor = glassBackground,
+                    borderColor = glassBorder,
+                    onClick = {
                         Toast.makeText(context, service.first + " появится в будущих обновлениях", Toast.LENGTH_SHORT).show()
-                    }) {
+                    }
+                ) {
                     Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.MusicNote, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(26.dp))
+                        Icon(Icons.Rounded.MusicNote, null, tint = Color.White.copy(alpha = 0.82f), modifier = Modifier.size(26.dp))
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text(service.first, fontWeight = FontWeight.Medium)
+                            Text(service.first, color = Color.White, fontWeight = FontWeight.Medium)
                             Text(service.second, style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                color = Color.White.copy(alpha = 0.66f))
                         }
-                        Text("Скоро", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                        Text("Скоро", color = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                            style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
             item {
                 Text("ХРАНИЛИЩЕ", style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    color = Color.White.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 8.dp))
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    backgroundColor = glassBackground,
+                    borderColor = glassBorder
+                ) {
                     Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text("Кэш обложек", fontWeight = FontWeight.SemiBold)
+                            Text("Кэш обложек", color = Color.White, fontWeight = FontWeight.SemiBold)
                             Text("Удалить сохранённые изображения и освободить место",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.66f))
                         }
-                        TextButton(onClick = onClearCache) { Text("Очистить") }
+                        TextButton(onClick = onClearCache) { Text("Очистить", color = Color.White) }
                     }
                 }
             }
             item {
                 Text("О ПРИЛОЖЕНИИ", style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    color = Color.White.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 8.dp))
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    backgroundColor = glassBackground,
+                    borderColor = glassBorder
+                ) {
                     Column(Modifier.fillMaxWidth().padding(14.dp)) {
-                        Text("Music HUB", fontWeight = FontWeight.SemiBold)
+                        Text("Music HUB", color = Color.White, fontWeight = FontWeight.SemiBold)
                         Text("Версия 1.0 · Музыка без границ",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.66f))
                     }
                 }
             }
