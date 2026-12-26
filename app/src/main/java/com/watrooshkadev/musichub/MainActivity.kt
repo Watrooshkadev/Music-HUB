@@ -1161,6 +1161,93 @@ private fun MusicHubApp() {
                         )
                     }
                 } else {
+                    if (selectedTab == 2) {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
+                        ) {
+                            itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
+                                val isCurrentTrack = controller?.currentMediaItem?.mediaId == track.id
+                                val alreadyQueued = playbackQueue.any { it.id == track.id }
+                                GlassCard(
+                                    modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(index),
+                                    shape = RoundedCornerShape(18.dp),
+                                    backgroundColor = if (isCurrentTrack) Color(0x3DFF2D55) else Color(0x24FFFFFF),
+                                    borderColor = if (isCurrentTrack) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0x33FFFFFF),
+                                    onClick = {
+                                        if (resolvingTrackId == null && !isCurrentTrack) {
+                                            startTrack(track, displayedTracks, index)
+                                        } else if (isCurrentTrack) {
+                                            showFullPlayer = true
+                                        }
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            Modifier.size(58.dp).clip(RoundedCornerShape(12.dp))
+                                                .background(Color.White.copy(alpha = 0.08f))
+                                        ) {
+                                            AsyncImage(
+                                                model = track.thumbnailUrl,
+                                                contentDescription = "Обложка ${track.title}",
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                            )
+                                            if (isCurrentTrack) {
+                                                Box(
+                                                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    AnimatedPlayPauseIcon(isPlaying, Color.White, 26.dp)
+                                                }
+                                            }
+                                        }
+                                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                            Text(
+                                                track.title,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.titleSmall
+                                            )
+                                            Text(
+                                                track.artist,
+                                                color = Color.White.copy(alpha = 0.70f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                modifier = Modifier.padding(top = 2.dp)
+                                            )
+                                            if (isCurrentTrack) {
+                                                Text(
+                                                    if (isPlaying) "Сейчас играет" else "Сейчас выбрано",
+                                                    color = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.padding(top = 3.dp)
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { addTrackToQueue(track) },
+                                            enabled = !alreadyQueued
+                                        ) {
+                                            Icon(
+                                                if (alreadyQueued) Icons.Rounded.Check else Icons.Rounded.QueueMusic,
+                                                contentDescription = if (alreadyQueued) "Уже в очереди" else "Добавить в очередь",
+                                                tint = if (alreadyQueued) com.watrooshkadev.musichub.ui.theme.HubAccent else Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
                         modifier = Modifier.weight(1f),
@@ -1282,6 +1369,7 @@ private fun MusicHubApp() {
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
