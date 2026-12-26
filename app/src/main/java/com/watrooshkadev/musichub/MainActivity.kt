@@ -214,7 +214,6 @@ private fun MusicHubApp() {
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     var suppressedSuggestionQuery by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf(0) }
-    var lowDataMode by remember { mutableStateOf(context.getSharedPreferences("music_hub_settings", 0).getBoolean("low_data_mode", true)) }
     var favoriteTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var accountCookie by remember { mutableStateOf("") }
     var accountVisitorData by remember { mutableStateOf("") }
@@ -413,7 +412,7 @@ private fun MusicHubApp() {
                         mediaController.mediaItemCount <= mediaController.currentMediaItemIndex + 1
                     ) {
                         scope.launch {
-                            runCatching { repository.resolveAudioStream(nextTrack.pageUrl, lowDataMode = lowDataMode) }
+                            runCatching { repository.resolveAudioStream(nextTrack.pageUrl) }
                                 .onSuccess { nextStream ->
                                     val nextMetadata = MediaMetadata.Builder()
                                         .setTitle(nextTrack.title)
@@ -471,7 +470,7 @@ private fun MusicHubApp() {
             fallbackMediaItem = null
             status = "Получаем аудиопоток: ${track.title}"
             try {
-                val audioStream = repository.resolveAudioStream(track.pageUrl, lowDataMode = lowDataMode)
+                val audioStream = repository.resolveAudioStream(track.pageUrl)
                 val metadata = MediaMetadata.Builder()
                     .setTitle(track.title)
                     .setArtist(track.artist)
@@ -920,7 +919,6 @@ private fun MusicHubApp() {
                 }
             } else if (selectedTab == 3) {
                 SettingsContent(
-                    lowDataMode = lowDataMode,
                     youtubeMusicConnected = accountCookie.isNotBlank(),
                     youtubeMusicAccountName = accountDisplayName,
                     accountLoading = accountLoading,
@@ -954,11 +952,6 @@ private fun MusicHubApp() {
                         libraryPlaylistTracks = emptyList()
                         favoriteTracks = emptyList()
                         accountError = null
-                    },
-                    onLowDataModeChange = { enabled ->
-                        lowDataMode = enabled
-                        context.getSharedPreferences("music_hub_settings", 0).edit()
-                            .putBoolean("low_data_mode", enabled).apply()
                     },
                     onClearCache = {
                         runCatching {
@@ -1513,7 +1506,6 @@ private fun MusicHubApp() {
 
 @androidx.compose.runtime.Composable
 private fun SettingsContent(
-    lowDataMode: Boolean,
     youtubeMusicConnected: Boolean,
     youtubeMusicAccountName: String,
     accountLoading: Boolean,
@@ -1521,7 +1513,6 @@ private fun SettingsContent(
     onConnectYouTubeMusic: () -> Unit,
     onRefreshYouTubeMusic: () -> Unit,
     onLogoutYouTubeMusic: () -> Unit,
-    onLowDataModeChange: (Boolean) -> Unit,
     onClearCache: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1593,20 +1584,6 @@ private fun SettingsContent(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text("Скоро", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-            item {
-                Text("ВОСПРОИЗВЕДЕНИЕ", style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text("Экономия трафика", fontWeight = FontWeight.SemiBold)
-                            Text("Использовать более экономный режим получения аудио",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(checked = lowDataMode, onCheckedChange = onLowDataModeChange)
                     }
                 }
             }
