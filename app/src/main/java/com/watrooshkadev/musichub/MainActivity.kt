@@ -1609,6 +1609,9 @@ private fun MusicHubApp() {
     }
 }
 
+}
+}
+
 @androidx.compose.runtime.Composable
 private fun SettingsContent(
     youtubeMusicConnected: Boolean,
