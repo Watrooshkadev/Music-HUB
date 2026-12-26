@@ -12,6 +12,18 @@ import org.json.JSONObject
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -31,6 +43,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -60,6 +73,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Delete
    import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -200,7 +214,6 @@ private fun MusicHubApp() {
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     var suppressedSuggestionQuery by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf(0) }
-    var lowDataMode by remember { mutableStateOf(context.getSharedPreferences("music_hub_settings", 0).getBoolean("low_data_mode", true)) }
     var favoriteTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var accountCookie by remember { mutableStateOf("") }
     var accountVisitorData by remember { mutableStateOf("") }
@@ -399,7 +412,7 @@ private fun MusicHubApp() {
                         mediaController.mediaItemCount <= mediaController.currentMediaItemIndex + 1
                     ) {
                         scope.launch {
-                            runCatching { repository.resolveAudioStream(nextTrack.pageUrl, lowDataMode = lowDataMode) }
+                            runCatching { repository.resolveAudioStream(nextTrack.pageUrl) }
                                 .onSuccess { nextStream ->
                                     val nextMetadata = MediaMetadata.Builder()
                                         .setTitle(nextTrack.title)
@@ -457,7 +470,7 @@ private fun MusicHubApp() {
             fallbackMediaItem = null
             status = "Получаем аудиопоток: ${track.title}"
             try {
-                val audioStream = repository.resolveAudioStream(track.pageUrl, lowDataMode = lowDataMode)
+                val audioStream = repository.resolveAudioStream(track.pageUrl)
                 val metadata = MediaMetadata.Builder()
                     .setTitle(track.title)
                     .setArtist(track.artist)
@@ -629,19 +642,25 @@ private fun MusicHubApp() {
         containerColor = Color.Transparent,
         bottomBar = {
             Column {
-            if (currentTitle.isNotBlank()) {
+            AnimatedVisibility(
+                visible = currentTitle.isNotBlank(),
+                enter = slideInVertically(tween(420, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(320)),
+                exit = slideOutVertically(tween(260)) { it } + fadeOut(tween(200))
+            ) {
                 Box(
                     modifier = Modifier.fillMaxWidth().height(104.dp).padding(horizontal = 12.dp, vertical = 8.dp)
+                        .pressClickable(pressedScale = 0.98f, ripple = false) { showFullPlayer = true }
                         .clip(RoundedCornerShape(26.dp))
                         .background(Color(0xFF111318))
-                        .clickable { showFullPlayer = true }
                 ) {
-                    AsyncImage(
-                        model = currentArtwork,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize().blur(30.dp),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                    )
+                    Crossfade(targetState = currentArtwork, animationSpec = tween(600), label = "mini-backdrop") { art ->
+                        AsyncImage(
+                            model = art,
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize().blur(30.dp),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                        )
+                    }
                     Box(
                         Modifier.fillMaxSize().background(
                             Brush.verticalGradient(
@@ -655,15 +674,14 @@ private fun MusicHubApp() {
                     )
                     Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            AsyncImage(model = currentArtwork, contentDescription = null,
-                                modifier = Modifier.size(52.dp).background(Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp)),
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                            Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                Text(currentTitle, maxLines = 1, fontWeight = FontWeight.Bold,
-                                    color = Color.White, style = MaterialTheme.typography.titleSmall)
-                                Text(currentArtist.ifBlank { "YouTube Music" }, style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.70f), maxLines = 1)
+                            Box(Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.10f))) {
+                                Crossfade(targetState = currentArtwork, animationSpec = tween(450), label = "mini-art") { url ->
+                                    AsyncImage(model = url, contentDescription = null, modifier = Modifier.fillMaxSize(),
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                }
                             }
+                            AnimatedMiniTrackInfo(currentTitle, currentArtist.ifBlank { "YouTube Music" },
+                                Modifier.weight(1f).padding(start = 12.dp))
                             IconButton(
                                 onClick = { playQueueOffset(-1) },
                                 enabled = queueIndex > 0 && resolvingTrackId == null,
@@ -676,9 +694,7 @@ private fun MusicHubApp() {
                                 onClick = { if (controller?.isPlaying == true) controller?.pause() else controller?.play() },
                                 modifier = Modifier.size(46.dp)
                             ) {
-                                Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = if (isPlaying) "Пауза" else "Продолжить",
-                                    tint = Color.White, modifier = Modifier.size(29.dp))
+                                AnimatedPlayPauseIcon(isPlaying, Color.White, 29.dp)
                             }
                             IconButton(
                                 onClick = { playQueueOffset(1) },
@@ -721,10 +737,10 @@ private fun MusicHubApp() {
                 }
             }
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                NavigationBarItem(selected = selectedTab == 0, onClick = { selectedTab = 0 }, icon = { Icon(Icons.Rounded.Home, null) }, label = { Text("Главная") })
-                NavigationBarItem(selected = selectedTab == 1, onClick = { selectedTab = 1 }, icon = { Icon(Icons.Rounded.LibraryMusic, null) }, label = { Text("Библиотека") })
-                NavigationBarItem(selected = selectedTab == 2, onClick = { selectedTab = 2 }, icon = { Icon(Icons.Rounded.Favorite, null) }, label = { Text("Избранное") })
-                NavigationBarItem(selected = selectedTab == 3, onClick = { selectedTab = 3 }, icon = { Icon(Icons.Rounded.Settings, null) }, label = { Text("Настройки") })
+                NavigationBarItem(selected = selectedTab == 0, onClick = { selectedTab = 0 }, icon = { NavIcon(Icons.Rounded.Home, selectedTab == 0) }, label = { Text("Главная") })
+                NavigationBarItem(selected = selectedTab == 1, onClick = { selectedTab = 1 }, icon = { NavIcon(Icons.Rounded.LibraryMusic, selectedTab == 1) }, label = { Text("Библиотека") })
+                NavigationBarItem(selected = selectedTab == 2, onClick = { selectedTab = 2 }, icon = { NavIcon(Icons.Rounded.Favorite, selectedTab == 2) }, label = { Text("Избранное") })
+                NavigationBarItem(selected = selectedTab == 3, onClick = { selectedTab = 3 }, icon = { NavIcon(Icons.Rounded.Settings, selectedTab == 3) }, label = { Text("Настройки") })
             }
             }
         }
@@ -754,7 +770,18 @@ private fun MusicHubApp() {
             2 -> favoriteTracks
             else -> if (query.trim().length >= 2) results else popularTracks
         }
-        Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+        // Every tab switch fades the new screen in and lifts it into place.
+        val tabEnter = remember { Animatable(1f) }
+        LaunchedEffect(selectedTab) {
+            tabEnter.snapTo(0f)
+            tabEnter.animateTo(1f, tween(360, easing = FastOutSlowInEasing))
+        }
+        Column(Modifier.fillMaxSize()
+            .graphicsLayer {
+                alpha = tabEnter.value
+                translationY = (1f - tabEnter.value) * 28.dp.toPx()
+            }
+            .padding(horizontal = 20.dp)) {
             if (selectedTab == 0) {
                 Spacer(Modifier.size(24.dp))
                 Text("MUSIC HUB", color = MaterialTheme.colorScheme.primary,
@@ -786,7 +813,11 @@ private fun MusicHubApp() {
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { performSearch() })
                 )
-                if (suggestions.isNotEmpty() && query.trim().length >= 2) {
+                AnimatedVisibility(
+                    visible = suggestions.isNotEmpty() && query.trim().length >= 2,
+                    enter = fadeIn(tween(200)) + expandVertically(tween(260)),
+                    exit = fadeOut(tween(120)) + shrinkVertically(tween(180))
+                ) {
                     Card(Modifier.fillMaxWidth().padding(top = 6.dp),
                         shape = RoundedCornerShape(14.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
@@ -809,12 +840,24 @@ private fun MusicHubApp() {
                     else Icon(Icons.Rounded.Search, contentDescription = null)
                     Text(if (isSearching) "  Поиск…" else "  Найти музыку")
                 }
-                Text(status, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp))
-                Text(if (query.trim().length >= 2) "Результаты поиска" else "Популярное сейчас",
-                    color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(bottom = 10.dp))
-                if (displayedTracks.isNotEmpty()) {
+                AnimatedContent(
+                    targetState = status,
+                    modifier = Modifier.padding(vertical = 12.dp),
+                    transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(160)) },
+                    label = "status"
+                ) { statusText ->
+                    Text(statusText, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Crossfade(targetState = query.trim().length >= 2, modifier = Modifier.padding(bottom = 10.dp), label = "heading") { searching ->
+                    Text(if (searching) "Результаты поиска" else "Популярное сейчас",
+                        color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                }
+                AnimatedVisibility(
+                    visible = displayedTracks.isNotEmpty(),
+                    enter = fadeIn(tween(260)) + expandVertically(tween(300)),
+                    exit = fadeOut(tween(140)) + shrinkVertically(tween(200))
+                ) {
                     Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(onClick = { startTrack(displayedTracks.first(), displayedTracks, 0) },
                             enabled = resolvingTrackId == null, modifier = Modifier.weight(1f)) {
@@ -837,7 +880,8 @@ private fun MusicHubApp() {
                 ) {
                     itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
                         Card(
-                            Modifier.fillMaxWidth().clickable(enabled = resolvingTrackId == null) {
+                            Modifier.fillMaxWidth().animateItem().fadeInOnAppear(index)
+                                .pressClickable(enabled = resolvingTrackId == null) {
                                 suggestions = emptyList()
                                 suppressedSuggestionQuery = query.trim()
                                 keyboard?.hide()
@@ -875,7 +919,6 @@ private fun MusicHubApp() {
                 }
             } else if (selectedTab == 3) {
                 SettingsContent(
-                    lowDataMode = lowDataMode,
                     youtubeMusicConnected = accountCookie.isNotBlank(),
                     youtubeMusicAccountName = accountDisplayName,
                     accountLoading = accountLoading,
@@ -909,11 +952,6 @@ private fun MusicHubApp() {
                         libraryPlaylistTracks = emptyList()
                         favoriteTracks = emptyList()
                         accountError = null
-                    },
-                    onLowDataModeChange = { enabled ->
-                        lowDataMode = enabled
-                        context.getSharedPreferences("music_hub_settings", 0).edit()
-                            .putBoolean("low_data_mode", enabled).apply()
                     },
                     onClearCache = {
                         runCatching {
@@ -1019,7 +1057,7 @@ private fun MusicHubApp() {
                                 }
                                 items(accountPlaylists, key = { "account_playlist_${it.id}" }) { item ->
                                     Row(
-                                        Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                        Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0).padding(vertical = 4.dp)
                                             .background(
                                                 if (selectedLibraryPlaylist?.id == item.id) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
                                                 RoundedCornerShape(14.dp)
@@ -1064,7 +1102,7 @@ private fun MusicHubApp() {
                                 }
                                 items(accountAlbums, key = { "account_album_${it.id}" }) { item ->
                                     Row(
-                                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                        Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0).padding(vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         AsyncImage(model = item.thumbnailUrl, contentDescription = null,
@@ -1107,10 +1145,12 @@ private fun MusicHubApp() {
                         }
                         itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
                             Row(
-                                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface,
-                                    RoundedCornerShape(14.dp)).clickable(enabled = resolvingTrackId == null) {
-                                    startTrack(track, displayedTracks, index)
-                                }.padding(10.dp),
+                                Modifier.fillMaxWidth().animateItem().fadeInOnAppear(index)
+                                    .pressClickable(enabled = resolvingTrackId == null, pressedScale = 0.97f) {
+                                        startTrack(track, displayedTracks, index)
+                                    }
+                                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(14.dp))
+                                    .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 AsyncImage(model = track.thumbnailUrl, contentDescription = null,
@@ -1306,15 +1346,27 @@ private fun MusicHubApp() {
             scrimColor = Color.Transparent,
             dragHandle = { Box(modifier = Modifier.padding(vertical = 8.dp).size(width = 42.dp, height = 5.dp).background(Color.White.copy(alpha = 0.65f), RoundedCornerShape(50))) }
         ) {
+            val backdropTransition = rememberInfiniteTransition(label = "backdrop")
+            val backdropDrift by backdropTransition.animateFloat(
+                initialValue = 1.12f,
+                targetValue = 1.34f,
+                animationSpec = infiniteRepeatable(tween(16000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+                label = "backdrop-drift"
+            )
             Box(Modifier.fillMaxWidth().fillMaxHeight()) {
                 Box(Modifier.fillMaxSize().background(Color(0xFF09090D)))
-                AsyncImage(
-                    model = currentArtwork,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize().blur(66.dp),
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    alpha = 0.90f
-                )
+                Crossfade(targetState = currentArtwork, animationSpec = tween(700), label = "backdrop-art") { art ->
+                    AsyncImage(
+                        model = art,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize()
+                            .graphicsLayer { scaleX = backdropDrift; scaleY = backdropDrift }
+                            .blur(66.dp),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        // Modifier.blur is a no-op below Android 12: keep the sharp picture faint there.
+                        alpha = if (android.os.Build.VERSION.SDK_INT >= 31) 0.90f else 0.30f
+                    )
+                }
                 Box(Modifier.fillMaxSize().background(
                     Brush.radialGradient(
                         colors = listOf(Color(0x997D345F), Color(0x55403E83), Color.Transparent),
@@ -1334,22 +1386,56 @@ private fun MusicHubApp() {
                 )))
                 Column(Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 24.dp).padding(top = 30.dp, bottom = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text("СЕЙЧАС ИГРАЕТ", style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
+                    StaggerIn(0) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            PlayerIconButton(onClick = { showFullPlayer = false }, size = 44.dp) {
+                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Свернуть плеер",
+                                    tint = Color.White, modifier = Modifier.size(32.dp))
+                            }
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                Text("СЕЙЧАС ИГРАЕТ", style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White.copy(alpha = 0.78f), fontWeight = FontWeight.Bold)
+                            }
+                            PlayerIconButton(onClick = { showQueueDialog = true }, size = 44.dp) {
+                                Icon(Icons.Rounded.QueueMusic, contentDescription = "Очередь воспроизведения",
+                                    tint = Color.White, modifier = Modifier.size(26.dp))
+                            }
+                        }
+                    }
+                    // The cover takes whatever height is left, so small screens never overflow.
+                    StaggerIn(1, Modifier.weight(1f)) {
+                        Box(Modifier.fillMaxSize().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                            PlayerArtwork(currentArtwork, isPlaying)
+                        }
+                    }
+                    StaggerIn(2) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            AnimatedTrackInfo(currentTitle, currentArtist, Modifier.weight(1f))
+                            val activeTrack = playbackQueue.getOrNull(queueIndex)
+                            val activeIsLiked = activeTrack != null && favoriteTracks.any { it.id == activeTrack.id }
+                            LikeButton(liked = activeIsLiked, onClick = {
+                            val active = activeTrack ?: return@LikeButton
+                            val shouldLike = !activeIsLiked
+                            val previousFavorites = favoriteTracks
+                            favoriteTracks = if (shouldLike) previousFavorites + active else previousFavorites.filterNot { it.id == active.id }
+                            if (accountCookie.isNotBlank()) {
+                                scope.launch {
+                                    runCatching {
+                                        accountRepository.setLiked(
+                                            accountCookie, accountVisitorData, accountDataSyncId, active.id, shouldLike
+                                        )
+                                    }.onFailure {
+                                        favoriteTracks = previousFavorites
+                                        accountError = it.message ?: "Не удалось обновить отметку «Нравится»."
+                                    }
+                                }
+                            }
+                        })
+                        }
                     }
                     Spacer(Modifier.height(18.dp))
-                    AsyncImage(model = currentArtwork, contentDescription = "Обложка композиции",
-                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).padding(horizontal = 8.dp),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                    Spacer(Modifier.height(28.dp))
-                    Column(Modifier.fillMaxWidth()) {
-                        Text(currentTitle, style = MaterialTheme.typography.headlineSmall,
-                            color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2)
-                        Text(currentArtist, style = MaterialTheme.typography.titleMedium,
-                            color = Color.White, maxLines = 1)
-                    }
-                    Spacer(Modifier.height(20.dp))
+                    StaggerIn(3) {
+                        Column(Modifier.fillMaxWidth()) {
                     val playedFraction = if (duration > 0) (if (isSeeking) seekPosition.toLong() else currentPosition).coerceIn(0L, duration).toFloat() / duration else 0f
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(formatDuration((if (isSeeking) seekPosition.toLong() else currentPosition) / 1000),
@@ -1373,68 +1459,42 @@ private fun MusicHubApp() {
                         Text(formatDuration((duration - (if (isSeeking) seekPosition.toLong() else currentPosition)).coerceAtLeast(0L) / 1000),
                             style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { showQueueDialog = true }) {
-                            Icon(Icons.Rounded.QueueMusic, contentDescription = "Очередь воспроизведения", tint = Color.White)
                         }
-                        val activeTrack = playbackQueue.getOrNull(queueIndex)
-                        val activeIsLiked = activeTrack != null && favoriteTracks.any { it.id == activeTrack.id }
-                        IconButton(onClick = {
-                            val active = activeTrack ?: return@IconButton
-                            val shouldLike = !activeIsLiked
-                            val previousFavorites = favoriteTracks
-                            favoriteTracks = if (shouldLike) previousFavorites + active else previousFavorites.filterNot { it.id == active.id }
-                            if (accountCookie.isNotBlank()) {
-                                scope.launch {
-                                    runCatching {
-                                        accountRepository.setLiked(
-                                            accountCookie, accountVisitorData, accountDataSyncId, active.id, shouldLike
-                                        )
-                                    }.onFailure {
-                                        favoriteTracks = previousFavorites
-                                        accountError = it.message ?: "Не удалось обновить отметку «Нравится»."
-                                    }
-                                }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    StaggerIn(4) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            PlayerIconButton(
+                                onClick = { playQueueOffset(-1) },
+                                enabled = queueIndex > 0 && resolvingTrackId == null,
+                                size = 64.dp
+                            ) {
+                                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Предыдущий трек",
+                                    tint = Color.White, modifier = Modifier.size(38.dp))
                             }
-                        }) {
-                            Icon(if (activeIsLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                contentDescription = if (activeIsLiked) "Убрать отметку «Нравится»" else "Нравится",
-                                tint = if (activeIsLiked) Color(0xFFFF5577) else Color.White)
+                            PlayPauseButton(
+                                isPlaying = isPlaying,
+                                onClick = { if (controller?.isPlaying == true) controller?.pause() else controller?.play() }
+                            )
+                            PlayerIconButton(
+                                onClick = { playQueueOffset(1) },
+                                enabled = queueIndex >= 0 && queueIndex < playbackQueue.lastIndex && resolvingTrackId == null,
+                                size = 64.dp
+                            ) {
+                                Icon(Icons.Rounded.SkipNext, contentDescription = "Следующий трек",
+                                    tint = Color.White, modifier = Modifier.size(38.dp))
+                            }
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = { playQueueOffset(-1) },
-                            enabled = queueIndex > 0 && resolvingTrackId == null,
-                            modifier = Modifier.size(62.dp)
-                        ) {
-                            Icon(Icons.Rounded.SkipPrevious, contentDescription = "Предыдущий трек",
-                                tint = Color.White, modifier = Modifier.size(34.dp))
-                        }
-                        IconButton(
-                            onClick = { if (controller?.isPlaying == true) controller?.pause() else controller?.play() },
-                            modifier = Modifier.size(78.dp)
-                        ) {
-                            Icon(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (isPlaying) "Пауза" else "Продолжить",
-                                tint = Color.White, modifier = Modifier.size(44.dp))
-                        }
-                        IconButton(
-                            onClick = { playQueueOffset(1) },
-                            enabled = queueIndex >= 0 && queueIndex < playbackQueue.lastIndex && resolvingTrackId == null,
-                            modifier = Modifier.size(62.dp)
-                        ) {
-                            Icon(Icons.Rounded.SkipNext, contentDescription = "Следующий трек",
-                                tint = Color.White, modifier = Modifier.size(34.dp))
+                    Spacer(Modifier.height(14.dp))
+                    StaggerIn(5) {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text("В очереди · ${if (queueIndex >= 0) queueIndex + 1 else 0} / ${playbackQueue.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White.copy(alpha = 0.72f))
                         }
                     }
-                    Spacer(Modifier.weight(1f))
-                    Text("В очереди · ${if (queueIndex >= 0) queueIndex + 1 else 0} / ${playbackQueue.size}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(18.dp))
                 }
             }
@@ -1446,7 +1506,6 @@ private fun MusicHubApp() {
 
 @androidx.compose.runtime.Composable
 private fun SettingsContent(
-    lowDataMode: Boolean,
     youtubeMusicConnected: Boolean,
     youtubeMusicAccountName: String,
     accountLoading: Boolean,
@@ -1454,7 +1513,6 @@ private fun SettingsContent(
     onConnectYouTubeMusic: () -> Unit,
     onRefreshYouTubeMusic: () -> Unit,
     onLogoutYouTubeMusic: () -> Unit,
-    onLowDataModeChange: (Boolean) -> Unit,
     onClearCache: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1526,20 +1584,6 @@ private fun SettingsContent(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text("Скоро", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-            item {
-                Text("ВОСПРОИЗВЕДЕНИЕ", style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text("Экономия трафика", fontWeight = FontWeight.SemiBold)
-                            Text("Использовать более экономный режим получения аудио",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(checked = lowDataMode, onCheckedChange = onLowDataModeChange)
                     }
                 }
             }
