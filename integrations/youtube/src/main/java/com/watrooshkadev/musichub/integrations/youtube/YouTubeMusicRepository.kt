@@ -81,8 +81,7 @@ class YouTubeMusicRepository {
      * as a fallback for devices/videos where the manifest cannot be played.
      */
     suspend fun resolveAudioStream(
-        trackUrl: String,
-        lowDataMode: Boolean = true
+        trackUrl: String
     ): ResolvedAudioStream = withContext(Dispatchers.IO) {
         initializeExtractor()
         val startedAt = SystemClock.elapsedRealtime()
@@ -92,18 +91,11 @@ class YouTubeMusicRepository {
         val extractionMs = SystemClock.elapsedRealtime() - startedAt
 
         val playableStreams = extractor.audioStreams.filter { it.isUrl && it.content.isNotBlank() }
-        val directFallback = if (lowDataMode) {
-            // Avoid always choosing the absolute minimum (48 kbps in the supplied logs).
-            // Prefer a modest 96-128 kbps stream; use the best available if none exists.
-            playableStreams
-                .filter { it.averageBitrate in 96..128 }
-                .minByOrNull { it.averageBitrate }
-                ?: playableStreams
-                    .filter { it.averageBitrate > 0 }
-                    .minByOrNull { it.averageBitrate }
-        } else {
-            playableStreams.maxByOrNull { it.averageBitrate }
-        }?.content?.takeIf(String::isNotBlank)
+        // Always prefer the highest available audio bitrate.
+        val directFallback = playableStreams
+            .maxByOrNull { it.averageBitrate }
+            ?.content
+            ?.takeIf(String::isNotBlank)
 
         val hlsUrl = runCatching { extractor.hlsUrl }
             .getOrNull()
