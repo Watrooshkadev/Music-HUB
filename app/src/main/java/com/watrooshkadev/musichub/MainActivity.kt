@@ -566,7 +566,7 @@ private fun MusicHubApp() {
         }
         val nextTrack = playbackQueue.getOrNull(queueIndex + 1) ?: return
         scope.launch {
-            runCatching { repository.resolveAudioStream(nextTrack.pageUrl, lowDataMode = lowDataMode) }
+            runCatching { repository.resolveAudioStream(nextTrack.pageUrl) }
                 .onSuccess { stream ->
                     if (playbackQueue.getOrNull(queueIndex + 1)?.id != nextTrack.id) return@onSuccess
                     val metadata = MediaMetadata.Builder()
