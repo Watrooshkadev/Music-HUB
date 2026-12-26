@@ -17,16 +17,23 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,7 +55,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -58,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.watrooshkadev.musichub.ui.theme.HubAccent
 import kotlinx.coroutines.delay
 
 /** Round, ripple-less button that springs down while pressed. */
@@ -96,7 +106,7 @@ internal fun PlayerIconButton(
     ) { content() }
 }
 
-/** White play/pause button: the shape morphs circle <-> soft square and the icon cross-scales. */
+/** White play/pause button in Apple style: shape morphs circle <-> soft square with drop shadow. */
 @Composable
 internal fun PlayPauseButton(isPlaying: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val corner by animateIntAsState(
@@ -107,7 +117,7 @@ internal fun PlayPauseButton(isPlaying: Boolean, onClick: () -> Unit, modifier: 
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.9f else 1f,
+        targetValue = if (pressed) 0.90f else 1f,
         animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
         label = "play-press"
     )
@@ -117,8 +127,12 @@ internal fun PlayPauseButton(isPlaying: Boolean, onClick: () -> Unit, modifier: 
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
+                shadowElevation = 24.dp.toPx()
+                shape = RoundedCornerShape(percent = corner)
+                clip = true
+                ambientShadowColor = Color.Black.copy(alpha = 0.6f)
+                spotShadowColor = Color.Black.copy(alpha = 0.6f)
             }
-            .clip(RoundedCornerShape(percent = corner))
             .background(Color.White)
             .clickable(
                 interactionSource = source,
@@ -146,11 +160,11 @@ internal fun PlayPauseButton(isPlaying: Boolean, onClick: () -> Unit, modifier: 
     }
 }
 
-/** Heart with a colour fade and a bouncy "pop" when the track becomes liked. */
+/** Heart with Apple Music signature coral red fill and a bouncy "pop" when liked. */
 @Composable
 internal fun LikeButton(liked: Boolean, onClick: () -> Unit) {
     val tint by animateColorAsState(
-        targetValue = if (liked) Color(0xFFFF4D6D) else Color.White,
+        targetValue = if (liked) HubAccent else Color.White,
         animationSpec = tween(260),
         label = "like-tint"
     )
@@ -177,14 +191,14 @@ internal fun LikeButton(liked: Boolean, onClick: () -> Unit) {
 }
 
 /**
- * Rounded cover with a soft shadow. It "breathes": full size while playing, slightly smaller on pause.
- * Covers cross-fade when the track changes.
+ * Apple Music style cover with ambient drop shadow & specular glass border.
+ * Breathes: full size while playing, scaled down on pause.
  */
 @Composable
 internal fun PlayerArtwork(artwork: String?, isPlaying: Boolean, modifier: Modifier = Modifier) {
     val scale by animateFloatAsState(
         targetValue = if (isPlaying) 1f else 0.86f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessLow),
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessLow),
         label = "artwork-scale"
     )
     Box(
@@ -193,13 +207,23 @@ internal fun PlayerArtwork(artwork: String?, isPlaying: Boolean, modifier: Modif
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-                shadowElevation = 32.dp.toPx() * scale
+                shadowElevation = 38.dp.toPx() * scale
                 shape = RoundedCornerShape(22.dp)
                 clip = true
                 ambientShadowColor = Color.Black
                 spotShadowColor = Color.Black
             }
             .background(Color.White.copy(alpha = 0.08f))
+            .border(
+                1.dp,
+                Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.40f),
+                        Color.White.copy(alpha = 0.10f)
+                    )
+                ),
+                RoundedCornerShape(22.dp)
+            )
     ) {
         Crossfade(targetState = artwork, animationSpec = tween(450), label = "artwork-fade") { url ->
             AsyncImage(
@@ -233,10 +257,11 @@ internal fun AnimatedTrackInfo(title: String, artist: String, modifier: Modifier
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+            Spacer(Modifier.height(2.dp))
             Text(
                 currentArtist,
                 style = MaterialTheme.typography.titleMedium,
-                color = Color.White.copy(alpha = 0.82f),
+                color = Color.White.copy(alpha = 0.78f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -244,7 +269,7 @@ internal fun AnimatedTrackInfo(title: String, artist: String, modifier: Modifier
     }
 }
 
-/** Fades content in while sliding it up; [index] staggers the start so the player assembles top to bottom. */
+/** Fades content in while sliding it up; [index] staggers the start. */
 @Composable
 internal fun StaggerIn(index: Int, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     var shown by remember { mutableStateOf(false) }
@@ -262,10 +287,7 @@ internal fun StaggerIn(index: Int, modifier: Modifier = Modifier, content: @Comp
     ) { content() }
 }
 
-/**
- * Clickable that springs slightly down while pressed. Put it FIRST in the chain (before background/clip)
- * so the whole element scales, not only its content.
- */
+/** Clickable that springs down while pressed. */
 internal fun Modifier.pressClickable(
     enabled: Boolean = true,
     pressedScale: Float = 0.96f,
@@ -308,7 +330,7 @@ internal fun Modifier.fadeInOnAppear(index: Int): Modifier = composed {
     }
 }
 
-/** Play/pause icon that cross-scales when the state changes (used in the mini player). */
+/** Play/pause icon that cross-scales when the state changes. */
 @Composable
 internal fun AnimatedPlayPauseIcon(isPlaying: Boolean, tint: Color, size: Dp) {
     AnimatedContent(
@@ -328,7 +350,7 @@ internal fun AnimatedPlayPauseIcon(isPlaying: Boolean, tint: Color, size: Dp) {
     }
 }
 
-/** Compact title/artist block of the mini player, animated on track change. */
+/** Compact title/artist block of the mini player. */
 @Composable
 internal fun AnimatedMiniTrackInfo(title: String, artist: String, modifier: Modifier = Modifier) {
     AnimatedContent(
@@ -348,14 +370,14 @@ internal fun AnimatedMiniTrackInfo(title: String, artist: String, modifier: Modi
             )
             Text(
                 currentArtist, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = Color.White.copy(alpha = 0.70f),
+                color = Color.White.copy(alpha = 0.72f),
                 style = MaterialTheme.typography.bodySmall
             )
         }
     }
 }
 
-/** Bottom-navigation icon that pops slightly when its tab is selected. */
+/** Bottom-navigation icon that pops slightly when selected. */
 @Composable
 internal fun NavIcon(icon: ImageVector, selected: Boolean) {
     val scale by animateFloatAsState(
@@ -363,8 +385,100 @@ internal fun NavIcon(icon: ImageVector, selected: Boolean) {
         animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
         label = "nav-icon"
     )
-    Icon(icon, contentDescription = null, modifier = Modifier.graphicsLayer {
-        scaleX = scale
-        scaleY = scale
-    })
+    Icon(
+        icon,
+        contentDescription = null,
+        tint = if (selected) HubAccent else Color.White,
+        modifier = Modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+    )
+}
+
+/** Apple Music style translucent glass card with specular border */
+@Composable
+internal fun GlassCard(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(20.dp),
+    backgroundColor: Color = Color(0x24FFFFFF),
+    borderColor: Color = Color(0x33FFFFFF),
+    onClick: (() -> Unit)? = null,
+    content: @Composable () -> Unit
+) {
+    val baseModifier = if (onClick != null) {
+        modifier.pressClickable(onClick = onClick)
+    } else {
+        modifier
+    }
+    Box(
+        baseModifier
+            .clip(shape)
+            .background(backgroundColor)
+            .border(1.dp, borderColor, shape)
+    ) {
+        content()
+    }
+}
+
+/** Floating Glass Bottom Navigation Bar */
+@Composable
+internal fun FloatingGlassNavigationBar(
+    selectedTab: Int,
+    onTabSelected: (Int) -> Unit,
+    items: List<Pair<ImageVector, String>>,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 12.dp)
+            .height(66.dp)
+            .clip(RoundedCornerShape(33.dp))
+            .background(Color(0xE6141722))
+            .border(
+                1.dp,
+                Brush.linearGradient(
+                    listOf(Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.10f))
+                ),
+                RoundedCornerShape(33.dp)
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEachIndexed { index, (icon, label) ->
+                val selected = selectedTab == index
+                val alpha by animateFloatAsState(if (selected) 1f else 0.55f, tween(200), label = "nav-alpha")
+                val activeBgAlpha by animateFloatAsState(if (selected) 0.22f else 0f, spring(dampingRatio = 0.6f), label = "nav-bg-alpha")
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(vertical = 6.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(HubAccent.copy(alpha = activeBgAlpha))
+                        .clickable { onTabSelected(index) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.graphicsLayer { this.alpha = alpha }
+                    ) {
+                        NavIcon(icon, selected)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) HubAccent else Color.White,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
