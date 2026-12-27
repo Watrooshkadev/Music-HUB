@@ -230,6 +230,7 @@ private fun MusicHubApp() {
     var categoryPlaylists by remember { mutableStateOf(emptyList<com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicCategoryPlaylist>()) }
     var categoryTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var categoryLoading by remember { mutableStateOf(false) }
+    var showAllMusicCategories by remember { mutableStateOf(false) }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     var suppressedSuggestionQuery by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf(0) }
@@ -292,6 +293,10 @@ private fun MusicHubApp() {
     var fallbackTrackId by remember { mutableStateOf("") }
     val fallbackItemsByTrack = remember { mutableMapOf<String, List<MediaItem>>() }
     val queueListState = rememberLazyListState()
+
+    BackHandler(enabled = selectedTab == 0 && showAllMusicCategories) {
+        showAllMusicCategories = false
+    }
 
     // Audio remains on the session player. This muted player renders the muxed clip
     // only while the expanded player is open, keeping the mini-player artwork-only.
@@ -1053,9 +1058,80 @@ private fun MusicHubApp() {
                         }
                     }
                     if (query.trim().length < 2) {
+                        if (showAllMusicCategories) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(onClick = { showAllMusicCategories = false }) {
+                                    Text("Назад", color = com.watrooshkadev.musichub.ui.theme.HubAccent)
+                                }
+                                Text("Все категории", color = Color.White,
+                                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            }
+                            if (categoryLoading && musicCategories.isEmpty()) {
+                                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = Color.White)
+                                }
+                            } else if (musicCategories.isEmpty()) {
+                                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                                    Text("Категории пока недоступны", color = Color.White.copy(alpha = 0.7f))
+                                }
+                            } else {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(2),
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 18.dp)
+                                ) {
+                                    items(musicCategories, key = { it.params }) { category ->
+                                        GlassCard(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(18.dp),
+                                            backgroundColor = Color(0x24FFFFFF),
+                                            borderColor = Color(0x33FFFFFF),
+                                            onClick = {
+                                                showAllMusicCategories = false
+                                                selectedMusicCategory = category
+                                                categoryPlaylists = emptyList()
+                                                categoryTracks = emptyList()
+                                                categoryLoading = true
+                                                scope.launch {
+                                                    runCatching {
+                                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                            repository.getCategoryPlaylists(category)
+                                                        }
+                                                    }.onSuccess { categoryPlaylists = it }
+                                                        .onFailure { Log.w("MusicHubCategories", "Failed to load category ${category.title}", it) }
+                                                    categoryLoading = false
+                                                }
+                                            }
+                                        ) {
+                                            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 18.dp),
+                                                contentAlignment = Alignment.Center) {
+                                                Text(category.title, color = Color.White,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
                         Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp)) {
-                            Text("Настроения и жанры", color = Color.White,
-                                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Настроения и жанры", color = Color.White,
+                                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f))
+                                TextButton(onClick = {
+                                    selectedMusicCategory = null
+                                    categoryPlaylists = emptyList()
+                                    categoryTracks = emptyList()
+                                    showAllMusicCategories = true
+                                }) { Text("Все категории", color = com.watrooshkadev.musichub.ui.theme.HubAccent) }
+                            }
                             when {
                                 categoryLoading && musicCategories.isEmpty() -> {
                                     Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1164,7 +1240,9 @@ private fun MusicHubApp() {
                                 }
                             }
                         }
+                        }
                     }
+                    if (!showAllMusicCategories) {
                     AnimatedContent(
                         targetState = status,
                         modifier = Modifier.padding(vertical = 10.dp),
@@ -1283,6 +1361,7 @@ private fun MusicHubApp() {
                                 }
                             }
                         }
+                    }
                     }
             } else if (selectedTab == 3) {
                 SettingsContent(
