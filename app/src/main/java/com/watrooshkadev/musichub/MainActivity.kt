@@ -12,6 +12,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -86,6 +88,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Delete
    import androidx.compose.material.icons.rounded.Favorite
@@ -204,7 +207,47 @@ private fun writeOfflineTracks(context: android.content.Context, tracks: List<Yo
     }
     context.getSharedPreferences("offline_library_v2", 0).edit().putString("tracks", array.toString()).apply()
 }
+private fun localAudioPermission(): String =
+    if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_AUDIO
+    else android.Manifest.permission.READ_EXTERNAL_STORAGE
+
+private fun hasLocalAudioPermission(context: android.content.Context): Boolean =
+    ContextCompat.checkSelfPermission(context, localAudioPermission()) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+private fun YouTubeTrack.isLocalAudio(): Boolean = id.startsWith("local:") && pageUrl.startsWith("content://")
+
+private fun readLocalAudioTracks(context: android.content.Context): List<YouTubeTrack> {
+    val volumes = if (android.os.Build.VERSION.SDK_INT >= 29) {
+        android.provider.MediaStore.getExternalVolumeNames(context).map {
+            android.provider.MediaStore.Audio.Media.getContentUri(it)
+        }
+    } else listOf(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
+    val columns = arrayOf("_id", "title", "artist", "duration", "_display_name")
+    return buildList<YouTubeTrack> {
+        for (collection in volumes) {
+            context.contentResolver.query(collection, columns,
+                "duration > 0 AND is_ringtone = 0 AND is_alarm = 0 AND is_notification = 0",
+                null, null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val uri = android.content.ContentUris.withAppendedId(collection, cursor.getLong(0)).toString()
+                    val title = cursor.getString(1)?.takeIf { it.isNotBlank() }
+                        ?: cursor.getString(4)?.substringBeforeLast('.') ?: "Без названия"
+                    val artist = cursor.getString(2)?.takeIf { it.isNotBlank() && it != "<unknown>" }
+                        ?: "Неизвестный исполнитель"
+                    add(YouTubeTrack("local:$uri", title, artist, cursor.getLong(3) / 1000L, null, uri))
+                }
+            }
+        }
+    }.distinctBy { it.id }.sortedBy { it.title.lowercase(java.util.Locale.getDefault()) }
+}
+
 private fun offlineMediaItem(context: android.content.Context, track: YouTubeTrack): MediaItem? {
+    if (track.isLocalAudio()) {
+        if (!hasLocalAudioPermission(context)) return null
+        return MediaItem.Builder().setMediaId(track.id).setUri(android.net.Uri.parse(track.pageUrl))
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist).build())
+            .build()
+    }
     val item = MusicPlaybackService.savedMediaItem(track.id) ?: return null
     val cover = offlineFile(context, track.id, "cover")
     return item.buildUpon().setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist)
@@ -321,6 +364,50 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     var suppressedSuggestionQuery by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf(0) }
+    var youtubeExpanded by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("library_youtube_expanded", true)) }
+    var spotifyExpanded by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("library_spotify_expanded", true)) }
+    var localExpanded by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("library_local_expanded", true)) }
+    var selectedLocalFiles by remember { mutableStateOf(false) }
+    var localAudioGranted by remember { mutableStateOf(hasLocalAudioPermission(context)) }
+    var localAudioTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
+    var localAudioLoading by remember { mutableStateOf(false) }
+    var localAudioError by remember { mutableStateOf<String?>(null) }
+    var localRefresh by remember { mutableStateOf(0) }
+    val localPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        localAudioGranted = granted
+        localRefresh++
+    }
+    val localLibraryLifecycle = LocalLifecycleOwner.current
+    DisposableEffect(localLibraryLifecycle, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                localAudioGranted = hasLocalAudioPermission(context)
+                localRefresh++
+            }
+        }
+        localLibraryLifecycle.lifecycle.addObserver(observer)
+        onDispose { localLibraryLifecycle.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(selectedTab, localExpanded, selectedLocalFiles, localAudioGranted, localRefresh) {
+        if (selectedTab != 1 || (!localExpanded && !selectedLocalFiles)) return@LaunchedEffect
+        if (!localAudioGranted) {
+            localAudioTracks = emptyList()
+            if (!libraryDisplayPrefs.getBoolean("local_audio_permission_requested", false)) {
+                libraryDisplayPrefs.edit().putBoolean("local_audio_permission_requested", true).apply()
+                localPermissionLauncher.launch(localAudioPermission())
+            }
+            return@LaunchedEffect
+        }
+        localAudioLoading = true
+        localAudioError = null
+        try {
+            localAudioTracks = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readLocalAudioTracks(context) }
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            localAudioError = error.message ?: "Не удалось прочитать аудиофайлы."
+            localAudioTracks = emptyList()
+        } finally { localAudioLoading = false }
+    }
     var offlineTracks by remember { mutableStateOf(readOfflineTracks(context)) }
     val downloadingTracks = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
     val offlineProgress = remember { androidx.compose.runtime.mutableStateMapOf<String, Float>() }
@@ -787,9 +874,10 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                     activeController.prepare()
                     if (shouldPlay) activeController.play() else activeController.pause()
                     savePlaybackSnapshot(playbackPrefs, queue, index, resumePositionMs, shouldPlay)
-                    status = "Воспроизведение из загрузок"
+                    status = if (track.isLocalAudio()) "Локальный файл" else "Воспроизведение из загрузок"
                     return@launch
                 }
+                if (track.isLocalAudio()) error("Нет доступа к локальному аудиофайлу")
                 val audioStream = resolvedStreamsByTrack[track.id]
                     ?: repository.resolveAudioStream(track.pageUrl).also { resolvedStreamsByTrack[track.id] = it }
                 currentVideoUrl = audioStream.videoUrl
@@ -1074,6 +1162,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                                     playbackQueue.getOrNull(queueIndex + 1)?.id == nextTrack.id) mediaController.addMediaItem(localNext)
                                 return@launch
                             }
+                            if (nextTrack.isLocalAudio()) return@launch
                             runCatching { repository.resolveAudioStream(nextTrack.pageUrl) }
                                 .onSuccess { nextStream ->
                                     nextStream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[nextTrack.id] = it }
@@ -1171,6 +1260,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                     activeController.mediaItemCount <= currentIndex + 1) activeController.addMediaItem(localNext)
                 return@launch
             }
+            if (nextTrack.isLocalAudio()) return@launch
             runCatching { repository.resolveAudioStream(nextTrack.pageUrl) }
                 .onSuccess { stream ->
                     stream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[nextTrack.id] = it }
@@ -1284,7 +1374,8 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
         if (currentTitle.isNotBlank()) miniDismissX.snapTo(0f)
     }
 
-    BackHandler(enabled = selectedTab == 1 && (selectedLibraryPlaylist != null || selectedSpotifyPlaylist != null || selectedSpotifyAlbum != null || selectedSpotifySavedTracks)) {
+    BackHandler(enabled = selectedTab == 1 && (selectedLibraryPlaylist != null || selectedSpotifyPlaylist != null || selectedSpotifyAlbum != null || selectedSpotifySavedTracks || selectedLocalFiles)) {
+        selectedLocalFiles = false
         selectedLibraryPlaylist = null
         libraryPlaylistTracks = emptyList()
         selectedSpotifyPlaylist = null
@@ -1539,7 +1630,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                 )
             }
             val displayedTracks = when (selectedTab) {
-                1 -> libraryPlaylistTracks
+                1 -> if (selectedLocalFiles) localAudioTracks else libraryPlaylistTracks
                 2 -> favoriteTracks
                 else -> if (query.trim().length >= 2) results else categoryTracks.ifEmpty { popularTracks }
             }
@@ -2311,7 +2402,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                         modifier = Modifier.padding(bottom = 16.dp)
                     )
                 }
-                if (selectedTab == 1 && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && !selectedSpotifySavedTracks) {
+                if (selectedTab == 1 && !selectedLocalFiles && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && !selectedSpotifySavedTracks) {
                     if (accountCookie.isBlank()) {
                         Box(
                             modifier = Modifier
@@ -2391,7 +2482,48 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                         )
                     }
                 } else {
-                    if (selectedTab == 2) {
+                    if (selectedTab == 1 && selectedLocalFiles) {
+                        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Локальная музыка", color = ink, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { selectedLocalFiles = false }) { Text("Закрыть", color = ink) }
+                        }
+                        if (localAudioLoading) CircularProgressIndicator(Modifier.size(20.dp), color = accent, strokeWidth = 2.dp)
+                        if (!localAudioGranted) {
+                            TextButton(onClick = { localPermissionLauncher.launch(localAudioPermission()) }) { Text("Разрешить доступ к музыке", color = accent) }
+                        } else if (localAudioTracks.isEmpty() && !localAudioLoading) {
+                            Text(localAudioError ?: "На устройстве не найдено аудиофайлов.", color = ink.copy(alpha = 0.7f))
+                        }
+                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (classic) 4.dp else 8.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)) {
+                            itemsIndexed(localAudioTracks, key = { _, track -> track.id }) { index, track ->
+                                val current = controller?.currentMediaItem?.mediaId == track.id
+                                val queued = playbackQueue.any { it.id == track.id }
+                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                    .background(if (current) accent.copy(alpha = 0.18f) else ink.copy(alpha = 0.12f))
+                                    .clickable {
+                                        if (current) showFullPlayer = true
+                                        else if (resolvingTrackId == null) startTrack(track, localAudioTracks, index)
+                                    }.padding(horizontal = 10.dp, vertical = if (classic) 4.dp else 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)).background(ink.copy(alpha = 0.08f)),
+                                        contentAlignment = Alignment.Center) {
+                                        if (current) AnimatedPlayPauseIcon(isPlaying, accent, 24.dp)
+                                        else Icon(Icons.Rounded.MusicNote, null, tint = accent)
+                                    }
+                                    Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                                        Text(track.title, color = if (current) accent else ink, fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(track.artist + " · " + formatDuration(track.durationSeconds), color = ink.copy(alpha = 0.68f),
+                                            style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    IconButton(onClick = { addTrackToQueue(track) }, enabled = !queued) {
+                                        Icon(if (queued) Icons.Rounded.Check else Icons.Rounded.QueueMusic,
+                                            contentDescription = if (queued) "Уже в очереди" else "Добавить в очередь", tint = if (queued) accent else ink)
+                                    }
+                                }
+                            }
+                        }
+                    } else if (selectedTab == 2) {
                         LazyColumn(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(if (classic) 4.dp else 10.dp),
@@ -3254,7 +3386,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                                 Text(currentArtist, color = ink.copy(alpha = 0.7f))
                             } else AnimatedTrackInfo(currentTitle, currentArtist, Modifier.weight(1f))
                             val activeTrack = playbackQueue.getOrNull(queueIndex)
-                            if (activeTrack != null) {
+                            if (activeTrack != null && !activeTrack.isLocalAudio()) {
                                 val downloaded = offlineTracks.any { it.id == activeTrack.id }
                                 val downloading = downloadingTracks[activeTrack.id] == true
                                 IconButton(onClick = { downloadTrack(activeTrack) }, enabled = !downloaded && !downloading) {
@@ -3267,7 +3399,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                                 }
                             }
                             val activeIsLiked = activeTrack != null && favoriteTracks.any { it.id == activeTrack.id }
-                            LikeButton(liked = activeIsLiked, onClick = {
+                            if (activeTrack?.isLocalAudio() != true) LikeButton(liked = activeIsLiked, onClick = {
                             val active = activeTrack ?: return@LikeButton
                             val shouldLike = !activeIsLiked
                             val previousFavorites = favoriteTracks
