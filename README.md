@@ -1,37 +1,88 @@
 # Music HUB
 
-Music HUB is an Android music player built with Kotlin and Jetpack Compose.
+**Music without borders.**
 
-**License:** GPL-3.0-or-later. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Music HUB is an independent Android music player built with Kotlin and Jetpack Compose. Discover music, connect your existing libraries, and listen through one customizable interface.
+
+## Features
+
+### Discover music
+- Search YouTube Music with search suggestions.
+- Explore popular tracks, moods, genres and music categories.
+- Listen without connecting an account.
+- Optionally connect a YouTube Music account to access playlists and favorite tracks.
+
+### Spotify library
+- Connect your Spotify account to browse playlists, albums and saved tracks.
+- Play matching tracks through YouTube Music rather than streaming directly from Spotify.
+- Prepare the rest of a collection in the background as playback starts, and cache successful track matches for reuse.
+
+### Playback
+- Mini-player and full-screen player with album artwork, playback controls and seeking.
+- Playback queue with reordering and automatic track transitions.
+- Playback caching and preloading, with buffering progress.
+- Restore the previous playback queue and position.
+- Optional music video display in the full-screen player when a compatible video is available.
+
+### Personal library
+- Dedicated Home, Library, Favorites and Settings screens.
+- Separate library sections for YouTube Music and Spotify.
+- Favorite tracks and current-track indicators.
+- Tile and list views in the Glass theme.
+
+### Appearance
+
+| Theme | Style |
+| --- | --- |
+| **Glass** | Translucent surfaces, blurred backgrounds and customizable tile or list views. |
+| **Obsidian** | Dark interface with red accents, compact layouts and grouped track lists. |
+| **Pearl** | Light interface with red accents, subtle shadows and compact layouts. |
+
+Themes can be changed without restarting the app, and the selected theme is saved.
+
+### Updates
+Music HUB supports automatic update checks at startup and manual checks in Settings. The project is actively developed; some features in the main branch may be newer than the distributed APK.
+
+## Requirements
+
+- Android 9 (API 28) or later.
+- An internet connection for music discovery and online playback.
+- A YouTube Music or Spotify account only for the corresponding personal library features.
+
+## Build from source
+
+Open the project in Android Studio, allow Gradle sync, and run the `app` configuration on an Android device or emulator.
+
+The project uses Java 17, Gradle and the Android Gradle Plugin. Build a debug APK with:
+
+```bash
+./gradlew assembleDebug
+```
+
+On Windows, run `gradlew.bat assembleDebug`.
+
+## Technology and architecture
+
+- Kotlin, Jetpack Compose and Material 3
+- AndroidX Media3 for playback and media sessions
+- Coroutines and Flow
+- NewPipeExtractor for the YouTube integration
+
+| Module | Responsibility |
+| --- | --- |
+| `app` | User interface, navigation, settings and application coordination |
+| `core/player` | Playback engine, caching, queue and media session |
+| `integrations/youtube` | YouTube Music discovery, account library and playback integration |
+| `integrations/spotify` | Spotify library and track matching integration |
 
 ## Project principles
 
 - YouTube Music guest playback is the primary listening experience; account connection is optional.
-- External services are independent integrations. A service is only used for playback when its supported access model permits it; otherwise Music HUB can import metadata and match tracks to available sources.
-- Integrations are isolated behind provider interfaces so one provider failure does not break the player.
-- The project is implemented independently. Vivi Music is a technical reference only; its source code is not copied.
-- The YouTube extraction integration currently uses NewPipeExtractor, which is licensed under GPL-3.0-or-later.
+- Third-party integrations are independent. Music HUB uses supported access models for each service, importing metadata and matching tracks where direct playback is not supported.
+- Music HUB is an independent project. It is not affiliated with YouTube, Google or Spotify.
+- Vivi Music is a technical reference only; its source code is not copied.
+- NewPipeExtractor is licensed under GPL-3.0-or-later.
 
-## Tech stack
+## License
 
-- Kotlin with the Compose compiler plugin
-- Jetpack Compose and Material 3
-- AndroidX Media3 (player foundation)
-- Coroutines and Flow
-- Minimum Android version: 9 (API 28)
-
-## Build
-
-Open the project in the latest stable Android Studio and allow Gradle sync. The project uses Gradle 9.1.0 and Android Gradle Plugin 9.0.1.
-
-## Planned structure
-
-- `app` — application entry point and navigation
-- `core/player` — playback engine, queue and media session
-- `core/model` — shared track, album, artist and playlist models
-- `core/data` — repository contracts and persistence
-- `integrations/youtube` — YouTube Music provider
-- `integrations/spotify`, `soundcloud`, `vk`, `yandex` — optional service integrations
-- `feature/*` — home, search, library, playlists, player and settings
-
-The first commit contains the runnable app foundation. Provider implementations and playback flows will be added incrementally.
+Music HUB is distributed under **GPL-3.0-or-later**. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
