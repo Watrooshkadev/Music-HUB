@@ -48,7 +48,9 @@ internal object SpotifyConnectionManager {
 
         val profile = Spotify.me().getOrThrow()
         val playlists = loadAllPlaylists()
-        val likedTracks = loadAllLikedSongs()\n        val albums = loadAllAlbums()\n        val likedCount = likedTracks.size
+        val likedTracks = loadAllLikedSongs()
+        val albums = loadAllAlbums()
+        val likedCount = likedTracks.size
 
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_SP_DC, encrypt(spDc))
@@ -89,12 +91,16 @@ internal object SpotifyConnectionManager {
 
         val profile = Spotify.me().getOrThrow()
         val playlists = loadAllPlaylists()
-        val likedTracks = loadAllLikedSongs()\n        val albums = loadAllAlbums()\n        val likedCount = likedTracks.size
+        val likedTracks = loadAllLikedSongs()
+        val albums = loadAllAlbums()
+        val likedCount = likedTracks.size
         SpotifyConnection(
             accountName = profile.displayName.orEmpty().ifBlank { "Spotify" },
             avatarUrl = profile.images.firstOrNull()?.url,
             playlists = playlists,
             likedSongsCount = likedCount,
+            savedTracks = likedTracks,
+            albums = albums,
         )
     }
 
