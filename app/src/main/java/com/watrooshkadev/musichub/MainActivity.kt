@@ -1716,7 +1716,6 @@ private fun MusicHubApp() {
                             }
                         }
                         }
-                    }
                     if (!showAllMusicCategories) {
                     AnimatedContent(
                         targetState = status,
