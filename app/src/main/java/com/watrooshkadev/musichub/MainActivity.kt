@@ -143,6 +143,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.media3.common.MediaItem
@@ -1280,7 +1282,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
-            if (!showFullPlayer) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            if (!showFullPlayer) Row(Modifier.fillMaxWidth().statusBarsPadding().displayCutoutPadding().padding(start = 16.dp, end = 24.dp, top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
                 IconButton(onClick = {
                     if (selectedTab == 3) selectedTab = previousContentTab
