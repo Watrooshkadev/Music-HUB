@@ -32,6 +32,7 @@ internal class CrossfadeController(
     private var handingOff = false
     private var internalSeekPosition: Long? = null
     private var fadeStart = 0L
+    private var incomingStartTime = 0L
     private var fadeLength = 1L
     private var handoffStarted = 0L
     private var handoffRampStarted = 0L
@@ -141,9 +142,13 @@ internal class CrossfadeController(
         val auxiliary = incoming ?: return
 
         if (fading) {
-            if (!primary.isPlaying || !auxiliary.isPlaying) {
-                // Buffering or focus loss must not let the other song continue alone.
+            if (!primary.isPlaying) {
                 reset(block = true)
+                return
+            }
+            if (!auxiliary.isPlaying) {
+                // Give a prepared decoder a moment to begin output after play().
+                if (SystemClock.elapsedRealtime() - incomingStartTime > 500L) reset(block = true)
                 return
             }
             val fraction = ((primary.currentPosition - fadeStart).toFloat() / fadeLength).coerceIn(0f, 1f)
@@ -159,6 +164,7 @@ internal class CrossfadeController(
             fadeStart = primary.currentPosition
             fadeLength = remaining.coerceAtLeast(1L)
             fading = true
+            incomingStartTime = SystemClock.elapsedRealtime()
             auxiliary.play()
             Log.i(TAG, "Crossfade started: ${current.mediaId} -> ${next.mediaId}, ${fadeLength}ms")
         }
@@ -166,6 +172,7 @@ internal class CrossfadeController(
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         val auxiliary = incoming ?: return
+        if (handingOff && mediaItem == nextItem) return
         if (fading && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
             mediaItem == nextItem && auxiliary.isPlaying) {
             // The session has advanced normally. Keep the audible auxiliary playing
