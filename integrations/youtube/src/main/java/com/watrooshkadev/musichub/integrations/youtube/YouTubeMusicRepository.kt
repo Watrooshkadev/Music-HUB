@@ -63,11 +63,7 @@ class YouTubeMusicRepository {
                 val endpoint = findObjects(renderer, "browseEndpoint").firstOrNull()
                 val browseId = endpoint?.optString("browseId").orEmpty()
                 if (title.isBlank() || browseId.isBlank()) return@mapNotNull null
-                val thumbnail = findObjects(renderer, "thumbnail").firstOrNull()
-                    ?.let { findObjects(it, "thumbnails").firstOrNull() }
-                    ?.optJSONArray("thumbnails")
-                    ?.let { array -> (0 until array.length()).mapNotNull { array.optJSONObject(it) }
-                        .lastOrNull()?.optString("url") }
+                val thumbnail = extractThumbnailUrl(renderer)
                 YouTubeMusicCategoryPlaylist(
                     id = browseId,
                     title = title,
@@ -92,11 +88,7 @@ class YouTubeMusicRepository {
             val artist = columns?.optJSONObject(1)
                 ?.let { findObjects(it, "text").firstOrNull() }
                 ?.let(::rendererText).orEmpty().ifBlank { "YouTube Music" }
-            val thumbnail = findObjects(renderer, "thumbnail").firstOrNull()
-                ?.let { findObjects(it, "thumbnails").firstOrNull() }
-                ?.optJSONArray("thumbnails")
-                ?.let { array -> (0 until array.length()).mapNotNull { array.optJSONObject(it) }
-                    .lastOrNull()?.optString("url") }
+                val thumbnail = extractThumbnailUrl(renderer)
             if (title.isBlank()) return@mapNotNull null
             YouTubeTrack(
                 id = videoId,
@@ -132,6 +124,29 @@ class YouTubeMusicRepository {
             if (!response.isSuccessful) error("YouTube Music вернул HTTP ${response.code}")
             JSONObject(response.body?.string().orEmpty())
         }
+    }
+
+    private fun extractThumbnailUrl(root: JSONObject): String? {
+        val thumbnailUrls = mutableListOf<String>()
+        fun visit(value: Any?) {
+            when (value) {
+                is JSONObject -> {
+                    val thumbnails = value.optJSONArray("thumbnails")
+                    if (thumbnails != null) {
+                        for (index in 0 until thumbnails.length()) {
+                            val url = thumbnails.optJSONObject(index)?.optString("url").orEmpty()
+                            if (url.startsWith("https://")) thumbnailUrls += url
+                        }
+                    }
+                    val keys = value.keys()
+                    while (keys.hasNext()) visit(value.opt(keys.next()))
+                }
+                is JSONArray -> for (index in 0 until value.length()) visit(value.opt(index))
+            }
+        }
+        visit(root)
+        return thumbnailUrls.lastOrNull { it.contains("ytimg.com") || it.contains("googleusercontent.com") }
+            ?: thumbnailUrls.lastOrNull()
     }
 
     private fun findObjects(root: Any?, key: String): List<JSONObject> {
