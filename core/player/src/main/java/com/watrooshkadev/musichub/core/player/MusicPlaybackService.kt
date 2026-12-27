@@ -100,7 +100,27 @@ class MusicPlaybackService : MediaSessionService() {
         // never try to refresh a signed URL over the network during playback.
         val cacheOnlyFactory = CacheDataSource.Factory()
             .setCache(audioCache)
-            .setUpstreamDataSourceFactory(null)
+            .setUpstreamDataSourceFactory {
+                object : androidx.media3.datasource.BaseDataSource(false) {
+                    override fun open(dataSpec: DataSpec): Long {
+                        val key = dataSpec.key ?: dataSpec.uri.toString()
+                        val spans = audioCache.getCachedSpans(key)
+                        val length = androidx.media3.datasource.cache.ContentMetadata.getContentLength(audioCache.getContentMetadata(key))
+                        val cachedBytes = spans.sumOf { it.length }
+                        // A read beginning exactly at the verified end of a cached
+                        // resource is EOF, not a missing network resource.
+                        if (length >= 0L && dataSpec.position == length && dataSpec.length == C.LENGTH_UNSET.toLong()) return 0L
+                        val safeKey = java.security.MessageDigest.getInstance("SHA-256")
+                            .digest(key.toByteArray()).take(6).joinToString("") { "%02x".format(it.toInt() and 255) }
+                        val detail = "Кеш: отсутствует участок (host=${dataSpec.uri.host}, key=$safeKey, position=${dataSpec.position}, length=${dataSpec.length}, cached=$cachedBytes, total=$length, spans=${spans.size})"
+                        Log.e("MusicHubOffline", detail)
+                        throw java.io.IOException(detail)
+                    }
+                    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = C.RESULT_END_OF_INPUT
+                    override fun getUri(): android.net.Uri? = null
+                    override fun close() = Unit
+                }
+            }
             .setCacheWriteDataSinkFactory(null)
             .setFlags(CacheDataSource.FLAG_BLOCK_ON_CACHE)
         fun playbackSourceFactory(retryCount: Int): MediaSource.Factory {
