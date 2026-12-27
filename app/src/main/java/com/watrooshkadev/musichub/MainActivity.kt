@@ -294,8 +294,15 @@ private fun MusicHubApp() {
     val fallbackItemsByTrack = remember { mutableMapOf<String, List<MediaItem>>() }
     val queueListState = rememberLazyListState()
 
-    BackHandler(enabled = selectedTab == 0 && showAllMusicCategories) {
-        showAllMusicCategories = false
+    BackHandler(enabled = selectedTab == 0 && (showAllMusicCategories || selectedMusicCategory != null)) {
+        if (showAllMusicCategories) {
+            showAllMusicCategories = false
+        } else {
+            selectedMusicCategory = null
+            categoryPlaylists = emptyList()
+            categoryTracks = emptyList()
+            showAllMusicCategories = true
+        }
     }
 
     // Audio remains on the session player. This muted player renders the muxed clip
@@ -1185,6 +1192,7 @@ private fun MusicHubApp() {
                                         selectedMusicCategory = null
                                         categoryPlaylists = emptyList()
                                         categoryTracks = emptyList()
+                                        showAllMusicCategories = true
                                     }) { Text("Все категории", color = com.watrooshkadev.musichub.ui.theme.HubAccent) }
                                 }
                                 if (categoryLoading) {
