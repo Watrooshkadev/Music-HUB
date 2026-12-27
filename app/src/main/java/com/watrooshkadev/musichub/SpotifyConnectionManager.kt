@@ -5,6 +5,14 @@
 package com.watrooshkadev.musichub
 
 import android.content.Context
+import android.util.Base64
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import com.music.spotify.Spotify
 import com.music.spotify.SpotifyAuth
 import com.music.spotify.models.SpotifyPlaylist
@@ -39,9 +47,9 @@ internal object SpotifyConnectionManager {
         val likedCount = Spotify.likedSongs(limit = 1, offset = 0).getOrThrow().total
 
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_SP_DC, spDc)
-            .putString(KEY_SP_KEY, spKey)
-            .putString(KEY_ACCESS_TOKEN, token.accessToken)
+            .putString(KEY_SP_DC, encrypt(spDc))
+            .putString(KEY_SP_KEY, encrypt(spKey))
+            .putString(KEY_ACCESS_TOKEN, encrypt(token.accessToken))
             .putLong(KEY_EXPIRES_AT, token.accessTokenExpirationTimestampMs)
             .apply()
 
@@ -55,9 +63,10 @@ internal object SpotifyConnectionManager {
 
     suspend fun restore(context: Context): SpotifyConnection? = withContext(Dispatchers.IO) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val spDc = prefs.getString(KEY_SP_DC, null)?.takeIf { it.isNotBlank() } ?: return@withContext null
-        val spKey = prefs.getString(KEY_SP_KEY, "").orEmpty()
-        val savedToken = prefs.getString(KEY_ACCESS_TOKEN, null)
+        val encryptedSpDc = prefs.getString(KEY_SP_DC, null)?.takeIf { it.isNotBlank() } ?: return@withContext null
+        val spDc = decrypt(encryptedSpDc)
+        val spKey = prefs.getString(KEY_SP_KEY, null)?.let(::decrypt).orEmpty()
+        val savedToken = prefs.getString(KEY_ACCESS_TOKEN, null)?.let { runCatching { decrypt(it) }.getOrNull() }
         val expiresAt = prefs.getLong(KEY_EXPIRES_AT, 0L)
 
         val accessToken = if (!savedToken.isNullOrBlank() && expiresAt > System.currentTimeMillis() + 60_000L) {
@@ -65,7 +74,7 @@ internal object SpotifyConnectionManager {
         } else {
             val refreshed = SpotifyAuth.fetchAccessToken(spDc, spKey).getOrThrow()
             prefs.edit()
-                .putString(KEY_ACCESS_TOKEN, refreshed.accessToken)
+                .putString(KEY_ACCESS_TOKEN, encrypt(refreshed.accessToken))
                 .putLong(KEY_EXPIRES_AT, refreshed.accessTokenExpirationTimestampMs)
                 .apply()
             refreshed.accessToken
@@ -90,6 +99,39 @@ internal object SpotifyConnectionManager {
         Spotify.accessToken = null
     }
 
+    private const val KEY_ALIAS = "music_hub_spotify_session_key"
+
+    private fun getSecretKey(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .setKeySize(256)
+                .build(),
+        )
+        return generator.generateKey()
+    }
+
+    private fun encrypt(value: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getSecretKey())
+        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)
+    }
+
+    private fun decrypt(value: String): String {
+        val payload = Base64.decode(value, Base64.NO_WRAP)
+        require(payload.size > 12) { "Invalid encrypted Spotify session" }
+        val iv = payload.copyOfRange(0, 12)
+        val encrypted = payload.copyOfRange(12, payload.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, getSecretKey(), GCMParameterSpec(128, iv))
+        return cipher.doFinal(encrypted).toString(Charsets.UTF_8)
+    }
     private suspend fun loadAllPlaylists(): List<SpotifyPlaylist> {
         val result = mutableListOf<SpotifyPlaylist>()
         var offset = 0
