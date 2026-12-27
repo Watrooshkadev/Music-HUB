@@ -705,11 +705,6 @@ private fun MusicHubApp() {
         }
     }
 
-"Не удалось подготовить воспроизведение Spotify."
-            }
-        }
-    }
-
     fun playSpotifyTrack(track: SpotifyTrack) {
         playSpotifyCollectionTrack(track, spotifySavedTracks.toList(), "saved_tracks")
     }
