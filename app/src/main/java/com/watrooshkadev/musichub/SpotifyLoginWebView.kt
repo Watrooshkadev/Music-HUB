@@ -12,6 +12,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.graphics.Color
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -50,6 +51,8 @@ internal fun SpotifyLoginWebView(
             cookies.setAcceptCookie(true)
 
             WebView(context).apply {
+                setBackgroundColor(Color.rgb(18, 18, 18))
+                isVerticalScrollBarEnabled = true
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 // Keep the installed WebView's current Chromium version, but remove
@@ -111,7 +114,7 @@ internal fun SpotifyLoginWebView(
                         // WebView even though its form nodes are laid out. Restore a
                         // viewport-sized document so the page is painted and scrollable.
                         view.evaluateJavascript(
-                            "(function(){const style=document.getElementById('musichub-webview-layout-fix')||document.createElement('style');style.id='musichub-webview-layout-fix';style.textContent='html,body{min-height:100vh!important;height:auto!important;width:100%!important;overflow-x:hidden!important}body{display:block!important;margin:0!important}body>div,body>main,#__next{min-height:100vh!important;height:auto!important}main{min-height:100vh!important;height:auto!important;box-sizing:border-box!important}';(document.head||document.documentElement).appendChild(style);const b=document.body,e=[...document.querySelectorAll('input,button,a,[role=button],main,form')].slice(0,25).map(x=>{const s=getComputedStyle(x),r=x.getBoundingClientRect();return {tag:x.tagName,text:(x.innerText||x.getAttribute('aria-label')||'').slice(0,80),display:s.display,visibility:s.visibility,opacity:s.opacity,w:r.width,h:r.height,x:r.x,y:r.y}});return JSON.stringify({ready:document.readyState,viewport:[innerWidth,innerHeight],bodySize:b&&[b.scrollWidth,b.scrollHeight],htmlSize:[document.documentElement.scrollWidth,document.documentElement.scrollHeight],elements:e})})()"
+                            "(function(){const style=document.getElementById('musichub-webview-layout-fix')||document.createElement('style');style.id='musichub-webview-layout-fix';style.textContent='html,body{width:100%!important;height:100%!important;min-height:100%!important;margin:0!important;overflow-x:hidden!important}body{display:block!important}body>div,#__next{height:100%!important;min-height:100%!important}main{display:flex!important;flex-direction:column!important;width:100%!important;height:100vh!important;min-height:100vh!important;max-height:none!important;overflow-y:auto!important;box-sizing:border-box!important}main>*,main form{flex-shrink:0!important}';(document.head||document.documentElement).appendChild(style);const b=document.body,e=[...document.querySelectorAll('input,button,a,[role=button],main,form')].slice(0,25).map(x=>{const s=getComputedStyle(x),r=x.getBoundingClientRect();return {tag:x.tagName,text:(x.innerText||x.getAttribute('aria-label')||'').slice(0,80),display:s.display,visibility:s.visibility,opacity:s.opacity,w:r.width,h:r.height,x:r.x,y:r.y}});return JSON.stringify({ready:document.readyState,viewport:[innerWidth,innerHeight],bodySize:b&&[b.scrollWidth,b.scrollHeight],htmlSize:[document.documentElement.scrollWidth,document.documentElement.scrollHeight],elements:e})})()"
                         ) { result ->
                             Log.d("SpotifyWebView", "DOM diagnostics after layout fix: $result")
                         }
