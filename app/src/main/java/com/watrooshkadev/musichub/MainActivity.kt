@@ -1853,7 +1853,6 @@ private fun MusicHubApp() {
                         }
                     }
                     }
-                }
             } else if (selectedTab == 3) {
                 SettingsContent(
                     libraryListView = libraryListView,
