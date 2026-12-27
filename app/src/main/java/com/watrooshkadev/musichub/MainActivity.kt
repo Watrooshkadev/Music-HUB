@@ -2672,7 +2672,7 @@ private fun MusicHubApp() {
                         }
                     } else {
                         LazyColumn(state = queueListState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            itemsIndexed(playbackQueue, key = { _, track -> track.id }) { index, track ->
+                            itemsIndexed(playbackQueue, key = { index, track -> "queue_${index}_${track.id}" }) { index, track ->
                                 Row(
                                     Modifier.fillMaxWidth().animateItem()
                                         .background(
