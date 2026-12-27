@@ -31,6 +31,7 @@ class MusicPlaybackService : MediaSessionService() {
 
     private var player: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
+    private var crossfadeController: CrossfadeController? = null
     private var cronetEngine: CronetEngine? = null
     @Volatile private var cache: SimpleCache? = null
     @Volatile private var offlineSourceFactory: CacheDataSource.Factory? = null
@@ -124,6 +125,25 @@ class MusicPlaybackService : MediaSessionService() {
         })
         player = exoPlayer
         mediaSession = MediaSession.Builder(this, exoPlayer).build()
+        val playbackSettings = getSharedPreferences("music_hub_settings", MODE_PRIVATE)
+        crossfadeController = CrossfadeController(
+            primary = exoPlayer,
+            createIncoming = {
+                val incomingSelector = DefaultTrackSelector(this).apply {
+                    setParameters(buildUponParameters().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build())
+                }
+                ExoPlayer.Builder(this)
+                    .setTrackSelector(incomingSelector)
+                    .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory)
+                        .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(1)))
+                    .setLoadControl(DefaultLoadControl.Builder()
+                        .setBufferDurationsMs(5_000, 20_000, 250, 1_000)
+                        .setPrioritizeTimeOverSizeThresholds(true).build())
+                    .setAudioAttributes(exoPlayer.audioAttributes, false)
+                    .build()
+            },
+            durationSeconds = { playbackSettings.getInt("crossfade_seconds", 0) }
+        )
     }
 
     private fun makeDownloader(item: androidx.media3.common.MediaItem): androidx.media3.exoplayer.offline.Downloader {
@@ -255,6 +275,8 @@ class MusicPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         if (runningService === this) runningService = null
+        crossfadeController?.release()
+        crossfadeController = null
         offlineSourceFactory = null
         mediaSession?.release()
         mediaSession = null
