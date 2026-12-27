@@ -1918,7 +1918,7 @@ private fun MusicHubApp() {
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
                     ) {
-                        if (selectedTab == 1) {
+                        if (selectedTab == 1 && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null) {
                             item(key = "youtube_library_header", span = { GridItemSpan(maxLineSpan) }) {
                                 Text("YOUTUBE MUSIC", color = Color.White, fontWeight = FontWeight.Bold,
                                     style = MaterialTheme.typography.titleMedium,
@@ -1930,6 +1930,10 @@ private fun MusicHubApp() {
                                         color = Color.White.copy(alpha = 0.65f),
                                         style = MaterialTheme.typography.bodySmall)
                                 }
+                            }
+                            item(key = "youtube_playlists_label", span = { GridItemSpan(maxLineSpan) }) {
+                                Text("ПЛЕЙЛИСТЫ", color = Color.White.copy(alpha = 0.78f), fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
                             }
                             items(accountPlaylists, key = { "account_playlist_${it.id}" }) { item ->
                                 GlassCard(
@@ -1971,6 +1975,10 @@ private fun MusicHubApp() {
                                     }
                                 }
                             }
+                            if (accountAlbums.isNotEmpty()) item(key = "youtube_albums_label", span = { GridItemSpan(maxLineSpan) }) {
+                                Text("АЛЬБОМЫ", color = Color.White.copy(alpha = 0.78f), fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 10.dp))
+                            }
                             items(accountAlbums, key = { "account_album_${it.id}" }) { item ->
                                 GlassCard(modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
                                     shape = RoundedCornerShape(20.dp), backgroundColor = Color(0x1FFFFFFF),
@@ -1999,6 +2007,10 @@ private fun MusicHubApp() {
                                     Text("Подключите Spotify, чтобы увидеть плейлисты и альбомы.",
                                         color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodySmall)
                                 }
+                            }
+                            item(key = "spotify_playlists_label", span = { GridItemSpan(maxLineSpan) }) {
+                                Text("ПЛЕЙЛИСТЫ", color = Color.White.copy(alpha = 0.78f), fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
                             }
                             items(spotifyPlaylists, key = { "spotify_playlist_${it.id}" }) { playlist ->
                                 GlassCard(modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
@@ -2034,7 +2046,7 @@ private fun MusicHubApp() {
                                 }
                             }
                         }
-                        if (selectedTab == 1 && spotifyAlbums.isNotEmpty()) {
+                        if (selectedTab == 1 && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && spotifyAlbums.isNotEmpty()) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 Text("АЛЬБОМЫ SPOTIFY", color = Color.White,
                                     fontWeight = FontWeight.Bold,
