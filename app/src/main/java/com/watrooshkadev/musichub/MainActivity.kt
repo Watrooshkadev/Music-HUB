@@ -625,7 +625,11 @@ private fun MusicHubApp() {
             Log.w("MusicHubSpotify", "YouTube match failed: ${track.name}", error)
             throw error
         }
-        if (match != null) SpotifyConnecti    fun playSpotifyCollectionTrack(track: SpotifyTrack, collection: List<SpotifyTrack>, collectionKey: String) {
+        if (match != null) SpotifyConnectionManager.saveYouTubeMatch(context, track.id, match)
+        return match
+    }
+
+    fun playSpotifyCollectionTrack(track: SpotifyTrack, collection: List<SpotifyTrack>, collectionKey: String) {
         if (resolvingTrackId != null) return
         val selectedIndex = collection.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         scope.launch {
