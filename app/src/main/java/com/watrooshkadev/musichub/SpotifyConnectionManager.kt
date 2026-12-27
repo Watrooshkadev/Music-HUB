@@ -18,7 +18,6 @@ import com.music.spotify.Spotify
 import com.music.spotify.SpotifyAuth
 import com.music.spotify.models.SpotifyPlaylist
 import com.music.spotify.models.SpotifyAlbum
-import com.music.spotify.models.SpotifySavedTrack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -27,6 +26,8 @@ internal data class SpotifyConnection(
     val avatarUrl: String?,
     val playlists: List<SpotifyPlaylist>,
     val likedSongsCount: Int,
+    val savedTracks: List<com.music.spotify.models.SpotifyTrack>,
+    val albums: List<SpotifyAlbum>,
 )
 
 internal object SpotifyConnectionManager {
@@ -61,6 +62,8 @@ internal object SpotifyConnectionManager {
             avatarUrl = profile.images.firstOrNull()?.url,
             playlists = playlists,
             likedSongsCount = likedCount,
+            savedTracks = likedTracks,
+            albums = albums,
         )
     }
 
