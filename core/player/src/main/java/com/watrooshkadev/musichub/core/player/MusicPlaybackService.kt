@@ -145,6 +145,52 @@ class MusicPlaybackService : MediaSessionService() {
                             .setCustomCacheKey(saved.customCacheKey)
                             .build()
                         Log.i(TAG, "Offline playback: track=${item.mediaId}, mime=${saved.mimeType}, streamKeys=${saved.streamKeys.size}")
+                        if (androidx.media3.common.util.Util.inferContentTypeForUriAndMimeType(saved.uri, saved.mimeType) == C.CONTENT_TYPE_HLS && saved.streamKeys.isNotEmpty()) {
+                            // HLS playlist tracker requires at least one variant. An audio-only
+                            // download may contain renditions but no variants after filtering.
+                            // Promote a downloaded audio rendition to a variant, preserving
+                            // the original manifest URI, variables and cached segment URLs.
+                            val parserFactory = androidx.media3.exoplayer.hls.playlist.DefaultHlsPlaylistParserFactory()
+                            val filteredFactory = object : androidx.media3.exoplayer.hls.playlist.HlsPlaylistParserFactory {
+                                override fun createPlaylistParser(): androidx.media3.exoplayer.upstream.ParsingLoadable.Parser<androidx.media3.exoplayer.hls.playlist.HlsPlaylist> {
+                                    val parser = parserFactory.createPlaylistParser()
+                                    return androidx.media3.exoplayer.upstream.ParsingLoadable.Parser { uri, input ->
+                                        val playlist = parser.parse(uri, input)
+                                        if (playlist is androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist) {
+                                            val filtered = playlist.copy(saved.streamKeys)
+                                            if (filtered.variants.isNotEmpty()) filtered
+                                            else {
+                                                val variants = filtered.audios.mapNotNull { audio ->
+                                                    audio.url?.let { url ->
+                                                        androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist.Variant
+                                                            .createMediaPlaylistVariantUrl(url)
+                                                            .copyWithFormat(audio.format.buildUpon().setContainerMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8).build())
+                                                    }
+                                                }
+                                                if (variants.isEmpty()) throw java.io.IOException("В сохранённом HLS-манифесте нет аудиодорожек")
+                                                Log.i("MusicHubOffline", "Recovered audio-only HLS master: variants=${variants.size}")
+                                                androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist(
+                                                    filtered.baseUri, filtered.tags, variants, emptyList(), emptyList(),
+                                                    emptyList(), emptyList(), null, null, filtered.hasIndependentSegments,
+                                                    filtered.variableDefinitions, filtered.sessionKeyDrmInitData, null
+                                                )
+                                            }
+                                        } else playlist
+                                    }
+                                }
+
+                                override fun createPlaylistParser(
+                                    multivariantPlaylist: androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist,
+                                    previousMediaPlaylist: androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist?
+                                ) = parserFactory.createPlaylistParser(multivariantPlaylist, previousMediaPlaylist)
+                            }
+                            // The custom parser already filters the master. Do not apply
+                            // the saved indices again inside HlsMediaSource.
+                            return androidx.media3.exoplayer.hls.HlsMediaSource.Factory(cacheOnlyFactory)
+                                .setPlaylistParserFactory(filteredFactory)
+                                .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(0))
+                                .createMediaSource(item.buildUpon().setStreamKeys(emptyList()).build())
+                        }
                         return offline.createMediaSource(item)
                     }
                     return online.createMediaSource(mediaItem)
