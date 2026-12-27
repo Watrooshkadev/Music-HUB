@@ -672,7 +672,7 @@ private fun MusicHubApp() {
                 val matches = repository.searchSongs("${track.name} $artist".trim())
                 val match = matches.firstOrNull()
                     ?: throw IllegalStateException("Не удалось найти «${track.name}» на YouTube Music.")
-                startTrack(match, matches, 0)
+                startTrack(match, listOf(match), 0)
             } catch (error: Throwable) {
                 status = error.message ?: "Не удалось найти композицию на YouTube Music."
             } finally {
