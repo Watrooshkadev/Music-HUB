@@ -1712,6 +1712,7 @@ private fun MusicHubApp() {
                                         spotifyAlbums = connection.albums
                                         spotifySavedTracks = connection.savedTracks
                                         spotifyLikedSongsCount = connection.likedSongsCount
+                                        indexSpotifyLibrary(connection)
                                     } else {
                                         spotifyAccountName = ""
                                         spotifyPlaylists = emptyList()
