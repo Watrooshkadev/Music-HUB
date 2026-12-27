@@ -165,11 +165,6 @@ import com.music.spotify.models.SpotifyPlaylist
 import com.watrooshkadev.musichub.ui.theme.MusicHubTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 
 private data class PlaybackSnapshot(val queue: List<YouTubeTrack>, val queueIndex: Int, val positionMs: Long, val playWhenReady: Boolean)
 
