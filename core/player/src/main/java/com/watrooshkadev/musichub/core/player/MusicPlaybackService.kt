@@ -185,7 +185,7 @@ class MusicPlaybackService : MediaSessionService() {
                 )
                 helperRef.set(helper)
                 helper.prepare(object : androidx.media3.exoplayer.offline.DownloadHelper.Callback {
-                    override fun onPrepared(helper: androidx.media3.exoplayer.offline.DownloadHelper) {
+                    override fun onPrepared(helper: androidx.media3.exoplayer.offline.DownloadHelper, tracksInfoAvailable: Boolean) {
                         try {
                             for (period in 0 until helper.periodCount) {
                                 helper.clearTrackSelections(period)
