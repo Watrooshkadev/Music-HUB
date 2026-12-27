@@ -2356,16 +2356,27 @@ private fun MusicHubApp() {
                                     CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
                                 }
                                 items(spotifyPlaylistTracks, key = { "spotify_playlist_track_${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { track ->
-                                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0x22FFFFFF))
-                                        .clickable { playSpotifyPlaylistTrack(track) }.padding(horizontal = 12.dp, vertical = 11.dp),
+                                    val trackPlaying = isPlaying && currentTitle.equals(track.name, ignoreCase = true)
+                                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                        .background(if (trackPlaying) Color(0x35FF2D55) else Color(0x22FFFFFF))
+                                        .clickable { playSpotifyPlaylistTrack(track) }.padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(track.name, color = Color.White, fontWeight = FontWeight.SemiBold,
+                                        AsyncImage(
+                                            model = track.album?.images?.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                        )
+                                        Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                                            Text(track.name, color = if (trackPlaying) com.watrooshkadev.musichub.ui.theme.HubAccent else Color.White,
+                                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(if (trackPlaying) "СЕЙЧАС ИГРАЕТ · " + track.artists.joinToString(", ") { it.name }
+                                                else track.artists.joinToString(", ") { it.name },
+                                                color = Color.White.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall,
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(track.artists.joinToString(", ") { it.name }, color = Color.White.copy(alpha = 0.68f),
-                                                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Найти на YouTube Music",
+                                        Icon(if (trackPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = if (trackPlaying) "Сейчас играет" else "Найти на YouTube Music",
                                             tint = com.watrooshkadev.musichub.ui.theme.HubAccent)
                                     }
                                 }
@@ -2391,23 +2402,30 @@ private fun MusicHubApp() {
                                 }
                                 items(spotifyAlbumTracks, key = { "spotify_album_track_${it.id}" },
                                     span = { GridItemSpan(maxLineSpan) }) { track ->
+                                    val trackPlaying = isPlaying && currentTitle.equals(track.name, ignoreCase = true)
                                     Row(
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                            .background(Color(0x22FFFFFF))
+                                            .background(if (trackPlaying) Color(0x35FF2D55) else Color(0x22FFFFFF))
                                             .clickable { playSpotifyAlbumTrack(track) }
-                                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(track.name, color = Color.White,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(track.artists.joinToString(", ") { it.name },
-                                                color = Color.White.copy(alpha = 0.68f),
-                                                style = MaterialTheme.typography.bodySmall,
+                                        AsyncImage(
+                                            model = track.album?.images?.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                        )
+                                        Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                                            Text(track.name, color = if (trackPlaying) com.watrooshkadev.musichub.ui.theme.HubAccent else Color.White,
+                                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(if (trackPlaying) "СЕЙЧАС ИГРАЕТ · " + track.artists.joinToString(", ") { it.name }
+                                                else track.artists.joinToString(", ") { it.name },
+                                                color = Color.White.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall,
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Найти на YouTube Music",
+                                        Icon(if (trackPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = if (trackPlaying) "Сейчас играет" else "Найти на YouTube Music",
                                             tint = com.watrooshkadev.musichub.ui.theme.HubAccent)
                                     }
                                 }
