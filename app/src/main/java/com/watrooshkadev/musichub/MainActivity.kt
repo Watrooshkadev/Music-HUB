@@ -305,6 +305,8 @@ private fun MusicHubApp() {
     var videoEnabled by remember { mutableStateOf(true) }
     var videoUnavailable by remember(currentVideoUrl) { mutableStateOf(false) }
     val videoUrlsByTrack = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
+    val resolvedStreamsByTrack = remember { mutableMapOf<String, ResolvedAudioStream>() }
+    val spotifyCollectionIndexJobs = remember { mutableMapOf<String, kotlinx.coroutines.Job>() }
     var playbackQueue by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var queueIndex by remember { mutableStateOf(-1) }
     val playbackPrefs = remember(context) { context.getSharedPreferences("music_hub_playback", 0) }
@@ -575,14 +577,16 @@ private fun MusicHubApp() {
         return fallbacks
     }
 
-    fun startTrack(track: YouTubeTrack, queue: List<YouTubeTrack>, index: Int, shouldPlay: Boolean = true, resumePositionMs: Long = 0L) {
+    fun startTrack(track: YouTubeTrack, queue: List<YouTubeTrack>, index: Int, shouldPlay: Boolean = true, resumePositionMs: Long = 0L, spotifyCollectionKey: String? = null) {
         scope.launch {
+            activeSpotifyCollectionKey = spotifyCollectionKey
             resolvingTrackId = track.id
             fallbackMediaItems = emptyList()
             fallbackTrackId = ""
             status = "Получаем аудиопоток: ${track.title}"
             try {
-                val audioStream = repository.resolveAudioStream(track.pageUrl)
+                val audioStream = resolvedStreamsByTrack[track.id]
+                    ?: repository.resolveAudioStream(track.pageUrl).also { resolvedStreamsByTrack[track.id] = it }
                 currentVideoUrl = audioStream.videoUrl
                 audioStream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[track.id] = it }
                 if (audioStream.videoUrl.isNullOrBlank()) videoUrlsByTrack.remove(track.id)
@@ -645,62 +649,109 @@ private fun MusicHubApp() {
                     currentQueueIds.all { it in cachedIds }) {
                     val queuePosition = playbackQueue.indexOfFirst { it.id == selectedCached.id }
                     if (queuePosition >= 0) {
-                        startTrack(selectedCached, playbackQueue, queuePosition)
+                        startTrack(selectedCached, playbackQueue, queuePosition, spotifyCollectionKey = collectionKey)
                         return@launch
                     }
                 }
 
+                val orderedTracks = collection.drop(selectedIndex) + collection.take(selectedIndex)
                 if (cachedMatches.size == collection.size && selectedCached != null) {
-                    val orderedMatches = (collection.drop(selectedIndex) + collection.take(selectedIndex))
+                    val orderedMatches = orderedTracks
                         .mapNotNull { SpotifyConnectionManager.getCachedYouTubeTrack(context, it.id) }
                         .distinctBy { it.id }
                     val queuePosition = orderedMatches.indexOfFirst { it.id == selectedCached.id }
-                    activeSpotifyCollectionKey = collectionKey
-                    startTrack(selectedCached, orderedMatches, queuePosition.coerceAtLeast(0))
+                    startTrack(selectedCached, orderedMatches, queuePosition.coerceAtLeast(0),
+                        spotifyCollectionKey = collectionKey)
                     return@launch
                 }
 
-                val orderedTracks = collection.drop(selectedIndex) + collection.take(selectedIndex)
                 val firstMatch = selectedCached ?: findSpotifyYouTubeTrack(track)
                     ?: throw IllegalStateException("Не удалось найти трек в YouTube Music.")
                 activeSpotifyCollectionKey = collectionKey
-                startTrack(firstMatch, listOf(firstMatch), 0)
-                var waitCount = 0
-                while (activeSpotifyCollectionKey == collectionKey &&
-                    playbackQueue.firstOrNull()?.id != firstMatch.id && waitCount++ < 300) delay(100)
-                if (activeSpotifyCollectionKey != collectionKey || playbackQueue.firstOrNull()?.id != firstMatch.id) return@launch
+                startTrack(firstMatch, listOf(firstMatch), 0, spotifyCollectionKey = collectionKey)
 
-                for (spotifyTrack in orderedTracks.drop(1)) {
-                    if (activeSpotifyCollectionKey != collectionKey) break
-                    val match = findSpotifyYouTubeTrack(spotifyTrack) ?: continue
-                    if (activeSpotifyCollectionKey != collectionKey) break
-                    if (playbackQueue.any { it.id == match.id }) continue
-                    playbackQueue = playbackQueue + match
-                    savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex,
-                        controller?.currentPosition ?: currentPosition, controller?.playWhenReady ?: isPlaying)
-                    val activeController = controller
-                    if (activeController != null) {
-                        val targetIndex = playbackQueue.lastIndex
-                        val distanceFromCurrent = (targetIndex - queueIndex).coerceAtLeast(1)
-                        if (activeController.mediaItemCount <= activeController.currentMediaItemIndex + distanceFromCurrent) {
-                            runCatching {
-                                val stream = repository.resolveAudioStream(match.pageUrl)
-                                stream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[match.id] = it }
-                                val metadata = MediaMetadata.Builder().setTitle(match.title).setArtist(match.artist)
-                                    .setArtworkUri(match.thumbnailUrl?.let(android.net.Uri::parse)).build()
+                // One indexing job per Spotify collection. Playback changes do not cancel it;
+                // every successful match and resolved stream is kept in memory/disk cache.
+                if (spotifyCollectionIndexJobs[collectionKey]?.isActive != true) {
+                    val indexingJob = scope.launch {
+                        try {
+                            spotifyIndexingProgress = "Подготавливаем плейлист Spotify…"
+                            var processed = 1
+                            for (spotifyTrack in orderedTracks.drop(1)) {
+                                val match = try {
+                                    findSpotifyYouTubeTrack(spotifyTrack)
+                                } catch (error: Throwable) {
+                                    Log.w("MusicHubSpotify", "Background match failed: ${spotifyTrack.name}", error)
+                                    null
+                                } ?: run {
+                                    processed++
+                                    spotifyIndexingProgress = "Подготовлено: $processed из ${collection.size}"
+                                    continue
+                                }
+
+                                val stream = resolvedStreamsByTrack[match.id] ?: try {
+                                    repository.resolveAudioStream(match.pageUrl).also {
+                                        resolvedStreamsByTrack[match.id] = it
+                                    }
+                                } catch (error: Throwable) {
+                                    Log.w("MusicHubSpotify", "Background stream resolve failed: ${match.title}", error)
+                                    processed++
+                                    spotifyIndexingProgress = "Подготовлено: $processed из ${collection.size}"
+                                    continue
+                                }
+
+                                stream.videoUrl?.takeIf { it.isNotBlank() }?.let {
+                                    videoUrlsByTrack[match.id] = it
+                                }
+                                val metadata = MediaMetadata.Builder()
+                                    .setTitle(match.title)
+                                    .setArtist(match.artist)
+                                    .setArtworkUri(match.thumbnailUrl?.let(android.net.Uri::parse))
+                                    .build()
                                 fallbackItemsByTrack[match.id] = buildFallbackMediaItems(match, stream, metadata)
-                                val item = buildPrimaryMediaItem(match, stream, metadata)
-                                if (activeSpotifyCollectionKey == collectionKey &&
-                                    activeController.mediaItemCount <= activeController.currentMediaItemIndex + distanceFromCurrent
-                                ) activeController.addMediaItem(item)
-                            }.onFailure { Log.w("MusicHubSpotify", "Could not preload next track: ${match.title}", it) }
+
+                                // Only attach items to the live player queue while this collection
+                                // is active. The background indexing itself always continues.
+                                if (activeSpotifyCollectionKey == collectionKey) {
+                                    if (playbackQueue.none { it.id == match.id }) {
+                                        playbackQueue = playbackQueue + match
+                                        savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex,
+                                            controller?.currentPosition ?: currentPosition,
+                                            controller?.playWhenReady ?: isPlaying)
+                                    }
+                                    val activeController = controller
+                                    if (activeController != null) {
+                                        val targetIndex = playbackQueue.indexOfFirst { it.id == match.id }
+                                        val distanceFromCurrent = (targetIndex - queueIndex).coerceAtLeast(1)
+                                        if (targetIndex >= 0 &&
+                                            activeController.mediaItemCount <= activeController.currentMediaItemIndex + distanceFromCurrent
+                                        ) {
+                                            val item = buildPrimaryMediaItem(match, stream, metadata)
+                                            if (activeSpotifyCollectionKey == collectionKey &&
+                                                activeController.mediaItemCount <= activeController.currentMediaItemIndex + distanceFromCurrent
+                                            ) activeController.addMediaItem(item)
+                                        }
+                                    }
+                                    savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex,
+                                        controller?.currentPosition ?: currentPosition,
+                                        controller?.playWhenReady ?: isPlaying)
+                                }
+                                processed++
+                                spotifyIndexingProgress = "Подготовлено: $processed из ${collection.size}"
+                            }
+                        } finally {
+                            if (spotifyCollectionIndexJobs[collectionKey] === kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]) {
+                                spotifyCollectionIndexJobs.remove(collectionKey)
+                            }
+                            if (activeSpotifyCollectionKey == collectionKey) spotifyIndexingProgress = null
                         }
                     }
-                    savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex,
-                        controller?.currentPosition ?: currentPosition, controller?.playWhenReady ?: isPlaying)
+                    spotifyCollectionIndexJobs[collectionKey] = indexingJob
                 }
             } catch (error: Throwable) {
-                if (activeSpotifyCollectionKey == collectionKey) status = error.message ?: "Не удалось подготовить воспроизведение Spotify."
+                if (activeSpotifyCollectionKey == collectionKey) {
+                    status = error.message ?: "Не удалось подготовить воспроизведение Spotify."
+                }
             }
         }
     }
