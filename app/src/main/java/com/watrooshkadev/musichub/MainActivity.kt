@@ -1982,7 +1982,26 @@ private fun MusicHubApp() {
                             items(accountAlbums, key = { "account_album_${it.id}" }) { item ->
                                 GlassCard(modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
                                     shape = RoundedCornerShape(20.dp), backgroundColor = Color(0x1FFFFFFF),
-                                    borderColor = Color(0x26FFFFFF)) {
+                                    borderColor = Color(0x26FFFFFF),
+                                    onClick = {
+                                        if (!libraryPlaylistLoading && accountCookie.isNotBlank()) {
+                                            selectedLibraryPlaylist = item
+                                            libraryPlaylistTracks = emptyList()
+                                            scope.launch {
+                                                libraryPlaylistLoading = true
+                                                accountError = null
+                                                runCatching {
+                                                    accountRepository.loadPlaylistTracks(item.id, accountCookie, accountVisitorData, accountDataSyncId)
+                                                }.onSuccess { tracks ->
+                                                    libraryPlaylistTracks = tracks
+                                                    if (tracks.isEmpty()) accountError = "В альбоме «${item.title}» не удалось найти композиции."
+                                                }.onFailure { error ->
+                                                    accountError = error.message ?: "Не удалось загрузить альбом."
+                                                }
+                                                libraryPlaylistLoading = false
+                                            }
+                                        }
+                                    }) {
                                     Column(Modifier.fillMaxWidth().padding(10.dp)) {
                                         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
                                             AsyncImage(model = item.thumbnailUrl, contentDescription = null,
