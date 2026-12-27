@@ -332,53 +332,150 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+// Keep Compose state in one receiver rather than capturing every MutableState
+// in the large Scaffold content lambdas. DEX invoke-range has a limited
+// argument count; independent state captures can produce invalid bytecode.
+private class MusicHubUiState(context: android.content.Context) {
+    val libraryDisplayPrefs = context.getSharedPreferences("music_hub_settings", 0)
+    val playbackPrefs = context.getSharedPreferences("music_hub_playback", 0)
+    val repository = YouTubeMusicRepository()
+    val accountRepository = YouTubeMusicAccountRepository()
+    val downloadingTracks = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
+    val offlineProgress = androidx.compose.runtime.mutableStateMapOf<String, Float>()
+    val videoUrlsByTrack = androidx.compose.runtime.mutableStateMapOf<String, String>()
+    val resolvedStreamsByTrack = mutableMapOf<String, ResolvedAudioStream>()
+    val spotifyCollectionIndexJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
+    val fallbackItemsByTrack = mutableMapOf<String, List<MediaItem>>()
+
+    var glassListView by mutableStateOf(libraryDisplayPrefs.getBoolean("library_list_view", false))
+    var crossfadeSeconds by mutableStateOf(libraryDisplayPrefs.getInt("crossfade_seconds", 0).coerceIn(0, 12))
+    var query by mutableStateOf("")
+    var results by mutableStateOf(emptyList<YouTubeTrack>())
+    var popularTracks by mutableStateOf(emptyList<YouTubeTrack>())
+    var musicCategories by mutableStateOf(emptyList<com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicCategory>())
+    var selectedMusicCategory by mutableStateOf<com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicCategory?>(null)
+    var categoryPlaylists by mutableStateOf(emptyList<com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicCategoryPlaylist>())
+    var categoryTracks by mutableStateOf(emptyList<YouTubeTrack>())
+    var categoryFolderStack by mutableStateOf(emptyList<com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicCategoryPlaylist>())
+    var categoryTrackTitle by mutableStateOf("")
+    var categoryLoading by mutableStateOf(false)
+    var showAllMusicCategories by mutableStateOf(false)
+    var suggestions by mutableStateOf(emptyList<String>())
+    var suppressedSuggestionQuery by mutableStateOf<String?>(null)
+    var selectedTab by mutableStateOf(0)
+    var youtubeExpanded by mutableStateOf(libraryDisplayPrefs.getBoolean("library_youtube_expanded", true))
+    var spotifyExpanded by mutableStateOf(libraryDisplayPrefs.getBoolean("library_spotify_expanded", true))
+    var yandexExpanded by mutableStateOf(libraryDisplayPrefs.getBoolean("library_yandex_expanded", true))
+    var yandexConnected by mutableStateOf(YandexConnectionManager.connected(context))
+    var yandexLibrary by mutableStateOf(YandexConnectionManager.cached(context))
+    var selectedYandexCollection by mutableStateOf<YandexCollection?>(null)
+    var yandexLoading by mutableStateOf(false)
+    var yandexError by mutableStateOf<String?>(null)
+    var yandexProgress by mutableStateOf<String?>(null)
+    var yandexShowLogin by mutableStateOf(false)
+    var yandexCode by mutableStateOf<YandexDeviceCode?>(null)
+    var yandexLoginError by mutableStateOf<String?>(null)
+    var yandexLoginAttempt by mutableStateOf(0)
+    var yandexRefreshJob by mutableStateOf<kotlinx.coroutines.Job?>(null)
+    var yandexPlaybackJob by mutableStateOf<kotlinx.coroutines.Job?>(null)
+    var localExpanded by mutableStateOf(libraryDisplayPrefs.getBoolean("library_local_expanded", true))
+    var selectedLocalFiles by mutableStateOf(false)
+    var localAudioGranted by mutableStateOf(hasLocalAudioPermission(context))
+    var localAudioTracks by mutableStateOf(emptyList<YouTubeTrack>())
+    var localAudioLoading by mutableStateOf(false)
+    var localAudioError by mutableStateOf<String?>(null)
+    var localRefresh by mutableStateOf(0)
+    var offlineTracks by mutableStateOf(readOfflineTracks(context))
+    var offlinePlaybackError by mutableStateOf<String?>(null)
+    var favoritesDownloadRunning by mutableStateOf(false)
+    var favoritesDownloadTotal by mutableStateOf(0)
+    var favoritesDownloadProcessed by mutableStateOf(0)
+    var favoritesDownloadCurrentId by mutableStateOf<String?>(null)
+    var favoriteTracks by mutableStateOf(emptyList<YouTubeTrack>())
+    var accountCookie by mutableStateOf("")
+    var accountVisitorData by mutableStateOf("")
+    var accountDataSyncId by mutableStateOf("")
+    var accountDisplayName by mutableStateOf("")
+    var accountPlaylists by mutableStateOf(emptyList<YouTubeMusicLibraryItem>())
+    var accountAlbums by mutableStateOf(emptyList<YouTubeMusicLibraryItem>())
+    var selectedSpotifyPlaylist by mutableStateOf<SpotifyPlaylist?>(null)
+    var spotifyPlaylistTracks by mutableStateOf(emptyList<com.music.spotify.models.SpotifyTrack>())
+    var spotifyPlaylistLoading by mutableStateOf(false)
+    var selectedLibraryPlaylist by mutableStateOf<YouTubeMusicLibraryItem?>(null)
+    var libraryPlaylistTracks by mutableStateOf(emptyList<YouTubeTrack>())
+    var libraryPlaylistLoading by mutableStateOf(false)
+    var showQueueDialog by mutableStateOf(false)
+    var accountLoading by mutableStateOf(false)
+    var accountError by mutableStateOf<String?>(null)
+    var showGoogleLogin by mutableStateOf(false)
+    var showSpotifyLogin by mutableStateOf(false)
+    var spotifyAccountName by mutableStateOf("")
+    var spotifyPlaylists by mutableStateOf(emptyList<SpotifyPlaylist>())
+    var spotifyAlbums by mutableStateOf(emptyList<SpotifyAlbum>())
+    var spotifySavedTracks by mutableStateOf(emptyList<SpotifyTrack>())
+    var selectedSpotifyAlbum by mutableStateOf<SpotifyAlbum?>(null)
+    var selectedSpotifySavedTracks by mutableStateOf(false)
+    var activeSpotifyCollectionKey by mutableStateOf<String?>(null)
+    var spotifyAlbumTracks by mutableStateOf(emptyList<SpotifyTrack>())
+    var spotifyAlbumLoading by mutableStateOf(false)
+    var spotifyLikedSongsCount by mutableStateOf(0)
+    var spotifyLoading by mutableStateOf(false)
+    var spotifyIndexingProgress by mutableStateOf<String?>(null)
+    var spotifyError by mutableStateOf<String?>(null)
+    var isSearching by mutableStateOf(false)
+    var resolvingTrackId by mutableStateOf<String?>(null)
+    var status by mutableStateOf("Загружаем музыку…")
+    var updateInfo by mutableStateOf<AppUpdateInfo?>(null)
+    var updateCheckStatus by mutableStateOf("Проверяем при запуске")
+    var showUpdateDialog by mutableStateOf(false)
+    var updateDownloading by mutableStateOf(false)
+    var updateChecking by mutableStateOf(false)
+    var updateError by mutableStateOf<String?>(null)
+    var controller by mutableStateOf<MediaController?>(null)
+    var isPlaying by mutableStateOf(false)
+    var currentTitle by mutableStateOf("")
+    var currentArtist by mutableStateOf("")
+    var currentArtwork by mutableStateOf<String?>(null)
+    var currentVideoUrl by mutableStateOf<String?>(null)
+    var videoEnabled by mutableStateOf(true)
+    var playbackQueue by mutableStateOf(emptyList<YouTubeTrack>())
+    var queueIndex by mutableStateOf(-1)
+    var restoredSnapshot by mutableStateOf(loadPlaybackSnapshot(playbackPrefs))
+    var restorationHandled by mutableStateOf(false)
+    var showFullPlayer by mutableStateOf(false)
+    var currentPosition by mutableStateOf(0L)
+    var duration by mutableStateOf(0L)
+    var bufferedPosition by mutableStateOf(0L)
+    var cacheProgress by mutableStateOf(0f)
+    var cacheProgressTrackId by mutableStateOf("")
+    var seekPosition by mutableStateOf(0f)
+    var isSeeking by mutableStateOf(false)
+    var fallbackMediaItems by mutableStateOf(emptyList<MediaItem>())
+    var fallbackTrackId by mutableStateOf("")
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @androidx.compose.runtime.Composable
 private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Unit, onAppearanceChange: (HubAppearance) -> Unit) {
     val context = LocalContext.current
+    val state = remember(context) { MusicHubUiState(context) }
+    state.MusicHubAppContent(appearance, onArtworkColor, onAppearanceChange)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@androidx.compose.runtime.Composable
+private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtworkColor: (Color) -> Unit, onAppearanceChange: (HubAppearance) -> Unit) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val libraryDisplayPrefs = remember(context) { context.getSharedPreferences("music_hub_settings", 0) }
-    var glassListView by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("library_list_view", false)) }
-    var crossfadeSeconds by remember { mutableStateOf(libraryDisplayPrefs.getInt("crossfade_seconds", 0).coerceIn(0, 12)) }
+
     val libraryListView = appearance != HubAppearance.GLASS || glassListView
     val ink = appearanceInk()
     val accent = appearanceAccent()
     val panel = MaterialTheme.colorScheme.surface
     val classic = appearance != HubAppearance.GLASS
-    val repository = remember { YouTubeMusicRepository() }
-    val accountRepository = remember { YouTubeMusicAccountRepository() }
+
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-
-    var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
-    var popularTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
-    var musicCategories by remember { mutableStateOf(emptyList<com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicCategory>()) }
-    var selectedMusicCategory by remember { mutableStateOf<com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicCategory?>(null) }
-    var categoryPlaylists by remember { mutableStateOf(emptyList<com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicCategoryPlaylist>()) }
-    var categoryTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
-    var categoryFolderStack by remember { mutableStateOf(emptyList<com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicCategoryPlaylist>()) }
-    var categoryTrackTitle by remember { mutableStateOf("") }
-    var categoryLoading by remember { mutableStateOf(false) }
-    var showAllMusicCategories by remember { mutableStateOf(false) }
-    var suggestions by remember { mutableStateOf(emptyList<String>()) }
-    var suppressedSuggestionQuery by remember { mutableStateOf<String?>(null) }
-    var selectedTab by remember { mutableStateOf(0) }
-    var youtubeExpanded by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("library_youtube_expanded", true)) }
-    var spotifyExpanded by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("library_spotify_expanded", true)) }
-    var yandexExpanded by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("library_yandex_expanded", true)) }
-    var yandexConnected by remember { mutableStateOf(YandexConnectionManager.connected(context)) }
-    var yandexLibrary by remember { mutableStateOf(YandexConnectionManager.cached(context)) }
-    var selectedYandexCollection by remember { mutableStateOf<YandexCollection?>(null) }
-    var yandexLoading by remember { mutableStateOf(false) }
-    var yandexError by remember { mutableStateOf<String?>(null) }
-    var yandexProgress by remember { mutableStateOf<String?>(null) }
-    var yandexShowLogin by remember { mutableStateOf(false) }
-    var yandexCode by remember { mutableStateOf<YandexDeviceCode?>(null) }
-    var yandexLoginError by remember { mutableStateOf<String?>(null) }
-    var yandexLoginAttempt by remember { mutableStateOf(0) }
-    var yandexRefreshJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    var yandexPlaybackJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     fun refreshYandex() {
         if (yandexRefreshJob?.isActive == true || !yandexConnected) return
@@ -416,13 +513,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
             yandexLoginError = error.message ?: "Ошибка авторизации"
         }
     }
-    var localExpanded by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("library_local_expanded", true)) }
-    var selectedLocalFiles by remember { mutableStateOf(false) }
-    var localAudioGranted by remember { mutableStateOf(hasLocalAudioPermission(context)) }
-    var localAudioTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
-    var localAudioLoading by remember { mutableStateOf(false) }
-    var localAudioError by remember { mutableStateOf<String?>(null) }
-    var localRefresh by remember { mutableStateOf(0) }
+
     val localPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         localAudioGranted = granted
         localRefresh++
@@ -458,48 +549,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
             localAudioTracks = emptyList()
         } finally { localAudioLoading = false }
     }
-    var offlineTracks by remember { mutableStateOf(readOfflineTracks(context)) }
-    var offlinePlaybackError by remember { mutableStateOf<String?>(null) }
-    val downloadingTracks = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
-    val offlineProgress = remember { androidx.compose.runtime.mutableStateMapOf<String, Float>() }
-    var favoritesDownloadRunning by remember { mutableStateOf(false) }
-    var favoritesDownloadTotal by remember { mutableStateOf(0) }
-    var favoritesDownloadProcessed by remember { mutableStateOf(0) }
-    var favoritesDownloadCurrentId by remember { mutableStateOf<String?>(null) }
-    var favoriteTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
-    var accountCookie by remember { mutableStateOf("") }
-    var accountVisitorData by remember { mutableStateOf("") }
-    var accountDataSyncId by remember { mutableStateOf("") }
-    var accountDisplayName by remember { mutableStateOf("") }
-    var accountPlaylists by remember { mutableStateOf(emptyList<YouTubeMusicLibraryItem>()) }
-    var accountAlbums by remember { mutableStateOf(emptyList<YouTubeMusicLibraryItem>()) }
-    var selectedSpotifyPlaylist by remember { mutableStateOf<SpotifyPlaylist?>(null) }
-    var spotifyPlaylistTracks by remember { mutableStateOf(emptyList<com.music.spotify.models.SpotifyTrack>()) }
-    var spotifyPlaylistLoading by remember { mutableStateOf(false) }
-    var selectedLibraryPlaylist by remember { mutableStateOf<YouTubeMusicLibraryItem?>(null) }
-    var libraryPlaylistTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
-    var libraryPlaylistLoading by remember { mutableStateOf(false) }
-    var showQueueDialog by remember { mutableStateOf(false) }
-    var accountLoading by remember { mutableStateOf(false) }
-    var accountError by remember { mutableStateOf<String?>(null) }
-    var showGoogleLogin by remember { mutableStateOf(false) }
-    var showSpotifyLogin by remember { mutableStateOf(false) }
-    var spotifyAccountName by remember { mutableStateOf("") }
-    var spotifyPlaylists by remember { mutableStateOf(emptyList<SpotifyPlaylist>()) }
-    var spotifyAlbums by remember { mutableStateOf(emptyList<SpotifyAlbum>()) }
-    var spotifySavedTracks by remember { mutableStateOf(emptyList<SpotifyTrack>()) }
-    var selectedSpotifyAlbum by remember { mutableStateOf<SpotifyAlbum?>(null) }
-    var selectedSpotifySavedTracks by remember { mutableStateOf(false) }
-    var activeSpotifyCollectionKey by remember { mutableStateOf<String?>(null) }
-    var spotifyAlbumTracks by remember { mutableStateOf(emptyList<SpotifyTrack>()) }
-    var spotifyAlbumLoading by remember { mutableStateOf(false) }
-    var spotifyLikedSongsCount by remember { mutableStateOf(0) }
-    var spotifyLoading by remember { mutableStateOf(false) }
-    var spotifyIndexingProgress by remember { mutableStateOf<String?>(null) }
-    var spotifyError by remember { mutableStateOf<String?>(null) }
-    var isSearching by remember { mutableStateOf(false) }
-    var resolvingTrackId by remember { mutableStateOf<String?>(null) }
-    var status by remember { mutableStateOf("Загружаем музыку…") }
+
     val installedVersionCode = remember {
         runCatching {
             @Suppress("DEPRECATION")
@@ -510,17 +560,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "—" }
             .getOrDefault("—")
     }
-    var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
-    var updateCheckStatus by remember { mutableStateOf("Проверяем при запуске") }
-    var showUpdateDialog by remember { mutableStateOf(false) }
-    var updateDownloading by remember { mutableStateOf(false) }
-    var updateChecking by remember { mutableStateOf(false) }
-    var updateError by remember { mutableStateOf<String?>(null) }
-    var controller by remember { mutableStateOf<MediaController?>(null) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var currentTitle by remember { mutableStateOf("") }
-    var currentArtist by remember { mutableStateOf("") }
-    var currentArtwork by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(currentArtwork, appearance) {
         if (appearance != HubAppearance.CHAMELEON) return@LaunchedEffect
         val artwork = currentArtwork
@@ -540,28 +580,9 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
         }.getOrNull()
         onArtworkColor(extracted ?: Color(0xFF76B7B2))
     }
-    var currentVideoUrl by remember { mutableStateOf<String?>(null) }
-    var videoEnabled by remember { mutableStateOf(true) }
+
     var videoUnavailable by remember(currentVideoUrl) { mutableStateOf(false) }
-    val videoUrlsByTrack = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
-    val resolvedStreamsByTrack = remember { mutableMapOf<String, ResolvedAudioStream>() }
-    val spotifyCollectionIndexJobs = remember { mutableMapOf<String, kotlinx.coroutines.Job>() }
-    var playbackQueue by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
-    var queueIndex by remember { mutableStateOf(-1) }
-    val playbackPrefs = remember(context) { context.getSharedPreferences("music_hub_playback", 0) }
-    var restoredSnapshot by remember { mutableStateOf(loadPlaybackSnapshot(playbackPrefs)) }
-    var restorationHandled by remember { mutableStateOf(false) }
-    var showFullPlayer by remember { mutableStateOf(false) }
-    var currentPosition by remember { mutableStateOf(0L) }
-    var duration by remember { mutableStateOf(0L) }
-    var bufferedPosition by remember { mutableStateOf(0L) }
-    var cacheProgress by remember { mutableStateOf(0f) }
-    var cacheProgressTrackId by remember { mutableStateOf("") }
-    var seekPosition by remember { mutableStateOf(0f) }
-    var isSeeking by remember { mutableStateOf(false) }
-    var fallbackMediaItems by remember { mutableStateOf(emptyList<MediaItem>()) }
-    var fallbackTrackId by remember { mutableStateOf("") }
-    val fallbackItemsByTrack = remember { mutableMapOf<String, List<MediaItem>>() }
+
     val queueListState = rememberLazyListState()
 
     BackHandler(enabled = selectedTab == 0 && (showAllMusicCategories || selectedMusicCategory != null)) {
@@ -719,7 +740,6 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
             accountLoading = false
         }
     }
-
 
     LaunchedEffect(query) {
         val searchQuery = query.trim()
