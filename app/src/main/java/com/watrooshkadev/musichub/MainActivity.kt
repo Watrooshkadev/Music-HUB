@@ -158,26 +158,6 @@ import com.watrooshkadev.musichub.ui.theme.MusicHubTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val listeningCountries = listOf(
-    "US" to "США", "DE" to "Германия", "RU" to "Россия", "GB" to "Великобритания",
-    "FR" to "Франция", "IT" to "Италия", "ES" to "Испания", "PT" to "Португалия",
-    "NL" to "Нидерланды", "BE" to "Бельгия", "AT" to "Австрия", "CH" to "Швейцария",
-    "PL" to "Польша", "CZ" to "Чехия", "SK" to "Словакия", "HU" to "Венгрия",
-    "RO" to "Румыния", "BG" to "Болгария", "GR" to "Греция", "TR" to "Турция",
-    "UA" to "Украина", "KZ" to "Казахстан", "JP" to "Япония", "KR" to "Южная Корея",
-    "CN" to "Китай", "IN" to "Индия", "AU" to "Австралия", "NZ" to "Новая Зеландия",
-    "CA" to "Канада", "MX" to "Мексика", "BR" to "Бразилия", "AR" to "Аргентина",
-    "CL" to "Чили", "CO" to "Колумбия", "ZA" to "ЮАР", "EG" to "Египет",
-    "AE" to "ОАЭ", "SA" to "Саудовская Аравия", "IL" to "Израиль", "SE" to "Швеция",
-    "NO" to "Норвегия", "DK" to "Дания", "FI" to "Финляндия", "IE" to "Ирландия",
-    "ID" to "Индонезия", "TH" to "Таиланд", "VN" to "Вьетнам", "PH" to "Филиппины",
-    "MY" to "Малайзия", "SG" to "Сингапур"
-)
-
-private fun countryFlag(countryCode: String): String = countryCode.uppercase().map { char ->
-    Character.toChars(0x1F1E6 + char.code - 'A'.code).concatToString()
-}.joinToString("")
-
 private data class PlaybackSnapshot(val queue: List<YouTubeTrack>, val queueIndex: Int, val positionMs: Long, val playWhenReady: Boolean)
 
 private fun loadPlaybackSnapshot(prefs: android.content.SharedPreferences): PlaybackSnapshot? = runCatching {
@@ -255,12 +235,6 @@ private fun MusicHubApp() {
     var categoryTrackTitle by remember { mutableStateOf("") }
     var categoryLoading by remember { mutableStateOf(false) }
     var showAllMusicCategories by remember { mutableStateOf(false) }
-    val listeningCountryPrefs = remember(context) { context.getSharedPreferences("music_hub_region", 0) }
-    var selectedListeningCountry by remember {
-        mutableStateOf(listeningCountryPrefs.getString("country_code", null)?.takeIf { it.isNotBlank() })
-    }
-    var showCountryPicker by remember { mutableStateOf(false) }
-    var countrySearchQuery by remember { mutableStateOf("") }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     var suppressedSuggestionQuery by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf(0) }
@@ -337,8 +311,8 @@ private fun MusicHubApp() {
                 val parent = parentStack.lastOrNull()
                 runCatching {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        if (parent == null) selectedMusicCategory?.let { repository.getCategoryPlaylists(it, selectedListeningCountry) }.orEmpty()
-                        else repository.getCategoryPlaylists(parent.browseId, parent.params, selectedListeningCountry)
+                        if (parent == null) selectedMusicCategory?.let { repository.getCategoryPlaylists(it, null) }.orEmpty()
+                        else repository.getCategoryPlaylists(parent.browseId, parent.params, null)
                     }
                 }.onSuccess { categoryPlaylists = it }
                  .onFailure { Log.w("MusicHubCategories", "Failed to return to parent folder", it) }
@@ -416,19 +390,19 @@ private fun MusicHubApp() {
                 Log.w("MusicHubUpdater", "Update check failed", it)
             }
     }
-    LaunchedEffect(selectedListeningCountry) {
-        runCatching { repository.getTrendingMusic(selectedListeningCountry) }
+    LaunchedEffect(Unit) {
+        runCatching { repository.getTrendingMusic(null) }
             .onSuccess { tracks ->
                 popularTracks = tracks
                 status = if (tracks.isEmpty()) "Популярные композиции пока недоступны." else "Популярные треки"
             }
             .onFailure { status = it.message ?: "Не удалось загрузить популярное." }
     }
-    LaunchedEffect(selectedListeningCountry) {
+    LaunchedEffect(Unit) {
         categoryLoading = true
         runCatching {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                repository.getMoodAndGenreCategories(selectedListeningCountry)
+                repository.getMoodAndGenreCategories(null)
             }
         }.onSuccess { categories ->
             musicCategories = categories
@@ -1025,71 +999,6 @@ private fun MusicHubApp() {
         }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
-            if (showCountryPicker) {
-                val filteredCountries = listeningCountries.filter { (_, name) ->
-                    name.contains(countrySearchQuery, ignoreCase = true)
-                }
-                AlertDialog(
-                    onDismissRequest = { showCountryPicker = false },
-                    title = { Text("Страна прослушивания") },
-                    text = {
-                        Column {
-                            OutlinedTextField(
-                                value = countrySearchQuery,
-                                onValueChange = { countrySearchQuery = it },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                label = { Text("Поиск страны") }
-                            )
-                            Column(
-                                Modifier.fillMaxWidth().height(360.dp).verticalScroll(rememberScrollState())
-                            ) {
-                                Row(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            selectedListeningCountry = null
-                                            listeningCountryPrefs.edit().remove("country_code").apply()
-                                            selectedMusicCategory = null
-                                            categoryFolderStack = emptyList()
-                                            categoryPlaylists = emptyList()
-                                            categoryTracks = emptyList()
-                                            categoryTrackTitle = ""
-                                            showCountryPicker = false
-                                        }.padding(vertical = 13.dp, horizontal = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("🌐", modifier = Modifier.padding(end = 12.dp))
-                                    Text("Страна устройства", modifier = Modifier.weight(1f))
-                                    if (selectedListeningCountry == null) Icon(Icons.Rounded.Check, contentDescription = null)
-                                }
-                                filteredCountries.forEach { (code, name) ->
-                                    Row(
-                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                            .clickable {
-                                                selectedListeningCountry = code
-                                                listeningCountryPrefs.edit().putString("country_code", code).apply()
-                                                selectedMusicCategory = null
-                                                categoryFolderStack = emptyList()
-                                                categoryPlaylists = emptyList()
-                                                categoryTracks = emptyList()
-                                                categoryTrackTitle = ""
-                                                showCountryPicker = false
-                                            }.padding(vertical = 13.dp, horizontal = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(countryFlag(code), modifier = Modifier.padding(end = 12.dp))
-                                        Text(name, modifier = Modifier.weight(1f))
-                                        if (selectedListeningCountry == code) Icon(Icons.Rounded.Check, contentDescription = null)
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { showCountryPicker = false }) { Text("Закрыть") }
-                    }
-                )
-            }
             if (showUpdateDialog && updateInfo != null) {
                 val available = updateInfo!!
                 AlertDialog(
@@ -1145,36 +1054,9 @@ private fun MusicHubApp() {
                     Spacer(Modifier.size(24.dp))
                     Text("MUSIC HUB", color = com.watrooshkadev.musichub.ui.theme.HubAccent,
                         style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Музыка без границ", color = Color.White,
-                            style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f))
-                        Row(
-                            Modifier.clip(RoundedCornerShape(18.dp))
-                                .background(Color(0x24FFFFFF))
-                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp))
-                                .clickable { countrySearchQuery = ""; showCountryPicker = true }
-                                .padding(horizontal = 10.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(Icons.Rounded.Search, contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(15.dp))
-                            Text(
-                                selectedListeningCountry?.let { code ->
-                                    listeningCountries.firstOrNull { it.first == code }?.second ?: code
-                                } ?: "Страна устройства",
-                                color = Color.White, style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1
-                            )
-                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null,
-                                tint = Color.White, modifier = Modifier.size(17.dp))
-                        }
-                    }
+                    Text("Музыка без границ", color = Color.White,
+                        style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it; suppressedSuggestionQuery = null; if (it.trim().length < 2) suggestions = emptyList() },
@@ -1307,7 +1189,7 @@ private fun MusicHubApp() {
                                                         scope.launch {
                                                             runCatching {
                                                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                    repository.getCategoryPlaylists(category, selectedListeningCountry)
+                                                                    repository.getCategoryPlaylists(category, null)
                                                                 }
                                                             }.onSuccess { categoryPlaylists = it }
                                                                 .onFailure { Log.w("MusicHubCategories", "Failed to load category ${category.title}", it) }
@@ -1374,7 +1256,7 @@ private fun MusicHubApp() {
                                                     scope.launch {
                                                         runCatching {
                                                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                repository.getCategoryPlaylists(category, selectedListeningCountry)
+                                                                repository.getCategoryPlaylists(category, null)
                                                             }
                                                         }.onSuccess { categoryPlaylists = it }
                                                             .onFailure { Log.w("MusicHubCategories", "Failed to load category ${category.title}", it) }
@@ -1415,7 +1297,7 @@ private fun MusicHubApp() {
                                                             if (playlist.isFolder) {
                                                                 runCatching {
                                                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                        repository.getCategoryPlaylists(playlist.browseId, playlist.params, selectedListeningCountry)
+                                                                        repository.getCategoryPlaylists(playlist.browseId, playlist.params, null)
                                                                     }
                                                                 }.onSuccess { contents ->
                                                                     categoryFolderStack = categoryFolderStack + playlist
@@ -1430,7 +1312,7 @@ private fun MusicHubApp() {
                                                             } else {
                                                                 runCatching {
                                                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                        repository.getPublicPlaylistTracks(playlist.browseId, selectedListeningCountry)
+                                                                        repository.getPublicPlaylistTracks(playlist.browseId, null)
                                                                     }
                                                                 }.onSuccess { tracks ->
                                                                     categoryTracks = tracks
