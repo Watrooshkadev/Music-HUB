@@ -296,6 +296,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
     val scope = rememberCoroutineScope()
     val libraryDisplayPrefs = remember(context) { context.getSharedPreferences("music_hub_settings", 0) }
     var glassListView by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("library_list_view", false)) }
+    var crossfadeSeconds by remember { mutableStateOf(libraryDisplayPrefs.getInt("crossfade_seconds", 0).coerceIn(0, 12)) }
     val libraryListView = appearance != HubAppearance.GLASS || glassListView
     val ink = appearanceInk()
     val accent = appearanceAccent()
@@ -2148,6 +2149,11 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                 SettingsContent(
                     appearance = appearance,
                     onAppearanceChange = onAppearanceChange,
+                    crossfadeSeconds = crossfadeSeconds,
+                    onCrossfadeChange = { seconds ->
+                        crossfadeSeconds = seconds
+                        libraryDisplayPrefs.edit().putInt("crossfade_seconds", seconds).apply()
+                    },
                     libraryListView = libraryListView,
                     onLibraryListViewChange = { enabled ->
                         glassListView = enabled
@@ -3385,6 +3391,8 @@ private fun LibraryCollectionContent(imageUrl: String?, title: String, subtitle:
 private fun SettingsContent(
     appearance: HubAppearance,
     onAppearanceChange: (HubAppearance) -> Unit,
+    crossfadeSeconds: Int,
+    onCrossfadeChange: (Int) -> Unit,
     libraryListView: Boolean,
     onLibraryListViewChange: (Boolean) -> Unit,
     youtubeMusicConnected: Boolean,
@@ -3470,6 +3478,37 @@ private fun SettingsContent(
                                     contentAlignment = Alignment.Center) {
                                     Text(label, color = ink, fontWeight = if (libraryListView == mode) FontWeight.Bold else FontWeight.Medium)
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Text("ВОСПРОИЗВЕДЕНИЕ", style = MaterialTheme.typography.labelMedium,
+                    color = ink.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 8.dp))
+                GlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+                    backgroundColor = glassBackground, borderColor = glassBorder) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Crossfade", color = ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Text(if (crossfadeSeconds == 0) "Выкл." else "${crossfadeSeconds} сек.", color = accent)
+                        }
+                        Text("Плавное наложение конца трека на начало следующего",
+                            style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.68f))
+                        listOf(listOf(0, 2, 4, 6), listOf(8, 10, 12)).forEach { values ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                values.forEach { seconds ->
+                                    Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                                        .background(if (crossfadeSeconds == seconds) accent.copy(alpha = 0.18f) else ink.copy(alpha = 0.078f))
+                                        .border(1.dp, if (crossfadeSeconds == seconds) accent else glassBorder, RoundedCornerShape(12.dp))
+                                        .pressClickable { onCrossfadeChange(seconds) }.padding(vertical = 10.dp),
+                                        contentAlignment = Alignment.Center) {
+                                        Text(if (seconds == 0) "Выкл." else "${seconds} с", color = ink,
+                                            style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    }
+                                }
+                                if (values.size == 3) Spacer(Modifier.weight(1f))
                             }
                         }
                     }
