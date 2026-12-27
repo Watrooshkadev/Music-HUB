@@ -117,6 +117,15 @@ class YouTubeMusicRepository {
         val context = JSONObject().put("client", client)
         val payload = JSONObject().put("context", context).put("browseId", browseId)
         if (!params.isNullOrBlank()) payload.put("params", params)
+        // The Charts page has its own country selector. For this page YouTube
+        // ignores context.client.gl unless the selected country is also sent
+        // through formData, exactly as the Music website does.
+        if (browseId == "FEmusic_charts" && regionCode != null) {
+            payload.put("formData", JSONObject().put(
+                "selectedValues",
+                JSONArray().put(regionCode)
+            ))
+        }
         val request = okhttp3.Request.Builder()
             .url("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
@@ -216,7 +225,13 @@ class YouTubeMusicRepository {
                 if (chartBrowseId.isBlank()) emptyList() else getPublicPlaylistTracks(chartBrowseId, region)
             }.getOrDefault(emptyList())
         }.orEmpty()
-        if (regionalTracks.size >= 8) return@withContext regionalTracks.take(30)
+        if (regionCode != null) {
+            // Never silently fall back to the IP-based kiosk feed: that would
+            // show the VPN country's chart after the user explicitly selected
+            // another country.
+            Log.i(TAG, "Loaded ${regionalTracks.size} tracks for selected country $regionCode")
+            return@withContext regionalTracks.take(30)
+        }
 
         val chartTracks = runCatching {
             val extractor = ServiceList.YouTube.kioskList.getExtractorById("trending_music", null)
