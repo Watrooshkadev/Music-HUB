@@ -2660,6 +2660,71 @@ private fun formatDuration(seconds: Long): String {
 }
 
 @androidx.compose.runtime.Composable
+private fun PlayerBackdrop(artwork: String?, modifier: Modifier = Modifier) {
+    val backdropTransition = rememberInfiniteTransition(label = "backdrop")
+    val backdropDrift by backdropTransition.animateFloat(
+        initialValue = 1.12f,
+        targetValue = 1.34f,
+        animationSpec = infiniteRepeatable(
+            tween(16000, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
+        label = "backdrop-drift"
+    )
+
+    Box(modifier.background(Color(0xFF09090D))) {
+        Crossfade(
+            targetState = artwork,
+            animationSpec = tween(700),
+            label = "backdrop-art"
+        ) { art ->
+            AsyncImage(
+                model = art,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = backdropDrift
+                        scaleY = backdropDrift
+                    }
+                    .blur(66.dp),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                alpha = if (android.os.Build.VERSION.SDK_INT >= 31) 0.90f else 0.30f
+            )
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.radialGradient(
+                    colors = listOf(Color(0x997D345F), Color(0x55403E83), Color.Transparent),
+                    center = Offset(0.18f, 0.22f),
+                    radius = 1100f
+                )
+            )
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.radialGradient(
+                    colors = listOf(Color(0x7750A6B8), Color(0x33465D9B), Color.Transparent),
+                    center = Offset(0.88f, 0.52f),
+                    radius = 1050f
+                )
+            )
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0x55202435),
+                        Color(0x7730384B),
+                        Color(0xAA11151F),
+                        Color(0xDD090B11)
+                    )
+                )
+            )
+        )
+    }
+}
+
+@androidx.compose.runtime.Composable
 private fun AmbientMusicBackground() {
     val transition = rememberInfiniteTransition(label = "ambient-bg-transition")
     val shiftX by transition.animateFloat(
