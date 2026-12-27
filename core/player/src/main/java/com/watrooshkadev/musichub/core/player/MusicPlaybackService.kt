@@ -32,7 +32,8 @@ class MusicPlaybackService : MediaSessionService() {
     private var player: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
     private var cronetEngine: CronetEngine? = null
-    private var cache: SimpleCache? = null
+    @Volatile private var cache: SimpleCache? = null
+    @Volatile private var offlineSourceFactory: CacheDataSource.Factory? = null
     private val activePreloads = ConcurrentHashMap<String, CacheWriter>()
     override fun onCreate() {
         super.onCreate()
@@ -59,6 +60,8 @@ class MusicPlaybackService : MediaSessionService() {
             .setCache(audioCache)
             .setUpstreamDataSourceFactory(upstreamFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        offlineSourceFactory = cacheDataSourceFactory
+        runningService = this
         val dataSourceFactory = cacheDataSourceFactory
 
         // Music HUB is audio-only. For DASH manifests, do not download video renditions.
@@ -133,6 +136,45 @@ class MusicPlaybackService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, exoPlayer).build()
     }
 
+    private fun exportCachedAudio(trackId: String, url: String?, target: java.io.File): Boolean {
+        val audioCache = cache ?: return false
+        // Only a contiguous, complete progressive resource can become a standalone file.
+        val length = androidx.media3.datasource.cache.ContentMetadata.getContentLength(audioCache.getContentMetadata(trackId))
+        val complete = length > 0 && audioCache.isCached(trackId, 0, length)
+        if (!complete && url.isNullOrBlank()) return false
+        val factory = if (complete) CacheDataSource.Factory().setCache(audioCache)
+            .setUpstreamDataSourceFactory(null).setCacheWriteDataSinkFactory(null)
+        else offlineSourceFactory ?: return false
+        val source = factory.createDataSource()
+        val temp = java.io.File(target.parentFile, target.name + ".part")
+        val spec = DataSpec.Builder()
+            .setUri(android.net.Uri.parse(if (complete) "https://offline.invalid/audio" else url!!))
+            .setKey(trackId).setPosition(0).setLength(if (complete) length else C.LENGTH_UNSET.toLong()).build()
+        try {
+            val expected = source.open(spec)
+            var copied = 0L
+            val deadline = android.os.SystemClock.elapsedRealtime() + 180_000L
+            temp.outputStream().use { output ->
+                val buffer = ByteArray(128 * 1024)
+                while (true) {
+                    if (Thread.currentThread().isInterrupted || android.os.SystemClock.elapsedRealtime() > deadline)
+                        throw java.io.InterruptedIOException("Время загрузки истекло")
+                    val count = source.read(buffer, 0, buffer.size)
+                    if (count == C.RESULT_END_OF_INPUT) break
+                    if (count > 0) { output.write(buffer, 0, count); copied += count }
+                }
+            }
+            if (copied <= 0 || (expected > 0 && copied != expected) || (complete && copied != length))
+                error("Неполная загрузка аудио")
+            if (!temp.renameTo(target)) error("Не удалось сохранить аудио")
+            Log.i(TAG, "Offline audio saved: bytes=$copied, cacheOnly=$complete")
+            return true
+        } finally {
+            runCatching { source.close() }
+            temp.delete()
+        }
+    }
+
     private fun publishCacheProgress(trackId: String, progress: Float, active: Boolean) {
         sendBroadcast(
             Intent(ACTION_CACHE_PROGRESS)
@@ -188,6 +230,8 @@ class MusicPlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onDestroy() {
+        if (runningService === this) runningService = null
+        offlineSourceFactory = null
         mediaSession?.release()
         mediaSession = null
         activePreloads.values.forEach { runCatching { it.cancel() } }
@@ -201,7 +245,13 @@ class MusicPlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
-    private companion object {
+    companion object {
+        @Volatile private var runningService: MusicPlaybackService? = null
+
+        /** Called on an IO thread; null URL means cache-only, without network access. */
+        fun saveOfflineAudio(trackId: String, url: String?, target: java.io.File): Boolean =
+            runningService?.exportCachedAudio(trackId, url, target) ?: false
+
         const val ACTION_CACHE_PROGRESS = "com.watrooshkadev.musichub.CACHE_PROGRESS"
         const val ACTION_CLEAR_TRACK_CACHE = "com.watrooshkadev.musichub.CLEAR_TRACK_CACHE"
         const val EXTRA_TRACK_ID = "track_id"
