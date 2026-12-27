@@ -106,6 +106,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -2036,7 +2037,10 @@ private fun MusicHubApp() {
     }
 
     if (showSpotifyLogin) {
-        Dialog(onDismissRequest = { showSpotifyLogin = false }) {
+        Dialog(
+            onDismissRequest = { showSpotifyLogin = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 shape = RoundedCornerShape(20.dp),
@@ -2053,7 +2057,7 @@ private fun MusicHubApp() {
                             Text("Закрыть", color = Color.White)
                         }
                     }
-                    SpotifyLoginWebView { spDc, spKey ->
+                    SpotifyLoginWebView(modifier = Modifier.weight(1f)) { spDc, spKey ->
                         showSpotifyLogin = false
                         spotifyLoading = true
                         spotifyError = null
