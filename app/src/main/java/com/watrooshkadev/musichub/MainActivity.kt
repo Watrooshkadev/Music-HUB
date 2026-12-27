@@ -463,7 +463,7 @@ private fun MusicHubApp() {
                         scope.launch {
                             runCatching { repository.resolveAudioStream(nextTrack.pageUrl) }
                                 .onSuccess { nextStream ->
-                                    if (!nextStream.videoUrl.isNullOrBlank()) videoUrlsByTrack[nextTrack.id] = nextStream.videoUrl
+                                    nextStream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[nextTrack.id] = it }
                                     val nextMetadata = MediaMetadata.Builder()
                                         .setTitle(nextTrack.title)
                                         .setArtist(nextTrack.artist)
@@ -522,8 +522,8 @@ private fun MusicHubApp() {
             try {
                 val audioStream = repository.resolveAudioStream(track.pageUrl)
                 currentVideoUrl = audioStream.videoUrl
-                if (!audioStream.videoUrl.isNullOrBlank()) videoUrlsByTrack[track.id] = audioStream.videoUrl
-                else videoUrlsByTrack.remove(track.id)
+                audioStream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[track.id] = it }
+                if (audioStream.videoUrl.isNullOrBlank()) videoUrlsByTrack.remove(track.id)
                 val metadata = MediaMetadata.Builder()
                     .setTitle(track.title)
                     .setArtist(track.artist)
@@ -621,7 +621,7 @@ private fun MusicHubApp() {
         scope.launch {
             runCatching { repository.resolveAudioStream(nextTrack.pageUrl) }
                 .onSuccess { stream ->
-                    if (!stream.videoUrl.isNullOrBlank()) videoUrlsByTrack[nextTrack.id] = stream.videoUrl
+                    stream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[nextTrack.id] = it }
                     if (playbackQueue.getOrNull(queueIndex + 1)?.id != nextTrack.id) return@onSuccess
                     val metadata = MediaMetadata.Builder()
                         .setTitle(nextTrack.title)
