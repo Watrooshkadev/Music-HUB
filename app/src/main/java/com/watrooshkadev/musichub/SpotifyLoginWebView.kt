@@ -171,9 +171,6 @@ internal fun SpotifyLoginWebView(
                             Log.d("SpotifyWebView", "Spotify layout override: $result")
                             view.post { view.requestLayout(); view.invalidate() }
                         }
-
-                            Log.d("SpotifyWebView", "DOM diagnostics after layout fix: $result")
-                        }
                         capture()
                     }
 
