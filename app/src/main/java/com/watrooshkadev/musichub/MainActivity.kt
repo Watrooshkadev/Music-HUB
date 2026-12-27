@@ -337,8 +337,8 @@ private fun MusicHubApp() {
                 val parent = parentStack.lastOrNull()
                 runCatching {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        if (parent == null) selectedMusicCategory?.let { repository.getCategoryPlaylists(it) }.orEmpty()
-                        else repository.getCategoryPlaylists(parent.browseId, parent.params)
+                        if (parent == null) selectedMusicCategory?.let { repository.getCategoryPlaylists(it, selectedListeningCountry) }.orEmpty()
+                        else repository.getCategoryPlaylists(parent.browseId, parent.params, selectedListeningCountry)
                     }
                 }.onSuccess { categoryPlaylists = it }
                  .onFailure { Log.w("MusicHubCategories", "Failed to return to parent folder", it) }
@@ -417,7 +417,7 @@ private fun MusicHubApp() {
             }
     }
     LaunchedEffect(selectedListeningCountry) {
-        runCatching { repository.getTrendingMusic() }
+        runCatching { repository.getTrendingMusic(selectedListeningCountry) }
             .onSuccess { tracks ->
                 popularTracks = tracks
                 status = if (tracks.isEmpty()) "Популярные композиции пока недоступны." else "Популярные треки"
@@ -1307,7 +1307,7 @@ private fun MusicHubApp() {
                                                         scope.launch {
                                                             runCatching {
                                                                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                    repository.getCategoryPlaylists(category)
+                                                                    repository.getCategoryPlaylists(category, selectedListeningCountry)
                                                                 }
                                                             }.onSuccess { categoryPlaylists = it }
                                                                 .onFailure { Log.w("MusicHubCategories", "Failed to load category ${category.title}", it) }
@@ -1415,7 +1415,7 @@ private fun MusicHubApp() {
                                                             if (playlist.isFolder) {
                                                                 runCatching {
                                                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                        repository.getCategoryPlaylists(playlist.browseId, playlist.params)
+                                                                        repository.getCategoryPlaylists(playlist.browseId, playlist.params, selectedListeningCountry)
                                                                     }
                                                                 }.onSuccess { contents ->
                                                                     categoryFolderStack = categoryFolderStack + playlist
@@ -1430,7 +1430,7 @@ private fun MusicHubApp() {
                                                             } else {
                                                                 runCatching {
                                                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                        repository.getPublicPlaylistTracks(playlist.browseId)
+                                                                        repository.getPublicPlaylistTracks(playlist.browseId, selectedListeningCountry)
                                                                     }
                                                                 }.onSuccess { tracks ->
                                                                     categoryTracks = tracks
