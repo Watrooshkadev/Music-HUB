@@ -2654,7 +2654,7 @@ private fun SettingsContent(
                                 style = MaterialTheme.typography.labelMedium)
                         }
                         if (spotifyConnected) {
-                            Text("Плейлистов: ${spotifyPlaylists.size} · Любимых треков: $spotifyLikedSongsCount",
+                            Text("Плейлистов: ${spotifyPlaylists.size} · Альбомов: ${spotifyAlbums.size} · Сохранённых треков: $spotifyLikedSongsCount",
                                 color = Color.White.copy(alpha = 0.72f),
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(top = 8.dp))
