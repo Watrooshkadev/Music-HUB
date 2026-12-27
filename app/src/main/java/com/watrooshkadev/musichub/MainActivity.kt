@@ -402,6 +402,51 @@ private fun MusicHubApp() {
         }
     }
 
+    fun buildPrimaryMediaItem(track: YouTubeTrack, stream: ResolvedAudioStream, metadata: MediaMetadata): MediaItem {
+        val preloadUrl = stream.fallbackUrl ?: stream.url.takeIf { stream.manifestMimeType == null }
+        val builder = MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(stream.url)
+            .setMediaMetadata(metadata)
+            .setTag(Triple(track.durationSeconds, preloadUrl, track.id))
+        if (stream.manifestMimeType == null) {
+            builder.setCustomCacheKey(track.id)
+        } else {
+            builder.setMimeType(stream.manifestMimeType)
+        }
+        return builder.build()
+    }
+
+    fun buildFallbackMediaItems(track: YouTubeTrack, stream: ResolvedAudioStream, metadata: MediaMetadata): List<MediaItem> {
+        val fallbacks = mutableListOf<MediaItem>()
+        val preloadTag = Triple(track.durationSeconds, stream.fallbackUrl, track.id)
+        if (!stream.fallbackManifestUrl.isNullOrBlank() &&
+            !stream.fallbackManifestMimeType.isNullOrBlank() &&
+            stream.fallbackManifestUrl != stream.url
+        ) {
+            fallbacks += MediaItem.Builder()
+                .setMediaId(track.id)
+                .setUri(stream.fallbackManifestUrl)
+                .setMimeType(stream.fallbackManifestMimeType)
+                .setMediaMetadata(metadata)
+                .setTag(preloadTag)
+                .build()
+        }
+        if (!stream.fallbackUrl.isNullOrBlank() &&
+            stream.fallbackUrl != stream.url &&
+            stream.fallbackUrl != stream.fallbackManifestUrl
+        ) {
+            fallbacks += MediaItem.Builder()
+                .setMediaId(track.id)
+                .setUri(stream.fallbackUrl)
+                .setMediaMetadata(metadata)
+                .setCustomCacheKey(track.id)
+                .setTag(preloadTag)
+                .build()
+        }
+        return fallbacks
+    }
+
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: android.content.Context?, intent: Intent?) {
@@ -512,51 +557,6 @@ private fun MusicHubApp() {
                 isSearching = false
             }
         }
-    }
-
-    fun buildPrimaryMediaItem(track: YouTubeTrack, stream: ResolvedAudioStream, metadata: MediaMetadata): MediaItem {
-        val preloadUrl = stream.fallbackUrl ?: stream.url.takeIf { stream.manifestMimeType == null }
-        val builder = MediaItem.Builder()
-            .setMediaId(track.id)
-            .setUri(stream.url)
-            .setMediaMetadata(metadata)
-            .setTag(Triple(track.durationSeconds, preloadUrl, track.id))
-        if (stream.manifestMimeType == null) {
-            builder.setCustomCacheKey(track.id)
-        } else {
-            builder.setMimeType(stream.manifestMimeType)
-        }
-        return builder.build()
-    }
-
-    fun buildFallbackMediaItems(track: YouTubeTrack, stream: ResolvedAudioStream, metadata: MediaMetadata): List<MediaItem> {
-        val fallbacks = mutableListOf<MediaItem>()
-        val preloadTag = Triple(track.durationSeconds, stream.fallbackUrl, track.id)
-        if (!stream.fallbackManifestUrl.isNullOrBlank() &&
-            !stream.fallbackManifestMimeType.isNullOrBlank() &&
-            stream.fallbackManifestUrl != stream.url
-        ) {
-            fallbacks += MediaItem.Builder()
-                .setMediaId(track.id)
-                .setUri(stream.fallbackManifestUrl)
-                .setMimeType(stream.fallbackManifestMimeType)
-                .setMediaMetadata(metadata)
-                .setTag(preloadTag)
-                .build()
-        }
-        if (!stream.fallbackUrl.isNullOrBlank() &&
-            stream.fallbackUrl != stream.url &&
-            stream.fallbackUrl != stream.fallbackManifestUrl
-        ) {
-            fallbacks += MediaItem.Builder()
-                .setMediaId(track.id)
-                .setUri(stream.fallbackUrl)
-                .setMediaMetadata(metadata)
-                .setCustomCacheKey(track.id)
-                .setTag(preloadTag)
-                .build()
-        }
-        return fallbacks
     }
 
     fun startTrack(track: YouTubeTrack, queue: List<YouTubeTrack>, index: Int, shouldPlay: Boolean = true, resumePositionMs: Long = 0L) {
