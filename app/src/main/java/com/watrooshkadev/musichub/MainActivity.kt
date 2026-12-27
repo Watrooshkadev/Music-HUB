@@ -24,7 +24,10 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -846,6 +849,13 @@ private fun MusicHubApp() {
         status = "Воспроизведение остановлено."
     }
 
+    // Horizontal offset of the mini player while it is swiped away.
+    val miniDismissX = remember { Animatable(0f) }
+    LaunchedEffect(currentTitle.isNotBlank()) {
+        // A new track brings the mini player back: make sure it starts from its resting position.
+        if (currentTitle.isNotBlank()) miniDismissX.snapTo(0f)
+    }
+
     BackHandler(showQueueDialog) { showQueueDialog = false }
     BackHandler(showFullPlayer && !showQueueDialog) { showFullPlayer = false }
 
@@ -864,8 +874,11 @@ private fun MusicHubApp() {
             Column {
                 AnimatedVisibility(
                     visible = currentTitle.isNotBlank(),
-                    enter = slideInVertically(tween(420, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(320)),
-                    exit = slideOutVertically(tween(260)) { it } + fadeOut(tween(200))
+                    // expand/shrink animate the layout height too, so the screen above does not jump
+                    enter = slideInVertically(tween(420, easing = FastOutSlowInEasing)) { it } +
+                        expandVertically(tween(420, easing = FastOutSlowInEasing)) + fadeIn(tween(320)),
+                    exit = slideOutVertically(tween(300)) { it / 2 } +
+                        shrinkVertically(tween(300, easing = FastOutSlowInEasing)) + fadeOut(tween(220))
                 ) {
                     Box(
                         modifier = Modifier
@@ -873,18 +886,41 @@ private fun MusicHubApp() {
                             .padding(horizontal = 16.dp, vertical = 4.dp)
                             .height(96.dp)
                             .pointerInput(Unit) {
-                                var horizontalDrag = 0f
                                 detectHorizontalDragGestures(
+                                    onDragStart = { scope.launch { miniDismissX.stop() } },
                                     onHorizontalDrag = { change, dragAmount ->
-                                        horizontalDrag += dragAmount
                                         change.consume()
+                                        // The card follows the finger; dragging to the right is resisted.
+                                        val delta = if (miniDismissX.value >= 0f && dragAmount > 0f) dragAmount * 0.3f else dragAmount
+                                        val target = (miniDismissX.value + delta).coerceAtMost(40.dp.toPx())
+                                        scope.launch { miniDismissX.snapTo(target) }
                                     },
                                     onDragEnd = {
-                                        if (horizontalDrag < -80.dp.toPx()) closeCurrentPlayback()
-                                        horizontalDrag = 0f
+                                        scope.launch {
+                                            val width = size.width.toFloat()
+                                            if (miniDismissX.value < -width * 0.3f) {
+                                                // Slide the rest of the way out, and only then clear the player.
+                                                miniDismissX.animateTo(-width * 1.15f, tween(220, easing = FastOutLinearInEasing))
+                                                closeCurrentPlayback()
+                                            } else {
+                                                miniDismissX.animateTo(
+                                                    0f,
+                                                    spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium)
+                                                )
+                                            }
+                                        }
                                     },
-                                    onDragCancel = { horizontalDrag = 0f }
+                                    onDragCancel = {
+                                        scope.launch {
+                                            miniDismissX.animateTo(0f, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium))
+                                        }
+                                    }
                                 )
+                            }
+                            .graphicsLayer {
+                                // Placed after pointerInput so the touch area stays put while the card moves.
+                                translationX = miniDismissX.value
+                                alpha = 1f - (-miniDismissX.value / size.width).coerceIn(0f, 1f) * 0.85f
                             }
                             .pressClickable(pressedScale = 0.98f, ripple = false) { showFullPlayer = true }
                             .clip(RoundedCornerShape(26.dp))
@@ -2060,6 +2096,16 @@ private fun MusicHubApp() {
         }
     }
 
+    // Fixed full-screen backdrop behind the sheet: it fades in place instead of riding up with the sheet.
+    AnimatedVisibility(
+        visible = showFullPlayer && currentTitle.isNotBlank(),
+        modifier = Modifier.fillMaxSize(),
+        enter = fadeIn(tween(380)),
+        exit = fadeOut(tween(320))
+    ) {
+        PlayerBackdrop(currentArtwork, Modifier.fillMaxSize())
+    }
+
     if (showFullPlayer && currentTitle.isNotBlank()) {
         ModalBottomSheet(
             onDismissRequest = { showFullPlayer = false },
@@ -2068,44 +2114,7 @@ private fun MusicHubApp() {
             scrimColor = Color.Transparent,
             dragHandle = { Box(modifier = Modifier.padding(vertical = 8.dp).size(width = 42.dp, height = 5.dp).background(Color.White.copy(alpha = 0.65f), RoundedCornerShape(50))) }
         ) {
-            val backdropTransition = rememberInfiniteTransition(label = "backdrop")
-            val backdropDrift by backdropTransition.animateFloat(
-                initialValue = 1.12f,
-                targetValue = 1.34f,
-                animationSpec = infiniteRepeatable(tween(16000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-                label = "backdrop-drift"
-            )
             Box(Modifier.fillMaxWidth().fillMaxHeight()) {
-                Box(Modifier.fillMaxSize().background(Color(0xFF09090D)))
-                Crossfade(targetState = currentArtwork, animationSpec = tween(700), label = "backdrop-art") { art ->
-                    AsyncImage(
-                        model = art,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize()
-                            .graphicsLayer { scaleX = backdropDrift; scaleY = backdropDrift }
-                            .blur(66.dp),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                        // Modifier.blur is a no-op below Android 12: keep the sharp picture faint there.
-                        alpha = if (android.os.Build.VERSION.SDK_INT >= 31) 0.90f else 0.30f
-                    )
-                }
-                Box(Modifier.fillMaxSize().background(
-                    Brush.radialGradient(
-                        colors = listOf(Color(0x997D345F), Color(0x55403E83), Color.Transparent),
-                        center = Offset(0.18f, 0.22f),
-                        radius = 1100f
-                    )
-                ))
-                Box(Modifier.fillMaxSize().background(
-                    Brush.radialGradient(
-                        colors = listOf(Color(0x7750A6B8), Color(0x33465D9B), Color.Transparent),
-                        center = Offset(0.88f, 0.52f),
-                        radius = 1050f
-                    )
-                ))
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-                    listOf(Color(0x55202435), Color(0x7730384B), Color(0xAA11151F), Color(0xDD090B11))
-                )))
                 Column(Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 24.dp).padding(top = 30.dp, bottom = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     StaggerIn(0) {
