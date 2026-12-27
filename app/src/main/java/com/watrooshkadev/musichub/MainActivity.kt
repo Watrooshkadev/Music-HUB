@@ -1419,85 +1419,50 @@ private fun MusicHubApp() {
                                     Text("Категории пока недоступны", color = Color.White.copy(alpha = 0.7f))
                                 }
                             } else {
-                                if (libraryListView) {
-                                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        musicCategories.forEach { category ->
-                                            GlassCard(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                shape = RoundedCornerShape(16.dp),
-                                                backgroundColor = Color(0x24FFFFFF),
-                                                borderColor = Color(0x33FFFFFF),
-                                                onClick = {
-                                                    showAllMusicCategories = false
-                                                    selectedMusicCategory = category
-                                                    categoryFolderStack = emptyList()
-                                                    categoryPlaylists = emptyList()
-                                                    categoryTracks = emptyList()
-                                                    categoryTrackTitle = ""
-                                                    categoryLoading = true
-                                                    scope.launch {
-                                                        runCatching {
-                                                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                repository.getCategoryPlaylists(category, null)
-                                                            }
-                                                        }.onSuccess { categoryPlaylists = it }
-                                                            .onFailure { Log.w("MusicHubCategories", "Failed to load category ${category.title}", it) }
-                                                        categoryLoading = false
-                                                    }
-                                                }
-                                            ) {
-                                                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                                                    verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(category.title, color = Color.White,
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        modifier = Modifier.weight(1f))
-                                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null,
-                                                        tint = Color.White.copy(alpha = 0.65f))
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        musicCategories.chunked(2).forEach { categoryRow ->
-                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                categoryRow.forEach { category ->
-                                                    GlassCard(
-                                                        modifier = Modifier.weight(1f),
-                                                        shape = RoundedCornerShape(18.dp),
-                                                        backgroundColor = Color(0x24FFFFFF),
-                                                        borderColor = Color(0x33FFFFFF),
-                                                        onClick = {
-                                                            showAllMusicCategories = false
-                                                            selectedMusicCategory = category
-                                                            categoryFolderStack = emptyList()
-                                                            categoryPlaylists = emptyList()
-                                                            categoryTracks = emptyList()
-                                                            categoryTrackTitle = ""
-                                                            categoryLoading = true
-                                                            scope.launch {
-                                                                runCatching {
-                                                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                        repository.getCategoryPlaylists(category, null)
-                                                                    }
-                                                                }.onSuccess { categoryPlaylists = it }
-                                                                    .onFailure { Log.w("MusicHubCategories", "Failed to load category ${category.title}", it) }
-                                                                categoryLoading = false
-                                                            }
-                                                        }
-                                                    ) {
-                                                        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 18.dp),
-                                                            contentAlignment = Alignment.Center) {
-                                                            Text(category.title, color = Color.White,
-                                                                style = MaterialTheme.typography.titleSmall,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    musicCategories.chunked(2).forEach { categoryRow ->
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            categoryRow.forEach { category ->
+                                                GlassCard(
+                                                    modifier = Modifier.weight(1f),
+                                                    shape = RoundedCornerShape(18.dp),
+                                                    backgroundColor = Color(0x24FFFFFF),
+                                                    borderColor = Color(0x33FFFFFF),
+                                                    onClick = {
+                                                        showAllMusicCategories = false
+                                                        selectedMusicCategory = category
+                                                        categoryFolderStack = emptyList()
+                                                        categoryPlaylists = emptyList()
+                                                        categoryTracks = emptyList()
+                                                        categoryTrackTitle = ""
+                                                        categoryLoading = true
+                                                        scope.launch {
+                                                            runCatching {
+                                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                                    repository.getCategoryPlaylists(category, null)
+                                                                }
+                                                            }.onSuccess { categoryPlaylists = it }
+                                                                .onFailure { Log.w("MusicHubCategories", "Failed to load category ${category.title}", it) }
+                                                            categoryLoading = false
                                                         }
                                                     }
+                                                ) {
+                                                    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 18.dp),
+                                                        contentAlignment = Alignment.Center) {
+                                                        Text(category.title, color = Color.White,
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                                    }
                                                 }
-                                                if (categoryRow.size == 1) Spacer(Modifier.weight(1f))
                                             }
+                                            if (categoryRow.size == 1) Spacer(Modifier.weight(1f))
                                         }
                                     }
                                 }
@@ -1528,69 +1493,35 @@ private fun MusicHubApp() {
                                     color = Color.White.copy(alpha = 0.58f),
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.padding(top = 8.dp))
-                                else -> {
-                                    if (libraryListView) {
-                                        Column(Modifier.fillMaxWidth().padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            musicCategories.forEach { category ->
-                                                val active = selectedMusicCategory?.params == category.params
-                                                GlassCard(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    shape = RoundedCornerShape(14.dp),
-                                                    backgroundColor = if (active) Color(0x3DFF2D55) else Color(0x24FFFFFF),
-                                                    borderColor = if (active) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0x33FFFFFF),
-                                                    onClick = {
-                                                        selectedMusicCategory = category
-                                                        categoryFolderStack = emptyList()
-                                                        categoryPlaylists = emptyList()
-                                                        categoryTracks = emptyList()
-                                                        categoryLoading = true
-                                                        scope.launch {
-                                                            runCatching {
-                                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                    repository.getCategoryPlaylists(category, null)
-                                                                }
-                                                            }.onSuccess { categoryPlaylists = it }
-                                                                .onFailure { Log.w("MusicHubCategories", "Failed to load category ${category.title}", it) }
-                                                            categoryLoading = false
-                                                        }
-                                                    }
-                                                ) {
-                                                    Text(category.title, color = Color.White,
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp))
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        Row(Modifier.fillMaxWidth().padding(top = 10.dp).horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            musicCategories.forEach { category ->
-                                                val active = selectedMusicCategory?.params == category.params
-                                                Box(
-                                                    Modifier.clip(RoundedCornerShape(18.dp))
-                                                        .background(if (active) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0x2EFFFFFF))
-                                                        .border(1.dp, if (active) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0x33FFFFFF), RoundedCornerShape(18.dp))
-                                                        .clickable {
-                                                            selectedMusicCategory = category
-                                                            categoryFolderStack = emptyList()
-                                                            categoryPlaylists = emptyList()
-                                                            categoryTracks = emptyList()
-                                                            categoryLoading = true
-                                                            scope.launch {
-                                                                runCatching {
-                                                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                        repository.getCategoryPlaylists(category, null)
-                                                                    }
-                                                                }.onSuccess { categoryPlaylists = it }
-                                                                    .onFailure { Log.w("MusicHubCategories", "Failed to load category ${category.title}", it) }
-                                                                categoryLoading = false
+                                else -> Row(
+                                    Modifier.fillMaxWidth().padding(top = 10.dp).horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    musicCategories.forEach { category ->
+                                        val active = selectedMusicCategory?.params == category.params
+                                        Box(
+                                            Modifier.clip(RoundedCornerShape(18.dp))
+                                                .background(if (active) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0x2EFFFFFF))
+                                                .border(1.dp, if (active) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0x33FFFFFF), RoundedCornerShape(18.dp))
+                                                .clickable {
+                                                    selectedMusicCategory = category
+                                                    categoryFolderStack = emptyList()
+                                                    categoryPlaylists = emptyList()
+                                                    categoryTracks = emptyList()
+                                                    categoryLoading = true
+                                                    scope.launch {
+                                                        runCatching {
+                                                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                                repository.getCategoryPlaylists(category, null)
                                                             }
-                                                        }.padding(horizontal = 14.dp, vertical = 9.dp)
-                                                ) {
-                                                    Text(category.title, color = Color.White,
-                                                        style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                                                }
-                                            }
+                                                        }.onSuccess { categoryPlaylists = it }
+                                                            .onFailure { Log.w("MusicHubCategories", "Failed to load category ${category.title}", it) }
+                                                        categoryLoading = false
+                                                    }
+                                                }.padding(horizontal = 14.dp, vertical = 9.dp)
+                                        ) {
+                                            Text(category.title, color = Color.White,
+                                                style = MaterialTheme.typography.labelLarge, maxLines = 1)
                                         }
                                     }
                                 }
@@ -1608,114 +1539,72 @@ private fun MusicHubApp() {
                                     Text("Подборки не найдены", color = Color.White.copy(alpha = 0.62f),
                                         style = MaterialTheme.typography.bodySmall)
                                 } else {
-                                    if (libraryListView) {
-                                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            categoryPlaylists.forEach { playlist ->
-                                                Row(
-                                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                                        .background(Color(0x22FFFFFF))
-                                                        .clickable {
-                                                            categoryLoading = true
-                                                            scope.launch {
-                                                                if (playlist.isFolder) {
-                                                                    runCatching {
-                                                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                            repository.getCategoryPlaylists(playlist.browseId, playlist.params, null)
-                                                                        }
-                                                                    }.onSuccess {
-                                                                        categoryFolderStack = categoryFolderStack + playlist
-                                                                        categoryPlaylists = it
-                                                                        categoryTracks = emptyList()
-                                                                        categoryTrackTitle = ""
-                                                                        status = playlist.title
-                                                                    }.onFailure { Log.w("MusicHubCategories", "Failed to open folder", it); status = "Не удалось открыть папку" }
-                                                                } else {
-                                                                    runCatching {
-                                                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                            repository.getPublicPlaylistTracks(playlist.browseId, null)
-                                                                        }
-                                                                    }.onSuccess {
-                                                                        categoryTracks = it
-                                                                        categoryTrackTitle = playlist.title
-                                                                        status = if (it.isEmpty()) "В этой подборке не удалось получить треки" else playlist.title
-                                                                    }.onFailure { Log.w("MusicHubCategories", "Failed to load playlist tracks", it); status = "Не удалось загрузить подборку" }
+                                    Row(
+                                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        categoryPlaylists.forEach { playlist ->
+                                            Column(
+                                                Modifier.width(138.dp).clip(RoundedCornerShape(16.dp))
+                                                    .background(Color(0x22FFFFFF))
+                                                    .clickable {
+                                                        categoryLoading = true
+                                                        scope.launch {
+                                                            if (playlist.isFolder) {
+                                                                runCatching {
+                                                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                                        repository.getCategoryPlaylists(playlist.browseId, playlist.params, null)
+                                                                    }
+                                                                }.onSuccess { contents ->
+                                                                    categoryFolderStack = categoryFolderStack + playlist
+                                                                    categoryPlaylists = contents
+                                                                    categoryTracks = emptyList()
+                                                                    categoryTrackTitle = ""
+                                                                    status = playlist.title
+                                                                }.onFailure {
+                                                                    Log.w("MusicHubCategories", "Failed to open folder", it)
+                                                                    status = "Не удалось открыть папку"
                                                                 }
-                                                                categoryLoading = false
+                                                            } else {
+                                                                runCatching {
+                                                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                                        repository.getPublicPlaylistTracks(playlist.browseId, null)
+                                                                    }
+                                                                }.onSuccess { tracks ->
+                                                                    categoryTracks = tracks
+                                                                    categoryTrackTitle = playlist.title
+                                                                    status = if (tracks.isEmpty()) "В этой подборке не удалось получить треки" else playlist.title
+                                                                }.onFailure {
+                                                                    Log.w("MusicHubCategories", "Failed to load playlist tracks", it)
+                                                                    status = "Не удалось загрузить подборку"
+                                                                }
                                                             }
-                                                        }.padding(8.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    AsyncImage(model = playlist.thumbnailUrl, contentDescription = playlist.title,
-                                                        modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)),
-                                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                                        Text(playlist.title, color = Color.White, maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                                                        Text(if (playlist.isFolder) "Папка" else "Плейлист",
-                                                            color = com.watrooshkadev.musichub.ui.theme.HubAccent,
-                                                            style = MaterialTheme.typography.labelSmall)
-                                                        if (playlist.subtitle.isNotBlank()) Text(playlist.subtitle,
-                                                            color = Color.White.copy(alpha = 0.62f), maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
-                                                    }
-                                                }
+                                                            categoryLoading = false
+                                                        }
+                                                    }.padding(8.dp)
+                                            ) {
+                                                AsyncImage(
+                                                    model = playlist.thumbnailUrl,
+                                                    contentDescription = playlist.title,
+                                                    modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)),
+                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                                )
+                                                Text(playlist.title, color = Color.White, maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    modifier = Modifier.padding(top = 7.dp))
+                                                if (playlist.subtitle.isNotBlank()) Text(playlist.subtitle,
+                                                    color = Color.White.copy(alpha = 0.62f), maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    style = MaterialTheme.typography.labelSmall)
                                             }
                                         }
-                                    } else {
-                                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                            categoryPlaylists.forEach { playlist ->
-                                                Column(
-                                                    Modifier.width(138.dp).clip(RoundedCornerShape(16.dp))
-                                                        .background(Color(0x22FFFFFF))
-                                                        .clickable {
-                                                            categoryLoading = true
-                                                            scope.launch {
-                                                                if (playlist.isFolder) {
-                                                                    runCatching {
-                                                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                            repository.getCategoryPlaylists(playlist.browseId, playlist.params, null)
-                                                                        }
-                                                                    }.onSuccess {
-                                                                        categoryFolderStack = categoryFolderStack + playlist
-                                                                        categoryPlaylists = it
-                                                                        categoryTracks = emptyList()
-                                                                        categoryTrackTitle = ""
-                                                                        status = playlist.title
-                                                                    }.onFailure { Log.w("MusicHubCategories", "Failed to open folder", it); status = "Не удалось открыть папку" }
-                                                                } else {
-                                                                    runCatching {
-                                                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                            repository.getPublicPlaylistTracks(playlist.browseId, null)
-                                                                        }
-                                                                    }.onSuccess {
-                                                                        categoryTracks = it
-                                                                        categoryTrackTitle = playlist.title
-                                                                        status = if (it.isEmpty()) "В этой подборке не удалось получить треки" else playlist.title
-                                                                    }.onFailure { Log.w("MusicHubCategories", "Failed to load playlist tracks", it); status = "Не удалось загрузить подборку" }
-                                                                }
-                                                                categoryLoading = false
-                                                            }
-                                                        }.padding(8.dp)
-                                                ) {
-                                                    AsyncImage(model = playlist.thumbnailUrl, contentDescription = playlist.title,
-                                                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)),
-                                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                                    Text(playlist.title, color = Color.White, maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
-                                                        modifier = Modifier.padding(top = 7.dp))
-                                                    if (playlist.subtitle.isNotBlank()) Text(playlist.subtitle,
-                                                        color = Color.White.copy(alpha = 0.62f), maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
-                                                }
-                                            }
-                                        }
-                                    }
                                     }
                                 }
                             }
                         }
                         }
+                    }
                     if (!showAllMusicCategories) {
                     AnimatedContent(
                         targetState = status,
@@ -1785,6 +1674,69 @@ private fun MusicHubApp() {
                             }
                         }
                     }
+                    if (libraryListView) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            displayedTracks.forEachIndexed { index, track ->
+                                GlassCard(
+                                    modifier = Modifier.fillMaxWidth().fadeInOnAppear(index),
+                                    shape = RoundedCornerShape(16.dp),
+                                    backgroundColor = Color(0x1FFFFFFF),
+                                    borderColor = Color(0x26FFFFFF),
+                                    onClick = {
+                                        if (resolvingTrackId == null) {
+                                            suggestions = emptyList()
+                                            suppressedSuggestionQuery = query.trim()
+                                            keyboard?.hide()
+                                            focusManager.clearFocus()
+                                            startTrack(track, displayedTracks, index)
+                                        }
+                                    }
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        AsyncImage(
+                                            model = track.thumbnailUrl,
+                                            contentDescription = "Обложка ${track.title}",
+                                            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)),
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                        )
+                                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                            Text(track.title, color = Color.White, fontWeight = FontWeight.Bold,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.titleSmall)
+                                            Text(track.artist, modifier = Modifier.padding(top = 3.dp),
+                                                color = Color.White.copy(alpha = 0.72f), maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.bodySmall)
+                                            val alreadyQueued = playbackQueue.any { it.id == track.id }
+                                            TextButton(
+                                                onClick = { addTrackToQueue(track) },
+                                                enabled = !alreadyQueued,
+                                                modifier = Modifier.padding(top = 0.dp)
+                                            ) {
+                                                if (alreadyQueued) {
+                                                    Icon(Icons.Rounded.Check, contentDescription = null,
+                                                        tint = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                                                        modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("В очереди", color = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                                                        style = MaterialTheme.typography.labelMedium)
+                                                } else {
+                                                    Text("＋ В очередь", color = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                                                        style = MaterialTheme.typography.labelMedium)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(bottom = 18.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -1851,6 +1803,7 @@ private fun MusicHubApp() {
                                 if (trackRow.size == 1) Spacer(Modifier.weight(1f))
                             }
                         }
+                    }
                     }
                     }
             } else if (selectedTab == 3) {
