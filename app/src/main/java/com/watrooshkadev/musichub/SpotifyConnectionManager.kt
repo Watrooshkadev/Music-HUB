@@ -5,6 +5,7 @@
 package com.watrooshkadev.musichub
 
 import android.content.Context
+import android.webkit.CookieManager
 import android.util.Base64
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -97,6 +98,22 @@ internal object SpotifyConnectionManager {
     fun disconnect(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
         Spotify.accessToken = null
+        clearSpotifyCookies()
+    }
+
+    private fun clearSpotifyCookies() {
+        val cookies = CookieManager.getInstance()
+        listOf("https://accounts.spotify.com", "https://open.spotify.com").forEach { url ->
+            val names = cookies.getCookie(url).orEmpty()
+                .split(";")
+                .mapNotNull { item -> item.trim().substringBefore("=").takeIf(String::isNotBlank) }
+                .distinct()
+            names.forEach { name ->
+                cookies.setCookie(url, "$name=; Max-Age=0; Path=/")
+                cookies.setCookie(url, "$name=; Max-Age=0; Path=/; Domain=.spotify.com")
+            }
+        }
+        cookies.flush()
     }
 
     private const val KEY_ALIAS = "music_hub_spotify_session_key"
