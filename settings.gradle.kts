@@ -19,3 +19,4 @@ rootProject.name = "Music HUB"
 include(":app")
 include(":core:player")
 include(":integrations:youtube")
+include(":integrations:spotify")
