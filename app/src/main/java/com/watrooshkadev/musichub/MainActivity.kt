@@ -211,24 +211,6 @@ private fun offlineMediaItem(context: android.content.Context, track: YouTubeTra
         .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist)
             .setArtworkUri(if (cover.isFile) android.net.Uri.fromFile(cover) else null).build()).build()
 }
-private fun downloadPrivateResource(url: String, target: java.io.File) {
-    val temp = java.io.File(target.parentFile, target.name + ".part")
-    val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-    try {
-        connection.connectTimeout = 15000
-        connection.readTimeout = 90000
-        connection.setRequestProperty("User-Agent", "Music HUB/0.3.2 (Android)")
-        if (connection.responseCode != 200) error("HTTP " + connection.responseCode)
-        if (connection.contentType?.contains("text/html", ignoreCase = true) == true) error("Сервер вернул HTML вместо файла")
-        val expected = connection.contentLengthLong
-        connection.inputStream.use { input -> temp.outputStream().use { output -> input.copyTo(output) } }
-        if (temp.length() <= 0 || (expected > 0 && temp.length() != expected)) error("Неполная загрузка")
-        if (!temp.renameTo(target)) error("Не удалось сохранить файл")
-    } finally {
-        connection.disconnect()
-        temp.delete()
-    }
-}
 private data class PlaybackSnapshot(val queue: List<YouTubeTrack>, val queueIndex: Int, val positionMs: Long, val playWhenReady: Boolean)
 
 private fun loadPlaybackSnapshot(prefs: android.content.SharedPreferences): PlaybackSnapshot? = runCatching {
@@ -696,13 +678,41 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
         downloadingTracks[track.id] = true
         scope.launch {
             try {
-                val stream = repository.resolveAudioStream(track.pageUrl)
-                val url = stream.fallbackUrl ?: stream.url.takeIf { stream.manifestMimeType == null }
-                    ?: error("Для этого трека нет доступного аудиофайла")
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    downloadPrivateResource(url, offlineFile(context, track.id))
-                    track.thumbnailUrl?.takeIf { it.startsWith("http") }?.let { cover ->
-                        runCatching { downloadPrivateResource(cover, offlineFile(context, track.id, "cover")) }
+                val target = offlineFile(context, track.id)
+                val cached = kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+                    MusicPlaybackService.saveOfflineAudio(track.id, null, target)
+                }
+                if (!cached) {
+                    val stream = resolvedStreamsByTrack[track.id] ?: kotlinx.coroutines.withTimeout(45_000L) {
+                        repository.resolveAudioStream(track.pageUrl)
+                    }.also { resolvedStreamsByTrack[track.id] = it }
+                    val url = stream.fallbackUrl ?: stream.url.takeIf { stream.manifestMimeType == null }
+                        ?: error("Для этого трека нет доступного аудиофайла")
+                    kotlinx.coroutines.withTimeout(180_000L) {
+                        kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+                            if (!MusicPlaybackService.saveOfflineAudio(track.id, url, target))
+                                error("Плеер ещё подключается. Повторите попытку.")
+                        }
+                    }
+                }
+                track.thumbnailUrl?.let { coverUrl ->
+                    try {
+                        kotlinx.coroutines.withTimeout(8_000L) {
+                            val request = coil.request.ImageRequest.Builder(context).data(coverUrl)
+                                .size(512).allowHardware(false).build()
+                            val result = context.imageLoader.execute(request) as? coil.request.SuccessResult
+                            val bitmap = (result?.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+                            if (bitmap != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                offlineFile(context, track.id, "cover").outputStream().use {
+                                    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it)
+                                }
+                            }
+                        }
+                    } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+                        Log.w("MusicHubOffline", "Cover download timed out")
+                    } catch (error: Exception) {
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        Log.w("MusicHubOffline", "Cover unavailable", error)
                     }
                 }
                 val cover = offlineFile(context, track.id, "cover")
@@ -711,8 +721,11 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                 offlineTracks = listOf(saved) + offlineTracks.filterNot { it.id == track.id }
                 writeOfflineTracks(context, offlineTracks)
                 Toast.makeText(context, "Трек загружен", Toast.LENGTH_SHORT).show()
+            } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+                Toast.makeText(context, "Время загрузки истекло. Повторите попытку.", Toast.LENGTH_LONG).show()
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
+                Log.w("MusicHubOffline", "Audio download failed", error)
                 Toast.makeText(context, error.message ?: "Не удалось скачать трек", Toast.LENGTH_LONG).show()
             } finally { downloadingTracks.remove(track.id) }
         }
