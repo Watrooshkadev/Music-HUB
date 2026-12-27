@@ -630,6 +630,35 @@ private fun MusicHubApp() {
         }
     }
 
+    fun playSpotifyPlaylistTrack(track: SpotifyTrack) {
+        if (resolvingTrackId != null) return
+        val playlistTracks = spotifyPlaylistTracks.toList()
+        val selectedIndex = playlistTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+        scope.launch {
+            resolvingTrackId = "spotify_playlist:${track.id}"
+            status = "Подготавливаем очередь плейлиста Spotify…"
+            try {
+                val orderedTracks = playlistTracks.drop(selectedIndex) + playlistTracks.take(selectedIndex)
+                val matchedTracks = mutableListOf<YouTubeTrack>()
+                orderedTracks.forEach { spotifyTrack ->
+                    val artist = spotifyTrack.artists.joinToString(" ") { it.name }
+                    val matches = repository.searchSongs("${spotifyTrack.name} $artist".trim())
+                    matches.firstOrNull()?.let { match ->
+                        if (matchedTracks.none { it.id == match.id }) matchedTracks += match
+                    }
+                }
+                if (matchedTracks.isEmpty()) {
+                    throw IllegalStateException("Не удалось найти треки плейлиста на YouTube Music.")
+                }
+                startTrack(matchedTracks.first(), matchedTracks, 0)
+            } catch (error: Throwable) {
+                status = error.message ?: "Не удалось подготовить очередь плейлиста."
+            } finally {
+                resolvingTrackId = null
+            }
+        }
+    }
+
     fun playSpotifyAlbumTrack(track: SpotifyTrack) {
         if (resolvingTrackId != null) return
         val albumTracks = spotifyAlbumTracks.toList()
@@ -2079,7 +2108,7 @@ private fun MusicHubApp() {
                                             spotifyPlaylistTracks = emptyList()
                                             scope.launch {
                                                 spotifyPlaylistLoading = true
-                                                runCatching { SpotifyConnectionManager.loadPlaylist(playlist.id) }
+                                                runCatching { SpotifyConnectionManager.loadPlaylist(context, playlist.id) }
                                                     .onSuccess { spotifyPlaylistTracks = it }
                                                     .onFailure { spotifyError = it.message ?: "Не удалось загрузить плейлист Spotify." }
                                                 spotifyPlaylistLoading = false
@@ -2120,7 +2149,7 @@ private fun MusicHubApp() {
                                             spotifyAlbumTracks = emptyList()
                                             spotifyAlbumLoading = true
                                             scope.launch {
-                                                runCatching { SpotifyConnectionManager.loadAlbum(album.id) }
+                                                runCatching { SpotifyConnectionManager.loadAlbum(context, album.id) }
                                                     .onSuccess { loaded -> spotifyAlbumTracks = loaded.tracks }
                                                     .onFailure { error ->
                                                         spotifyError = error.message ?: "Не удалось загрузить альбом Spotify."
@@ -2215,7 +2244,7 @@ private fun MusicHubApp() {
                                 }
                                 items(spotifyPlaylistTracks, key = { "spotify_playlist_track_${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { track ->
                                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0x22FFFFFF))
-                                        .clickable { playSpotifyTrack(track) }.padding(horizontal = 12.dp, vertical = 11.dp),
+                                        .clickable { playSpotifyPlaylistTrack(track) }.padding(horizontal = 12.dp, vertical = 11.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
                                         Column(Modifier.weight(1f)) {
                                             Text(track.name, color = Color.White, fontWeight = FontWeight.SemiBold,
