@@ -366,6 +366,56 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
     var selectedTab by remember { mutableStateOf(0) }
     var youtubeExpanded by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("library_youtube_expanded", true)) }
     var spotifyExpanded by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("library_spotify_expanded", true)) }
+    var yandexExpanded by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("library_yandex_expanded", true)) }
+    var yandexConnected by remember { mutableStateOf(YandexConnectionManager.connected(context)) }
+    var yandexLibrary by remember { mutableStateOf(YandexConnectionManager.cached(context)) }
+    var selectedYandexCollection by remember { mutableStateOf<YandexCollection?>(null) }
+    var yandexLoading by remember { mutableStateOf(false) }
+    var yandexError by remember { mutableStateOf<String?>(null) }
+    var yandexProgress by remember { mutableStateOf<String?>(null) }
+    var yandexShowLogin by remember { mutableStateOf(false) }
+    var yandexCode by remember { mutableStateOf<YandexDeviceCode?>(null) }
+    var yandexLoginError by remember { mutableStateOf<String?>(null) }
+    var yandexLoginAttempt by remember { mutableStateOf(0) }
+    var yandexRefreshJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var yandexPlaybackJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    fun refreshYandex() {
+        if (yandexRefreshJob?.isActive == true || !yandexConnected) return
+        yandexRefreshJob = scope.launch {
+            yandexLoading = true
+            yandexError = null
+            try {
+                val library = YandexConnectionManager.refresh(context)
+                yandexLibrary = library
+                selectedYandexCollection = selectedYandexCollection?.let { old -> library.collections.firstOrNull { it.id == old.id } }
+                yandexError = library.warnings.takeIf { it.isNotEmpty() }?.joinToString("\n")
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                yandexError = error.message ?: "Не удалось обновить Яндекс Музыку"
+            } finally { yandexLoading = false }
+        }
+    }
+
+    LaunchedEffect(yandexConnected) {
+        if (yandexConnected && yandexLibrary == null) refreshYandex()
+    }
+    LaunchedEffect(yandexShowLogin, yandexLoginAttempt) {
+        if (!yandexShowLogin) return@LaunchedEffect
+        yandexCode = null
+        yandexLoginError = null
+        try {
+            val code = YandexConnectionManager.requestCode(context)
+            yandexCode = code
+            YandexConnectionManager.authorize(context, code)
+            yandexConnected = true
+            yandexShowLogin = false
+            refreshYandex()
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            yandexLoginError = error.message ?: "Ошибка авторизации"
+        }
+    }
     var localExpanded by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("library_local_expanded", true)) }
     var selectedLocalFiles by remember { mutableStateOf(false) }
     var localAudioGranted by remember { mutableStateOf(hasLocalAudioPermission(context)) }
@@ -1099,6 +1149,88 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
         }
     }
 
+    suspend fun findYandexMatch(track: YandexTrack): YouTubeTrack? {
+        YandexConnectionManager.match(context, track.id)?.let { return it }
+        fun normalize(value: String): String = value.lowercase(java.util.Locale.ROOT)
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        val title = normalize(track.title)
+        val artistWords = normalize(track.artist).split(" ").filter { it.length > 1 }.toSet()
+        val candidates = repository.searchSongs((track.title + " " + track.artist).trim())
+        val match = candidates.mapNotNull { candidate ->
+            val candidateTitle = normalize(candidate.title)
+            val candidateArtist = normalize(candidate.artist)
+            val titleScore = when {
+                candidateTitle == title -> 12
+                candidateTitle.contains(title) || title.contains(candidateTitle) -> 7
+                else -> 0
+            }
+            val artistScore = if (artistWords.isEmpty()) 2 else artistWords.count { word -> word in candidateArtist.split(" ") } * 3
+            val difference = if (track.seconds > 0 && candidate.durationSeconds > 0) kotlin.math.abs(track.seconds - candidate.durationSeconds) else 0L
+            if (titleScore == 0 || (artistWords.isNotEmpty() && artistScore == 0) || difference > 35L) null
+            else candidate to (titleScore + artistScore + if (difference <= 3L) 6 else if (difference <= 12L) 3 else 0)
+        }.maxByOrNull { it.second }?.first
+        if (match != null) YandexConnectionManager.saveMatch(context, track.id, match)
+        return match
+    }
+
+    fun playYandexTrack(track: YandexTrack, collection: YandexCollection) {
+        if (resolvingTrackId != null) return
+        yandexPlaybackJob?.cancel()
+        yandexPlaybackJob = scope.launch {
+            val key = "yandex:${collection.id}"
+            val ordered = collection.tracks.dropWhile { it.id != track.id }
+            try {
+                yandexProgress = "Ищем трек на YouTube Music…"
+                val first = findYandexMatch(track) ?: error("Не найдено соответствие на YouTube Music")
+                val cached = ordered.drop(1).map { YandexConnectionManager.match(context, it.id) }
+                if (cached.all { it != null }) {
+                    val queue = (listOf(first) + cached.filterNotNull()).distinctBy { it.id }
+                    startTrack(first, queue, 0, spotifyCollectionKey = key)
+                    return@launch
+                }
+                startTrack(first, listOf(first), 0, spotifyCollectionKey = key)
+                // Let startTrack install the selected media item before extending its queue.
+                while (resolvingTrackId != null) delay(100)
+                var processed = 1
+                for (other in ordered.drop(1)) {
+                    if (activeSpotifyCollectionKey != key) break
+                    val match = try { findYandexMatch(other) } catch (error: Exception) {
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        null
+                    }
+                    if (match != null && activeSpotifyCollectionKey == key && playbackQueue.none { it.id == match.id }) {
+                        playbackQueue = playbackQueue + match
+                        val active = controller
+                        if (active != null && active.mediaItemCount <= active.currentMediaItemIndex + 1 &&
+                            playbackQueue.getOrNull(queueIndex + 1)?.id == match.id) {
+                            try {
+                                val local = offlineMediaItem(context, match)
+                                val item = if (local != null) local else {
+                                    val stream = resolvedStreamsByTrack[match.id] ?: repository.resolveAudioStream(match.pageUrl).also { resolvedStreamsByTrack[match.id] = it }
+                                    val metadata = MediaMetadata.Builder().setTitle(match.title).setArtist(match.artist)
+                                        .setArtworkUri(match.thumbnailUrl?.let(android.net.Uri::parse)).build()
+                                    fallbackItemsByTrack[match.id] = buildFallbackMediaItems(match, stream, metadata)
+                                    buildPrimaryMediaItem(match, stream, metadata)
+                                }
+                                if (activeSpotifyCollectionKey == key && active.mediaItemCount <= active.currentMediaItemIndex + 1 &&
+                                    playbackQueue.getOrNull(queueIndex + 1)?.id == match.id) active.addMediaItem(item)
+                            } catch (error: Exception) {
+                                if (error is kotlinx.coroutines.CancellationException) throw error
+                            }
+                        }
+                        savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex, controller?.currentPosition ?: currentPosition,
+                            controller?.playWhenReady ?: isPlaying)
+                    }
+                    processed++
+                    yandexProgress = "Подготовлено: $processed из ${ordered.size}"
+                }
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                Toast.makeText(context, error.message ?: "Не удалось найти трек", Toast.LENGTH_LONG).show()
+            } finally { yandexProgress = null }
+        }
+    }
+
     fun playSpotifyTrack(track: SpotifyTrack) {
         playSpotifyCollectionTrack(track, spotifySavedTracks.toList(), "saved_tracks")
     }
@@ -1442,7 +1574,8 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
         if (currentTitle.isNotBlank()) miniDismissX.snapTo(0f)
     }
 
-    BackHandler(enabled = selectedTab == 1 && (selectedLibraryPlaylist != null || selectedSpotifyPlaylist != null || selectedSpotifyAlbum != null || selectedSpotifySavedTracks || selectedLocalFiles)) {
+    BackHandler(enabled = selectedTab == 1 && (selectedLibraryPlaylist != null || selectedSpotifyPlaylist != null || selectedSpotifyAlbum != null || selectedSpotifySavedTracks || selectedLocalFiles || selectedYandexCollection != null)) {
+        selectedYandexCollection = null
         selectedLocalFiles = false
         selectedLibraryPlaylist = null
         libraryPlaylistTracks = emptyList()
@@ -2333,6 +2466,21 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                         glassListView = enabled
                         libraryDisplayPrefs.edit().putBoolean("library_list_view", enabled).apply()
                     },
+                    yandexConnected = yandexConnected,
+                    yandexLibrary = yandexLibrary,
+                    yandexLoading = yandexLoading,
+                    yandexError = yandexError,
+                    onConnectYandex = { yandexShowLogin = true },
+                    onRefreshYandex = { refreshYandex() },
+                    onDisconnectYandex = {
+                        yandexRefreshJob?.cancel()
+                        yandexPlaybackJob?.cancel()
+                        YandexConnectionManager.disconnect(context)
+                        yandexConnected = false
+                        yandexLibrary = null
+                        selectedYandexCollection = null
+                        yandexError = null
+                    },
                     youtubeMusicConnected = accountCookie.isNotBlank(),
                     youtubeMusicAccountName = accountDisplayName,
                     spotifyConnected = spotifyAccountName.isNotBlank(),
@@ -2514,7 +2662,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                         }
                     }
                 }
-                if (selectedTab == 1 && !selectedLocalFiles && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && !selectedSpotifySavedTracks) {
+                if (selectedTab == 1 && !selectedLocalFiles && selectedYandexCollection == null && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && !selectedSpotifySavedTracks) {
                     if (accountCookie.isBlank()) {
                         Box(
                             modifier = Modifier
@@ -2594,7 +2742,39 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                         )
                     }
                 } else {
-                    if (selectedTab == 1 && selectedLocalFiles) {
+                    if (selectedTab == 1 && selectedYandexCollection != null) {
+                        val collection = selectedYandexCollection!!
+                        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(collection.title, color = ink, fontWeight = FontWeight.Bold)
+                                Text("${collection.tracks.size} треков", color = ink.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall)
+                            }
+                            TextButton(onClick = { selectedYandexCollection = null }) { Text("Закрыть", color = ink) }
+                        }
+                        yandexProgress?.let { Text(it, color = accent, style = MaterialTheme.typography.bodySmall) }
+                        if (collection.tracks.isEmpty()) Text("В этом разделе пока нет треков.", color = ink.copy(alpha = 0.7f))
+                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (classic) 4.dp else 8.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)) {
+                            itemsIndexed(collection.tracks, key = { index, track -> "yandex_${track.id}_$index" }) { _, track ->
+                                val match = YandexConnectionManager.match(context, track.id)
+                                val current = match != null && controller?.currentMediaItem?.mediaId == match.id
+                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                    .background(if (current) accent.copy(alpha = 0.18f) else ink.copy(alpha = 0.12f))
+                                    .clickable { if (current) showFullPlayer = true else playYandexTrack(track, collection) }
+                                    .padding(horizontal = 10.dp, vertical = if (classic) 4.dp else 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    AsyncImage(model = track.cover, contentDescription = null,
+                                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                    Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                                        Text(track.title, color = if (current) accent else ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(track.artist, color = ink.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Icon(if (current && isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Воспроизвести на YouTube Music", tint = accent)
+                                }
+                            }
+                        }
+                    } else if (selectedTab == 1 && selectedLocalFiles) {
                         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("Локальная музыка", color = ink, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                             TextButton(onClick = { selectedLocalFiles = false }) { Text("Закрыть", color = ink) }
@@ -2880,6 +3060,33 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                                         album.name, "${album.totalTracks} треков", "Альбом", libraryListView)
                                 }
                             }
+                            }
+                            if (yandexConnected) {
+                                item(key = "yandex_library_header", span = { GridItemSpan(maxLineSpan) }) {
+                                    LibrarySectionHeader("Яндекс Музыка", yandexExpanded) {
+                                        yandexExpanded = !yandexExpanded
+                                        libraryDisplayPrefs.edit().putBoolean("library_yandex_expanded", yandexExpanded).apply()
+                                    }
+                                }
+                                if (yandexExpanded) {
+                                    if (yandexLoading) item(key = "yandex_loading", span = { GridItemSpan(maxLineSpan) }) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            CircularProgressIndicator(Modifier.size(18.dp), color = accent, strokeWidth = 2.dp)
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Синхронизация Яндекс Музыки…", color = ink, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                    items(yandexLibrary?.collections.orEmpty(), key = { "yandex_collection_${it.id}" }) { collection ->
+                                        GlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+                                            backgroundColor = ink.copy(alpha = 0.12f), borderColor = ink.copy(alpha = 0.15f),
+                                            onClick = { selectedYandexCollection = collection }) {
+                                            LibraryCollectionContent(collection.cover, collection.title, "${collection.tracks.size} треков", collection.type, libraryListView)
+                                        }
+                                    }
+                                    if (!yandexLoading && yandexLibrary?.collections.isNullOrEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                                        TextButton(onClick = { refreshYandex() }) { Text("Обновить библиотеку", color = accent) }
+                                    }
+                                }
                             }
                             item(key = "local_library_header", span = { GridItemSpan(maxLineSpan) }) {
                                 LibrarySectionHeader("Локальные файлы", localExpanded) {
@@ -3314,6 +3521,39 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
         )
     }
 
+    if (yandexShowLogin) {
+        AlertDialog(
+            onDismissRequest = { yandexShowLogin = false },
+            title = { Text("Подключить Яндекс Музыку") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val code = yandexCode
+                    if (yandexLoginError != null) {
+                        Text(yandexLoginError.orEmpty(), color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { yandexLoginAttempt++ }) { Text("Повторить") }
+                    } else if (code == null) {
+                        CircularProgressIndicator(Modifier.size(24.dp))
+                        Text("Получаем код устройства…")
+                    } else {
+                        Text("Откройте ya.ru/device и подтвердите вход с помощью кода:")
+                        Text(code.code, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        TextButton(onClick = {
+                            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Яндекс", code.code))
+                        }) { Text("Копировать код") }
+                        Text("Ожидаем подтверждение…")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = yandexCode != null, onClick = {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://ya.ru/device")))
+                }) { Text("Открыть Яндекс") }
+            },
+            dismissButton = { TextButton(onClick = { yandexShowLogin = false }) { Text("Отмена") } }
+        )
+    }
+
     if (showSpotifyLogin) {
         Dialog(
             onDismissRequest = { showSpotifyLogin = false },
@@ -3700,6 +3940,13 @@ private fun SettingsContent(
     onCrossfadeChange: (Int) -> Unit,
     libraryListView: Boolean,
     onLibraryListViewChange: (Boolean) -> Unit,
+    yandexConnected: Boolean,
+    yandexLibrary: YandexLibrary?,
+    yandexLoading: Boolean,
+    yandexError: String?,
+    onConnectYandex: () -> Unit,
+    onRefreshYandex: () -> Unit,
+    onDisconnectYandex: () -> Unit,
     youtubeMusicConnected: Boolean,
     youtubeMusicAccountName: String,
     spotifyConnected: Boolean,
@@ -3731,7 +3978,6 @@ private fun SettingsContent(
     val ink = appearanceInk()
     val accent = appearanceAccent()
     val services = listOf(
-        "Яндекс Музыка" to "Музыка, Моя волна и коллекция",
         "VK Музыка" to "Треки и плейлисты",
         "Apple Music" to "Музыкальная библиотека",
         "Deezer" to "Музыка и рекомендации",
@@ -3953,6 +4199,33 @@ private fun SettingsContent(
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(top = 6.dp))
                         }
+                    }
+                }
+            }
+            item {
+                GlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+                    backgroundColor = glassBackground, borderColor = glassBorder) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.MusicNote, null, tint = Color(0xFFFFCC00), modifier = Modifier.size(28.dp))
+                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                Text("Яндекс Музыка", color = ink, fontWeight = FontWeight.SemiBold)
+                                Text(if (yandexConnected) yandexLibrary?.name ?: "Аккаунт подключён" else "Импорт музыкальной библиотеки",
+                                    color = ink.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        if (yandexConnected) {
+                            Text("${yandexLibrary?.collections?.size ?: 0} коллекций · ${yandexLibrary?.collections?.sumOf { it.tracks.size } ?: 0} треков",
+                                color = ink.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall)
+                            Row {
+                                TextButton(onClick = onRefreshYandex, enabled = !yandexLoading) {
+                                    if (yandexLoading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    else Text("Обновить", color = ink)
+                                }
+                                TextButton(onClick = onDisconnectYandex, enabled = !yandexLoading) { Text("Отключить", color = MaterialTheme.colorScheme.error) }
+                            }
+                        } else TextButton(onClick = onConnectYandex) { Text("Подключить Яндекс Музыку", color = accent) }
+                        yandexError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     }
                 }
             }
