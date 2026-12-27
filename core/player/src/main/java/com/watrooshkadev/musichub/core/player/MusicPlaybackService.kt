@@ -190,7 +190,7 @@ class MusicPlaybackService : MediaSessionService() {
     override fun onDestroy() {
         mediaSession?.release()
         mediaSession = null
-        activePreloads.forEach { runCatching { it.cancel() } }
+        activePreloads.values.forEach { runCatching { it.cancel() } }
         activePreloads.clear()
         player?.release()
         player = null
