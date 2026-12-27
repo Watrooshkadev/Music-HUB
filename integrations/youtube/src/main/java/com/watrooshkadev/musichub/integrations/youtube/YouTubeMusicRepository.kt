@@ -261,7 +261,7 @@ class YouTubeMusicRepository {
             // The public Charts page does not expose Top Songs to anonymous
             // sessions. Explore instead publishes a public VLOLA trending
             // playlist, localized by client.gl.
-            val exploreTracks = runCatching {
+            val exploreTracks = try {
                 val explore = browsePublic("FEmusic_explore", regionCode = regionCode)
                 val shelves = findObjects(explore, "musicCarouselShelfRenderer")
                 val candidates = shelves.mapNotNull { shelf ->
@@ -279,8 +279,10 @@ class YouTubeMusicRepository {
                     ?: candidates.firstOrNull { it.second.contains("trending", ignoreCase = true) }
                     ?: candidates.firstOrNull()
                 chosen?.let { getPublicPlaylistTracks(it.first, regionCode) }.orEmpty()
-            }.onFailure { Log.w(TAG, "Explore trending request failed for $regionCode", it) }
-                .getOrDefault(emptyList())
+            } catch (error: Exception) {
+                Log.w(TAG, "Explore trending request failed for $regionCode", error)
+                emptyList()
+            }
 
             if (exploreTracks.isNotEmpty()) {
                 Log.i(TAG, "Loaded ${exploreTracks.size} Explore trending tracks for $regionCode")
@@ -289,19 +291,31 @@ class YouTubeMusicRepository {
 
             // Public charts still provide country-specific video playlists
             // even when the Premium-only Top Songs shelf is absent.
-            val chartTracks = runCatching {
+            val chartTracks = try {
                 val charts = browsePublic("FEmusic_charts", regionCode = regionCode)
                 val playlistIds = findObjects(charts, "musicTwoRowItemRenderer")
                     .flatMap { renderer -> findObjects(renderer, "browseEndpoint") }
                     .map { it.optString("browseId") }
                     .filter { it.startsWith("VL") }
                     .distinct()
-                val tracks = playlistIds.asSequence().mapNotNull { id ->
-                    runCatching { getPublicPlaylistTracks(id, regionCode) }.getOrNull()
-                }.firstOrNull { it.isNotEmpty() }.orEmpty()
+                var tracks = emptyList<YouTubeTrack>()
+                for (id in playlistIds) {
+                    val candidate = try {
+                        getPublicPlaylistTracks(id, regionCode)
+                    } catch (error: Exception) {
+                        Log.w(TAG, "Unable to load regional chart playlist $id", error)
+                        emptyList()
+                    }
+                    if (candidate.isNotEmpty()) {
+                        tracks = candidate
+                        break
+                    }
+                }
                 tracks
-            }.onFailure { Log.w(TAG, "Country charts fallback failed for $regionCode", it) }
-                .getOrDefault(emptyList())
+            } catch (error: Exception) {
+                Log.w(TAG, "Country charts fallback failed for $regionCode", error)
+                emptyList()
+            }
 
             Log.i(TAG, "Loaded ${chartTracks.size} public chart tracks for selected country $regionCode")
             return@withContext chartTracks.take(30)
