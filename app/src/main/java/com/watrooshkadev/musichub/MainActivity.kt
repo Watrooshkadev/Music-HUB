@@ -2905,7 +2905,7 @@ private fun MusicHubApp() {
                             val active = activeTrack ?: return@LikeButton
                             val shouldLike = !activeIsLiked
                             val previousFavorites = favoriteTracks
-                            favoriteTracks = if (shouldLike) previousFavorites + active else previousFavorites.filterNot { it.id == active.id }
+                            favoriteTracks = if (shouldLike) listOf(active) + previousFavorites.filterNot { it.id == active.id } else previousFavorites.filterNot { it.id == active.id }
                             if (accountCookie.isNotBlank()) {
                                 scope.launch {
                                     runCatching {
