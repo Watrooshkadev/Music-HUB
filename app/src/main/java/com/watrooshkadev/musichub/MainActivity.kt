@@ -1021,6 +1021,15 @@ private fun MusicHubApp() {
         if (currentTitle.isNotBlank()) miniDismissX.snapTo(0f)
     }
 
+    BackHandler(enabled = selectedTab == 1 && (selectedLibraryPlaylist != null || selectedSpotifyPlaylist != null || selectedSpotifyAlbum != null || selectedSpotifySavedTracks)) {
+        selectedLibraryPlaylist = null
+        libraryPlaylistTracks = emptyList()
+        selectedSpotifyPlaylist = null
+        spotifyPlaylistTracks = emptyList()
+        selectedSpotifyAlbum = null
+        spotifyAlbumTracks = emptyList()
+        selectedSpotifySavedTracks = false
+    }
     BackHandler(showQueueDialog) { showQueueDialog = false }
     BackHandler(showFullPlayer && !showQueueDialog) { showFullPlayer = false }
 
