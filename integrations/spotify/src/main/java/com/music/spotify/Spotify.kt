@@ -366,6 +366,101 @@ object Spotify {
         )
     }
 
+    suspend fun myAlbums(
+        limit: Int = 50,
+        offset: Int = 0,
+    ): Result<SpotifyPaging<SpotifyAlbum>> = runCatching {
+        val vars = buildJsonObject {
+            putJsonArray("filters") { add("Albums") }
+            put("order", null as String?)
+            put("textFilter", "")
+            putJsonArray("features") {
+                add("LIKED_SONGS")
+                add("YOUR_EPISODES_V2")
+                add("PRERELEASES")
+                add("EVENTS")
+            }
+            put("limit", limit)
+            put("offset", offset)
+            put("flatten", false)
+            putJsonArray("expandedFolders") {}
+            put("folderUri", null as String?)
+            put("includeFoldersWhenFlattening", true)
+        }
+        val response = graphqlPost(operationName = "libraryV3", variables = vars)
+        val libraryData = response.obj("data")?.obj("me")?.obj("libraryV3")
+            ?: throw SpotifyException(500, "Invalid Spotify albums library response")
+        val pagingInfo = libraryData.obj("pagingInfo")
+        val albums = libraryData.arr("items")?.mapNotNull { itemElem ->
+            val wrapper = itemElem.jsonObject.obj("item") ?: return@mapNotNull null
+            if (!wrapper.str("__typename").orEmpty().contains("Album", ignoreCase = true)) return@mapNotNull null
+            val data = wrapper.obj("data") ?: return@mapNotNull null
+            val uri = wrapper.str("_uri") ?: data.str("uri") ?: return@mapNotNull null
+            val name = data.str("name") ?: return@mapNotNull null
+            val artists = data.obj("artists")?.arr("items")?.mapNotNull { artist ->
+                parseGqlSimpleArtist(artist.jsonObject)
+            } ?: emptyList()
+            SpotifyAlbum(
+                id = uri.substringAfterLast(":"),
+                name = name,
+                artists = artists,
+                images = parseGqlImages(data.obj("coverArt")?.arr("sources")),
+                releaseDate = data.obj("date")?.str("isoString")
+                    ?: data.obj("date")?.int("year")?.toString(),
+                totalTracks = data.obj("content")?.int("totalCount")
+                    ?: data.obj("tracksV2")?.int("totalCount") ?: 0,
+                uri = uri,
+            )
+        } ?: emptyList()
+        SpotifyPaging(
+            items = albums,
+            total = libraryData.int("totalCount") ?: albums.size,
+            limit = pagingInfo?.int("limit") ?: limit,
+            offset = pagingInfo?.int("offset") ?: offset,
+        )
+    }
+
+    suspend fun album(
+        albumId: String,
+        limit: Int = 50,
+        offset: Int = 0,
+    ): Result<SpotifyAlbum> = runCatching {
+        val vars = buildJsonObject {
+            put("uri", "spotify:album:$albumId")
+            put("locale", "")
+            put("offset", offset)
+            put("limit", limit)
+        }
+        val response = graphqlPost(operationName = "getAlbum", variables = vars)
+        val data = response.obj("data")?.obj("albumUnion")
+            ?: throw SpotifyException(500, "Invalid Spotify album response")
+        val artists = data.obj("artists")?.arr("items")?.mapNotNull { artist ->
+            parseGqlSimpleArtist(artist.jsonObject)
+        } ?: emptyList()
+        val images = parseGqlImages(data.obj("coverArt")?.arr("sources"))
+        val simpleAlbum = SpotifySimpleAlbum(
+            id = albumId,
+            name = data.str("name") ?: "",
+            images = images,
+            uri = "spotify:album:$albumId",
+        )
+        val tracksData = data.obj("tracksV2")
+        val tracks = tracksData?.arr("items")?.mapNotNull { item ->
+            val trackData = item.jsonObject.obj("track") ?: return@mapNotNull null
+            parseGqlTrack(trackData, albumOverride = simpleAlbum)
+        } ?: emptyList()
+        SpotifyAlbum(
+            id = albumId,
+            name = data.str("name") ?: "",
+            artists = artists,
+            images = images,
+            releaseDate = data.obj("date")?.str("isoString"),
+            totalTracks = tracksData?.int("totalCount") ?: tracks.size,
+            tracks = tracks,
+            uri = "spotify:album:$albumId",
+        )
+    }
+
     suspend fun searchTrack(query: String): SpotifyTrack? = runCatching {
         val vars = buildJsonObject {
             put("searchTerm", query)
