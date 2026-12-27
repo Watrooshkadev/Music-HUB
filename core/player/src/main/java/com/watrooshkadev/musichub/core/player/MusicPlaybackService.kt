@@ -34,12 +34,38 @@ class MusicPlaybackService : MediaSessionService() {
     private var cronetEngine: CronetEngine? = null
     @Volatile private var cache: SimpleCache? = null
     @Volatile private var offlineSourceFactory: CacheDataSource.Factory? = null
-    private val activePreloads = ConcurrentHashMap<String, CacheWriter>()
-    private val completedLengths = ConcurrentHashMap<String, Long>()
-    private val preloadUrls = ConcurrentHashMap<String, String>()
+    private val activeDownloads = ConcurrentHashMap<String, androidx.media3.exoplayer.offline.Downloader>()
+    private val currentSources = ConcurrentHashMap<String, androidx.media3.common.MediaItem>()
     private val preloadProgress = ConcurrentHashMap<String, Float>()
     private val transferLocks = ConcurrentHashMap<String, java.util.concurrent.locks.ReentrantLock>()
     private fun transferLock(id: String) = transferLocks.getOrPut(id) { java.util.concurrent.locks.ReentrantLock() }
+    private val savedSources by lazy { getSharedPreferences("hub_offline_sources_v2", MODE_PRIVATE) }
+
+    private fun storedItem(id: String): androidx.media3.common.MediaItem? {
+        val raw = savedSources.getString(id, null) ?: return null
+        return runCatching {
+            val json = org.json.JSONObject(raw)
+            val builder = androidx.media3.common.MediaItem.Builder().setMediaId(id).setUri(json.getString("uri"))
+            json.optString("mime").takeIf { it.isNotBlank() }?.let { builder.setMimeType(it) }
+            json.optString("key").takeIf { it.isNotBlank() }?.let { builder.setCustomCacheKey(it) }
+            val keys = json.optJSONArray("keys")
+            if (keys != null) builder.setStreamKeys((0 until keys.length()).map { i ->
+                val key = keys.getJSONArray(i)
+                androidx.media3.common.StreamKey(key.getInt(0), key.getInt(1), key.getInt(2))
+            })
+            builder.build()
+        }.getOrNull()
+    }
+
+    private fun persistItem(item: androidx.media3.common.MediaItem) {
+        val config = item.localConfiguration ?: error("No audio source")
+        val keys = org.json.JSONArray()
+        config.streamKeys.forEach { key -> keys.put(org.json.JSONArray().put(key.periodIndex).put(key.groupIndex).put(key.streamIndex)) }
+        val json = org.json.JSONObject().put("uri", config.uri.toString())
+            .put("mime", config.mimeType.orEmpty()).put("key", config.customCacheKey.orEmpty()).put("keys", keys)
+        check(savedSources.edit().putString(item.mediaId, json.toString()).commit()) { "Не удалось сохранить данные загрузки" }
+    }
+
     override fun onCreate() {
         super.onCreate()
         // Balanced buffering: start quickly, then keep a reserve for unstable mobile networks.
@@ -56,15 +82,15 @@ class MusicPlaybackService : MediaSessionService() {
         val httpDataSourceFactory = createHttpDataSourceFactory()
         val upstreamFactory = DefaultDataSource.Factory(this, httpDataSourceFactory)
         val audioCache = SimpleCache(
-            java.io.File(cacheDir, "music_audio_cache"),
-            LeastRecentlyUsedCacheEvictor(1024L * 1024L * 1024L),
+            java.io.File(filesDir, "media_cache_v2"),
+            androidx.media3.datasource.cache.NoOpCacheEvictor(),
             StandaloneDatabaseProvider(this)
         )
         cache = audioCache
         val cacheDataSourceFactory = CacheDataSource.Factory()
             .setCache(audioCache)
             .setUpstreamDataSourceFactory(upstreamFactory)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            .setFlags(CacheDataSource.FLAG_BLOCK_ON_CACHE)
         offlineSourceFactory = cacheDataSourceFactory
         runningService = this
         val dataSourceFactory = cacheDataSourceFactory
@@ -92,169 +118,97 @@ class MusicPlaybackService : MediaSessionService() {
         exoPlayer.addListener(object : androidx.media3.common.Player.Listener {
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 val item = mediaItem ?: return
-                val extras = item.mediaMetadata.extras
-                val preloadInfo = item.localConfiguration?.tag as? Triple<*, *, *>
-                val durationSeconds = extras?.getLong("hub_preload_duration", 0L)?.takeIf { it > 0 } ?: (preloadInfo?.first as? Long) ?: return
-                val preloadUrl = extras?.getString("hub_preload_url") ?: (preloadInfo?.second as? String) ?: return
-                val trackCacheKey = item.mediaId
-                if (durationSeconds !in 1L..1800L || preloadUrl.isBlank() || trackCacheKey.isBlank()) return
-                preloadUrls[trackCacheKey] = preloadUrl
-                val uri = android.net.Uri.parse(preloadUrl)
-                if (activePreloads.containsKey(trackCacheKey)) return
-                val existingLength = completeCacheLength(trackCacheKey)
-                if (existingLength > 0) {
-                    publishCacheProgress(trackCacheKey, 1f, false)
-                    return
-                }
-                var reportedLength = C.LENGTH_UNSET.toLong()
-                var reportedBytes = 0L
-                val writer = CacheWriter(
-                    cacheDataSourceFactory.createDataSource(),
-                    DataSpec.Builder()
-                        .setUri(uri)
-                        .setPosition(0)
-                        .setLength(C.LENGTH_UNSET.toLong())
-                        .setKey(trackCacheKey)
-                        .build(),
-                    null,
-                    CacheWriter.ProgressListener { requestLength, bytesCached, _ ->
-                        reportedLength = requestLength
-                        reportedBytes = bytesCached
-                        val progress = if (requestLength > 0L && requestLength != C.LENGTH_UNSET.toLong()) {
-                            (bytesCached.toFloat() / requestLength.toFloat()).coerceIn(0f, 1f)
-                        } else 0f
-                        publishCacheProgress(trackCacheKey, progress.coerceAtMost(0.99f), true)
-                        val total = if (requestLength == C.LENGTH_UNSET.toLong()) "unknown" else requestLength.toString()
-                        Log.i(TAG, "Full-track preload progress: " + bytesCached + "/" + total + " bytes")
-                    }
-                )
-                if (activePreloads.putIfAbsent(trackCacheKey, writer) != null) return
-                publishCacheProgress(trackCacheKey, 0f, true)
-                Log.i(TAG, "Full-track preload started from byte 0 for " + trackCacheKey)
-                preloadExecutor.execute {
-                    val lock = transferLock(trackCacheKey)
-                    lock.lock()
-                    try {
-                        runCatching { if (completeCacheLength(trackCacheKey) <= 0) writer.cache() }
-                            .onSuccess {
-                                val metadataLength = androidx.media3.datasource.cache.ContentMetadata.getContentLength(audioCache.getContentMetadata(trackCacheKey))
-                                val length = if (metadataLength > 0) metadataLength else if (reportedLength > 0) reportedLength else reportedBytes
-                                if (length > 0 && audioCache.isCached(trackCacheKey, 0, length)) {
-                                    completedLengths[trackCacheKey] = length
-                                    publishCacheProgress(trackCacheKey, 1f, false)
-                                    Log.i(TAG, "Full-track preload verified: track=$trackCacheKey bytes=$length")
-                                } else {
-                                    publishCacheProgress(trackCacheKey, 0f, false)
-                                    Log.w(TAG, "Preload finished but complete cache could not be verified: track=$trackCacheKey bytes=$length")
-                                }
-                            }
-                            .onFailure { error ->
-                                publishCacheProgress(trackCacheKey, 0f, false)
-                                if (error !is java.io.InterruptedIOException) {
-                                    Log.w(TAG, "Full-track preload stopped: track=$trackCacheKey, error=${error.javaClass.simpleName}")
-                                }
-                            }
-                    } finally {
-                        activePreloads.remove(trackCacheKey, writer)
-                        lock.unlock()
-                    }
-                }
+                if (item.localConfiguration != null && storedItem(item.mediaId) == null) currentSources[item.mediaId] = item
+                publishCacheProgress(item.mediaId, if (storedItem(item.mediaId) != null) 1f else 0f, false)
             }
         })
         player = exoPlayer
         mediaSession = MediaSession.Builder(this, exoPlayer).build()
     }
 
-    private fun completeCacheLength(trackId: String): Long {
-        val audioCache = cache ?: return -1L
-        val metadataLength = androidx.media3.datasource.cache.ContentMetadata.getContentLength(audioCache.getContentMetadata(trackId))
-        val length = if (metadataLength > 0) metadataLength else completedLengths[trackId] ?: -1L
-        return if (length > 0 && audioCache.isCached(trackId, 0, length)) length else -1L
+    private fun makeDownloader(item: androidx.media3.common.MediaItem): androidx.media3.exoplayer.offline.Downloader {
+        val factory = offlineSourceFactory ?: error("Плеер ещё подключается")
+        val config = item.localConfiguration ?: error("Источник недоступен")
+        return when (androidx.media3.common.util.Util.inferContentTypeForUriAndMimeType(config.uri, config.mimeType)) {
+            C.CONTENT_TYPE_DASH -> androidx.media3.exoplayer.dash.offline.DashDownloader(item, factory, downloadExecutor)
+            C.CONTENT_TYPE_HLS -> androidx.media3.exoplayer.hls.offline.HlsDownloader(item, factory, downloadExecutor)
+            else -> androidx.media3.exoplayer.offline.ProgressiveDownloader(item, factory, downloadExecutor)
+        }
     }
 
-    private fun exportCachedAudio(trackId: String, url: String?, target: java.io.File): Boolean {
-        val lock = transferLock(trackId)
+    private fun downloadItem(item: androidx.media3.common.MediaItem): Boolean {
+        val id = item.mediaId
+        val lock = transferLock(id)
         lock.lockInterruptibly()
         try {
-            return exportCachedAudioLocked(trackId, url, target)
+            if (storedItem(id) != null) return true
+            val factory = offlineSourceFactory ?: return false
+            val config = item.localConfiguration ?: return false
+            // Use DownloadHelper to select audio-only representations in adaptive manifests.
+            val type = androidx.media3.common.util.Util.inferContentTypeForUriAndMimeType(config.uri, config.mimeType)
+            val selectedItem = if (type == C.CONTENT_TYPE_DASH || type == C.CONTENT_TYPE_HLS) {
+                selectAudioTracks(item, factory)
+            } else item
+            val downloader = makeDownloader(selectedItem)
+            activeDownloads[id] = downloader
+            publishCacheProgress(id, 0f, true)
+            try {
+                downloader.download { _, _, percent ->
+                    if (percent >= 0f) publishCacheProgress(id, (percent / 100f).coerceIn(0f, 0.99f), true)
+                }
+                persistItem(selectedItem)
+                publishCacheProgress(id, 1f, false)
+                Log.i(TAG, "Offline Media3 download verified: track=$id type=$type")
+                return true
+            } catch (error: Exception) {
+                publishCacheProgress(id, 0f, false)
+                throw error
+            } finally { activeDownloads.remove(id, downloader) }
         } finally { lock.unlock() }
     }
 
-    private fun exportCachedAudioLocked(trackId: String, url: String?, target: java.io.File): Boolean {
-        val audioCache = cache ?: return false
-        // Only a contiguous, complete progressive resource can become a standalone file.
-        val length = completeCacheLength(trackId)
-        val complete = length > 0
-        Log.i(TAG, "Offline request: track=$trackId verifiedBytes=$length preloadActive=${activePreloads.containsKey(trackId)}")
-        if (complete) {
-            val temp = java.io.File(target.parentFile, target.name + ".part")
+    private fun selectAudioTracks(item: androidx.media3.common.MediaItem, factory: CacheDataSource.Factory): androidx.media3.common.MediaItem {
+        // DownloadHelper preparation is asynchronous and must run on a looper.
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val result = java.util.concurrent.atomic.AtomicReference<androidx.media3.common.MediaItem>()
+        val failure = java.util.concurrent.atomic.AtomicReference<Throwable>()
+        val handler = android.os.Handler(mainLooper)
+        val helperRef = java.util.concurrent.atomic.AtomicReference<androidx.media3.exoplayer.offline.DownloadHelper>()
+        handler.post {
             try {
-                var position = 0L
-                temp.outputStream().buffered(128 * 1024).use { output ->
-                    for (span in audioCache.getCachedSpans(trackId)) {
-                        if (position >= length) break
-                        if (span.position + span.length <= position) continue
-                        if (span.position > position) error("Пропуск в аудиокеше")
-                        val file = span.file ?: error("Файл кеша недоступен")
-                        java.io.RandomAccessFile(file, "r").use { input ->
-                            input.seek(position - span.position)
-                            var remaining = minOf(span.position + span.length, length) - position
-                            val buffer = ByteArray(128 * 1024)
-                            while (remaining > 0) {
-                                if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException()
-                                val count = input.read(buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
-                                if (count <= 0) error("Неполный файл кеша")
-                                output.write(buffer, 0, count)
-                                remaining -= count
-                                position += count
+                val parameters = androidx.media3.common.TrackSelectionParameters.Builder(this)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .build()
+                val helper = androidx.media3.exoplayer.offline.DownloadHelper.forMediaItem(
+                    this, item, androidx.media3.exoplayer.DefaultRenderersFactory(this), factory
+                )
+                helperRef.set(helper)
+                helper.prepare(object : androidx.media3.exoplayer.offline.DownloadHelper.Callback {
+                    override fun onPrepared(helper: androidx.media3.exoplayer.offline.DownloadHelper) {
+                        try {
+                            for (period in 0 until helper.periodCount) {
+                                helper.clearTrackSelections(period)
+                                helper.addTrackSelection(period, parameters)
                             }
-                        }
+                            val request = helper.getDownloadRequest(item.mediaId, null)
+                            check(request.streamKeys.isNotEmpty()) { "Не найдены аудиодорожки" }
+                            result.set(request.toMediaItem())
+                        } catch (error: Throwable) { failure.set(error) }
+                        finally { latch.countDown() }
                     }
-                }
-                if (position != length) error("Неполный аудиокеш")
-                if (!temp.renameTo(target)) error("Не удалось сохранить аудио")
-                Log.i(TAG, "Offline audio copied directly from cache: bytes=$position")
-                return true
-            } finally { temp.delete() }
+                    override fun onPrepareError(helper: androidx.media3.exoplayer.offline.DownloadHelper, e: java.io.IOException) {
+                        failure.set(e)
+                        latch.countDown()
+                    }
+                })
+            } catch (error: Throwable) { failure.set(error); latch.countDown() }
         }
-        if (url.isNullOrBlank()) return false
-        val factory = offlineSourceFactory ?: return false
-        val source = factory.createDataSource()
-        publishCacheProgress(trackId, 0f, true)
-        val temp = java.io.File(target.parentFile, target.name + ".part")
-        val spec = DataSpec.Builder()
-            .setUri(android.net.Uri.parse(url))
-            .setKey(trackId).setPosition(0).setLength(C.LENGTH_UNSET.toLong()).build()
         try {
-            val expected = source.open(spec)
-            var copied = 0L
-            val deadline = android.os.SystemClock.elapsedRealtime() + 180_000L
-            temp.outputStream().use { output ->
-                val buffer = ByteArray(128 * 1024)
-                while (true) {
-                    if (Thread.currentThread().isInterrupted || android.os.SystemClock.elapsedRealtime() > deadline)
-                        throw java.io.InterruptedIOException("Время загрузки истекло")
-                    val count = source.read(buffer, 0, buffer.size)
-                    if (count == C.RESULT_END_OF_INPUT) break
-                    if (count > 0) {
-                        output.write(buffer, 0, count); copied += count
-                        if (expected > 0) publishCacheProgress(trackId, (copied.toFloat() / expected).coerceAtMost(0.99f), true)
-                    }
-                }
-            }
-            if (copied <= 0 || (expected > 0 && copied != expected) || (complete && copied != length))
-                error("Неполная загрузка аудио")
-            if (!temp.renameTo(target)) error("Не удалось сохранить аудио")
-            publishCacheProgress(trackId, 1f, false)
-            Log.i(TAG, "Offline audio saved: bytes=$copied, cacheOnly=$complete")
-            return true
-        } catch (error: Exception) {
-            publishCacheProgress(trackId, 0f, false)
-            throw error
-        } finally {
-            runCatching { source.close() }
-            temp.delete()
-        }
+            if (!latch.await(45, java.util.concurrent.TimeUnit.SECONDS)) error("Не удалось подготовить аудиодорожки")
+            failure.get()?.let { throw it }
+            return result.get() ?: error("Нет аудиодорожек")
+        } finally { handler.post { helperRef.get()?.release() } }
     }
 
     private fun publishCacheProgress(trackId: String, progress: Float, active: Boolean) {
@@ -294,20 +248,6 @@ class MusicPlaybackService : MediaSessionService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_CLEAR_TRACK_CACHE) {
-            val trackId = intent.getStringExtra(EXTRA_TRACK_ID).orEmpty()
-            if (trackId.isNotBlank()) {
-                completedLengths.remove(trackId)
-                runCatching { activePreloads.remove(trackId)?.cancel() }
-                    .onFailure { Log.w(TAG, "Unable to cancel preload for " + trackId, it) }
-                preloadExecutor.execute {
-                    runCatching { cache?.removeResource(trackId) }
-                        .onSuccess { Log.i(TAG, "Removed cached audio for track " + trackId) }
-                        .onFailure { Log.w(TAG, "Unable to remove cached audio for " + trackId, it) }
-                    publishCacheProgress(trackId, 0f, false)
-                }
-            }
-        }
         return super.onStartCommand(intent, flags, startId)
     }
 
@@ -318,8 +258,8 @@ class MusicPlaybackService : MediaSessionService() {
         offlineSourceFactory = null
         mediaSession?.release()
         mediaSession = null
-        activePreloads.values.forEach { runCatching { it.cancel() } }
-        activePreloads.clear()
+        activeDownloads.values.forEach { runCatching { it.cancel() } }
+        activeDownloads.clear()
         player?.release()
         player = null
         cache?.release()
@@ -332,14 +272,21 @@ class MusicPlaybackService : MediaSessionService() {
     companion object {
         @Volatile private var runningService: MusicPlaybackService? = null
 
-        fun isPreloading(trackId: String): Boolean = runningService?.activePreloads?.containsKey(trackId) == true
-        fun isFullyCached(trackId: String): Boolean = (runningService?.completeCacheLength(trackId) ?: -1L) > 0
-        fun knownPreloadUrl(trackId: String): String? = runningService?.preloadUrls?.get(trackId)
-        fun downloadProgress(trackId: String): Float = runningService?.preloadProgress?.get(trackId) ?: 0f
-
-        /** Called on an IO thread; null URL means cache-only, without network access. */
-        fun saveOfflineAudio(trackId: String, url: String?, target: java.io.File): Boolean =
-            runningService?.exportCachedAudio(trackId, url, target) ?: false
+        fun savedMediaItem(id: String): androidx.media3.common.MediaItem? = runningService?.storedItem(id)
+        fun activeMediaItem(id: String): androidx.media3.common.MediaItem? = runningService?.currentSources?.get(id)
+        fun downloadProgress(id: String): Float = runningService?.preloadProgress?.get(id) ?: 0f
+        fun downloadAudio(item: androidx.media3.common.MediaItem): Boolean = runningService?.downloadItem(item) ?: false
+        fun deleteOfflineAudio(id: String) {
+            val service = runningService ?: error("Плеер ещё подключается")
+            val lock = service.transferLock(id)
+            lock.lockInterruptibly()
+            try {
+                val item = service.storedItem(id) ?: return
+                service.makeDownloader(item).remove()
+                service.savedSources.edit().remove(id).commit()
+                service.publishCacheProgress(id, 0f, false)
+            } finally { lock.unlock() }
+        }
 
         const val ACTION_CACHE_PROGRESS = "com.watrooshkadev.musichub.CACHE_PROGRESS"
         const val ACTION_CLEAR_TRACK_CACHE = "com.watrooshkadev.musichub.CLEAR_TRACK_CACHE"
@@ -351,7 +298,7 @@ class MusicPlaybackService : MediaSessionService() {
         val cronetExecutor = Executors.newFixedThreadPool(4) { runnable ->
             Thread(runnable, "MusicHub-Cronet").apply { isDaemon = true }
         }
-        val preloadExecutor = Executors.newFixedThreadPool(2) { runnable ->
+        val downloadExecutor = Executors.newFixedThreadPool(4) { runnable ->
             Thread(runnable, "MusicHub-FullTrackPreload").apply { isDaemon = true }
         }
     }
