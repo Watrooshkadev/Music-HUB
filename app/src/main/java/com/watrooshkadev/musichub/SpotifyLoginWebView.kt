@@ -137,6 +137,29 @@ internal fun SpotifyLoginWebView(
 
                     override fun onPageFinished(view: WebView, url: String?) {
                         Log.d("SpotifyWebView", "Page finished: $url, title=${view.title}")
+                        view.evaluateJavascript(
+                            """
+                            (function(){
+                              const selectors=['main','#__next','form','input','button','[role=main]'];
+                              const nodes=selectors.flatMap(s=>Array.from(document.querySelectorAll(s)).slice(0,4));
+                              const describe=el=>{
+                                const r=el.getBoundingClientRect(),cs=getComputedStyle(el);
+                                return {tag:el.tagName,id:el.id,cls:String(el.className||'').slice(0,100),
+                                  rect:[Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)],
+                                  display:cs.display,visibility:cs.visibility,opacity:cs.opacity,
+                                  position:cs.position,overflow:cs.overflow,scrollHeight:el.scrollHeight};
+                              };
+                              return JSON.stringify({
+                                viewport:[innerWidth,innerHeight],document:[document.documentElement.scrollWidth,document.documentElement.scrollHeight],
+                                body:document.body&&describe(document.body),
+                                chain:(()=>{let a=document.querySelector('main'),out=[];while(a&&out.length<6){out.push(describe(a));a=a.parentElement;}return out;})(),
+                                elements:nodes.map(describe)
+                              });
+                            })()
+                            """.trimIndent()
+                        ) { result ->
+                            Log.d("SpotifyWebView", "Spotify DOM diagnostics: $result")
+                        }
                         // Keep Spotify's own responsive page layout untouched.
                         // The WebView itself is sized by the full-screen dialog container.
                         capture()
