@@ -29,6 +29,7 @@ kotlin { jvmToolchain(17) }
 dependencies {
     implementation(project(":core:player"))
     implementation(project(":integrations:youtube"))
+    implementation(project(":integrations:spotify"))
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
