@@ -148,19 +148,22 @@ internal fun SpotifyLoginWebView(
                               const next=document.getElementById('__next');
                               [root,body,next].forEach(el=>{
                                 if(!el)return;
-                                el.style.setProperty('height','auto','important');
-                                el.style.setProperty('min-height','100vh','important');
-                                el.style.setProperty('overflow','visible','important');
+                                el.style.setProperty('width','100%','important');
+                                el.style.setProperty('height','100%','important');
+                                el.style.setProperty('min-height','100%','important');
+                                el.style.setProperty('max-height','100%','important');
+                                el.style.setProperty('box-sizing','border-box','important');
                               });
                               const main=document.querySelector('main');
                               if(main){
                                 main.style.setProperty('position','relative','important');
                                 main.style.setProperty('inset','auto','important');
-                                main.style.setProperty('height','auto','important');
-                                main.style.setProperty('min-height','100vh','important');
-                                main.style.setProperty('max-height','none','important');
                                 main.style.setProperty('width','100%','important');
-                                main.style.setProperty('overflow','visible','important');
+                                main.style.setProperty('height','100vh','important');
+                                main.style.setProperty('min-height','100vh','important');
+                                main.style.setProperty('max-height','100vh','important');
+                                main.style.setProperty('overflow-y','auto','important');
+                                main.style.setProperty('overflow-x','hidden','important');
                                 main.style.setProperty('box-sizing','border-box','important');
                               }
                               return JSON.stringify({
