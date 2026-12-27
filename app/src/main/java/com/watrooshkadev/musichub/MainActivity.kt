@@ -409,6 +409,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
         } finally { localAudioLoading = false }
     }
     var offlineTracks by remember { mutableStateOf(readOfflineTracks(context)) }
+    var offlinePlaybackError by remember { mutableStateOf<String?>(null) }
     val downloadingTracks = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
     val offlineProgress = remember { androidx.compose.runtime.mutableStateMapOf<String, Float>() }
     var favoriteTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
@@ -1134,7 +1135,15 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                 if (failedId != null && (failedId.startsWith("local:") || offlineTracks.any { it.id == failedId })) {
                     status = "Не удалось воспроизвести сохранённый трек: ${error.errorCodeName}"
                     Log.e("MusicHubOffline", "Offline playback failed: track=$failedId code=${error.errorCodeName}", error)
-                    Toast.makeText(context, status, Toast.LENGTH_LONG).show()
+                    val causes = generateSequence<Throwable>(error) { it.cause }.take(8).toList()
+                    offlinePlaybackError = buildString {
+                        append(error.errorCodeName)
+                        causes.forEach { cause ->
+                            append("\n\n")
+                            append(cause.javaClass.simpleName)
+                            cause.message?.let { append(": "); append(it) }
+                        }
+                    }
                     return
                 }
                 val fallback = fallbackMediaItems.firstOrNull()
@@ -1399,6 +1408,21 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
     }
     BackHandler(showQueueDialog) { showQueueDialog = false }
     BackHandler(showFullPlayer && !showQueueDialog) { showFullPlayer = false }
+
+    offlinePlaybackError?.let { details ->
+        AlertDialog(
+            onDismissRequest = { offlinePlaybackError = null },
+            title = { Text("Ошибка офлайн-воспроизведения") },
+            text = { Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) { Text(details) } },
+            confirmButton = { TextButton(onClick = { offlinePlaybackError = null }) { Text("Закрыть") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Music HUB", details))
+                }) { Text("Копировать") }
+            }
+        )
+    }
 
     val navItems = remember {
         listOf(
