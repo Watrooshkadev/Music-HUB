@@ -20,3 +20,19 @@ Music HUB uses the Media3 Cronet data source with the Chromium network stack pro
 - Media3 adapter: `androidx.media3:media3-datasource-cronet:1.11.1`
 - If a Cronet provider is unavailable, playback falls back to Android's `DefaultHttpDataSource`.
 - Cronet project: https://chromium.googlesource.com/chromium/src/+/main/components/cronet/
+
+## Spotify integration adapted from Vivi Music
+
+The Spotify integration client and track-matching implementation under
+`integrations/spotify/` are copied from and adapted from:
+
+- Project: [vivizzz007/vivi-music](https://github.com/vivizzz007/vivi-music)
+- Copyright: Vivi Music contributors, 2026
+- License: GNU General Public License v3.0 (GPL-3.0)
+
+The adapted files retain their original attribution headers. Changes made for
+Music HUB include module/package integration and app-specific session handling
+and UI. The full GPL-3.0 license is provided in the repository's `LICENSE` file.
+
+Spotify is a trademark of Spotify AB. Music HUB is not affiliated with or
+endorsed by Spotify.
