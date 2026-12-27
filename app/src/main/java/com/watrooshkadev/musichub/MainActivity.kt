@@ -631,14 +631,40 @@ private fun MusicHubApp() {
     fun playSpotifyCollectionTrack(track: SpotifyTrack, collection: List<SpotifyTrack>) {
         if (resolvingTrackId != null) return
         val selectedIndex = collection.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-        val orderedTracks = collection.drop(selectedIndex) + collection.take(selectedIndex)
         scope.launch {
-            status = "Ищем трек в YouTube Music…"
+            status = "Открываем композицию…"
             try {
-                val firstMatch = findSpotifyYouTubeTrack(track)
+                // Reuse the already resolved playlist queue. Selecting another row must only
+                // move playback to that item, not restart Spotify/YouTube matching.
+                val cachedMatches = collection.mapNotNull { spotifyTrack ->
+                    SpotifyConnectionManager.getCachedYouTubeTrack(context, spotifyTrack.id)
+                }
+                val cachedIds = cachedMatches.mapTo(mutableSetOf()) { it.id }
+                val currentQueueIds = playbackQueue.mapTo(mutableSetOf()) { it.id }
+                val selectedCached = SpotifyConnectionManager.getCachedYouTubeTrack(context, track.id)
+
+                if (selectedCached != null && selectedCached.id in currentQueueIds &&
+                    currentQueueIds.all { it in cachedIds }
+                ) {
+                    val queuePosition = playbackQueue.indexOfFirst { it.id == selectedCached.id }
+                    if (queuePosition >= 0) {
+                        startTrack(selectedCached, playbackQueue, queuePosition)
+                        return@launch
+                    }
+                }
+
+                if (cachedMatches.size == collection.size && selectedCached != null) {
+                    val queuePosition = cachedMatches.indexOfFirst { it.id == selectedCached.id }
+                    startTrack(selectedCached, cachedMatches, queuePosition.coerceAtLeast(0))
+                    return@launch
+                }
+
+                val orderedTracks = collection.drop(selectedIndex) + collection.take(selectedIndex)
+                val firstMatch = selectedCached ?: findSpotifyYouTubeTrack(track)
                     ?: throw IllegalStateException("Не удалось найти трек в YouTube Music.")
-                // Resolve and start only the selected track. The rest of the collection is
-                // matched in the background while playback is already running.
+
+                // Start the selected song immediately; resolve only uncached collection items
+                // in the background. Existing YouTube IDs and thumbnail URLs are reused.
                 startTrack(firstMatch, listOf(firstMatch), 0)
                 var waitCount = 0
                 while (playbackQueue.firstOrNull()?.id != firstMatch.id && waitCount++ < 300) {
@@ -647,6 +673,7 @@ private fun MusicHubApp() {
                 if (playbackQueue.firstOrNull()?.id != firstMatch.id) {
                     throw IllegalStateException("Не удалось запустить выбранный трек.")
                 }
+
                 for (spotifyTrack in orderedTracks.drop(1)) {
                     val match = findSpotifyYouTubeTrack(spotifyTrack) ?: continue
                     if (playbackQueue.any { it.id == match.id }) continue
