@@ -3527,6 +3527,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
             title = { Text("Подключить Яндекс Музыку") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Перед подключением Яндекс Музыки отключите VPN, если он включён.", style = MaterialTheme.typography.bodySmall)
                     val code = yandexCode
                     if (yandexLoginError != null) {
                         Text(yandexLoginError.orEmpty(), color = MaterialTheme.colorScheme.error)
@@ -4225,6 +4226,8 @@ private fun SettingsContent(
                                 TextButton(onClick = onDisconnectYandex, enabled = !yandexLoading) { Text("Отключить", color = MaterialTheme.colorScheme.error) }
                             }
                         } else TextButton(onClick = onConnectYandex) { Text("Подключить Яндекс Музыку", color = accent) }
+                        Text("Для подключения аккаунта и обновления библиотеки отключите VPN, если он включён. После подключения для прослушивания можно снова включить VPN.",
+                            color = ink.copy(alpha = 0.72f), style = MaterialTheme.typography.bodySmall)
                         yandexError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     }
                 }
@@ -4292,6 +4295,9 @@ private fun SettingsContent(
                                 color = accent,
                                 style = MaterialTheme.typography.labelMedium)
                         }
+                        Text("Перед проверкой и скачиванием обновлений отключите VPN, если он включён.",
+                            style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.72f),
+                            modifier = Modifier.padding(top = 8.dp))
                         Text(updateStatus, style = MaterialTheme.typography.bodySmall,
                             color = ink.copy(alpha = 0.66f), modifier = Modifier.padding(top = 6.dp))
                         TextButton(onClick = onCheckUpdates, enabled = !updateChecking && !updateDownloading,
