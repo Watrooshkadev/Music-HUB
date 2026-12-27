@@ -274,6 +274,7 @@ private fun MusicHubApp() {
     var spotifyAlbums by remember { mutableStateOf(emptyList<SpotifyAlbum>()) }
     var spotifySavedTracks by remember { mutableStateOf(emptyList<SpotifyTrack>()) }
     var selectedSpotifyAlbum by remember { mutableStateOf<SpotifyAlbum?>(null) }
+    var selectedSpotifySavedTracks by remember { mutableStateOf(false) }
     var spotifyAlbumTracks by remember { mutableStateOf(emptyList<SpotifyTrack>()) }
     var spotifyAlbumLoading by remember { mutableStateOf(false) }
     var spotifyLikedSongsCount by remember { mutableStateOf(0) }
@@ -2029,7 +2030,7 @@ private fun MusicHubApp() {
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
                     ) {
-                        if (selectedTab == 1 && selectedLibraryPlaylist == null && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null) {
+                        if (selectedTab == 1 && selectedLibraryPlaylist == null && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && !selectedSpotifySavedTracks) {
                             item(key = "youtube_library_header", span = { GridItemSpan(maxLineSpan) }) {
                                 Text("YOUTUBE MUSIC", color = Color.White, fontWeight = FontWeight.Bold,
                                     style = MaterialTheme.typography.titleMedium,
@@ -2143,6 +2144,39 @@ private fun MusicHubApp() {
                                 Text("ПЛЕЙЛИСТЫ", color = Color.White.copy(alpha = 0.78f), fontWeight = FontWeight.SemiBold,
                                     style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
                             }
+                            if (spotifySavedTracks.isNotEmpty()) {
+                                item(key = "spotify_saved_tracks_folder") {
+                                    GlassCard(
+                                        modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
+                                        shape = RoundedCornerShape(20.dp),
+                                        backgroundColor = Color(0x1FFFFFFF),
+                                        borderColor = Color(0x26FFFFFF),
+                                        onClick = {
+                                            selectedSpotifyPlaylist = null
+                                            selectedSpotifyAlbum = null
+                                            selectedSpotifySavedTracks = true
+                                        }
+                                    ) {
+                                        Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
+                                                AsyncImage(
+                                                    model = spotifySavedTracks.firstOrNull()?.album?.images
+                                                        ?.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                                )
+                                            }
+                                            Text("Сохранённые треки", maxLines = 1, color = Color.White,
+                                                fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall,
+                                                modifier = Modifier.padding(top = 10.dp), overflow = TextOverflow.Ellipsis)
+                                            Text("${spotifySavedTracks.size} треков", maxLines = 1,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color.White.copy(alpha = 0.72f))
+                                        }
+                                    }
+                                }
+                            }
                             items(spotifyPlaylists.distinctBy { it.id }, key = { "spotify_playlist_${it.id}" }) { playlist ->
                                 GlassCard(modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
                                     shape = RoundedCornerShape(20.dp), backgroundColor = Color(0x1FFFFFFF),
@@ -2177,7 +2211,7 @@ private fun MusicHubApp() {
                                 }
                             }
                         }
-                        if (selectedTab == 1 && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && spotifyAlbums.isNotEmpty()) {
+                        if (selectedTab == 1 && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && !selectedSpotifySavedTracks && spotifyAlbums.isNotEmpty()) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 Text("АЛЬБОМЫ SPOTIFY", color = Color.White,
                                     fontWeight = FontWeight.Bold,
@@ -2275,8 +2309,44 @@ private fun MusicHubApp() {
                                 }
                             }
                         }
-                        if (selectedTab == 1 && selectedLibraryPlaylist == null && (spotifyAccountName.isNotBlank() || selectedSpotifyAlbum != null || selectedSpotifyPlaylist != null || spotifySavedTracks.isNotEmpty())) {
-                            if (selectedSpotifyPlaylist != null) {
+                        if (selectedTab == 1 && selectedLibraryPlaylist == null && (spotifyAccountName.isNotBlank() || selectedSpotifyAlbum != null || selectedSpotifyPlaylist != null || selectedSpotifySavedTracks || spotifySavedTracks.isNotEmpty())) {
+                            if (selectedSpotifySavedTracks) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Сохранённые треки", color = Color.White, fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                        TextButton(onClick = { selectedSpotifySavedTracks = false }) {
+                                            Text("Закрыть", color = Color.White)
+                                        }
+                                    }
+                                }
+                                items(spotifySavedTracks, key = { "spotify_saved_track_detail_${it.id}" },
+                                    span = { GridItemSpan(maxLineSpan) }) { track ->
+                                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0x22FFFFFF))
+                                        .clickable { playSpotifyTrack(track) }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        AsyncImage(
+                                            model = track.album?.images?.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                        )
+                                        Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                                            Text(track.name, color = Color.White, fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(track.artists.joinToString(", ") { it.name },
+                                                color = Color.White.copy(alpha = 0.68f),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Найти на YouTube Music",
+                                            tint = com.watrooshkadev.musichub.ui.theme.HubAccent)
+                                    }
+                                }
+                            } else if (selectedSpotifyPlaylist != null) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
                                     Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Text(selectedSpotifyPlaylist?.name.orEmpty(), color = Color.White, fontWeight = FontWeight.Bold,
@@ -2346,7 +2416,7 @@ private fun MusicHubApp() {
                                     }
                                 }
                             }
-                            if (selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && spotifySavedTracks.isNotEmpty()) {
+                            if (false) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
                                     Text("СОХРАНЁННЫЕ ТРЕКИ SPOTIFY",
                                         color = Color.White, fontWeight = FontWeight.Bold,
