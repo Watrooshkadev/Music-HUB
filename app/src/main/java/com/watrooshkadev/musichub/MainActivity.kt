@@ -170,13 +170,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class HubAppearance(val label: String) {
-    GLASS("Glass — Стеклянная"), OBSIDIAN("Obsidian — Тёмная"), PEARL("Pearl — Светлая")
+    GLASS("Glass — Стеклянная"), OBSIDIAN("Obsidian — Тёмная"), PEARL("Pearl — Светлая"), CHAMELEON("Chameleon — Динамическая")
 }
 private val LocalHubAppearance = androidx.compose.runtime.compositionLocalOf { HubAppearance.GLASS }
 @androidx.compose.runtime.Composable
 private fun appearanceInk() = if (LocalHubAppearance.current == HubAppearance.PEARL) Color(0xFF151515) else Color.White
 @androidx.compose.runtime.Composable
-private fun appearanceAccent() = if (LocalHubAppearance.current == HubAppearance.GLASS) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0xFFE50914)
+private fun appearanceAccent() = if (LocalHubAppearance.current == HubAppearance.GLASS) com.watrooshkadev.musichub.ui.theme.HubAccent else MaterialTheme.colorScheme.primary
 private data class PlaybackSnapshot(val queue: List<YouTubeTrack>, val queueIndex: Int, val positionMs: Long, val playWhenReady: Boolean)
 
 private fun loadPlaybackSnapshot(prefs: android.content.SharedPreferences): PlaybackSnapshot? = runCatching {
@@ -226,6 +226,8 @@ class MainActivity : ComponentActivity() {
             val prefs = remember { getSharedPreferences("music_hub_settings", 0) }
             var appearance by remember { mutableStateOf(HubAppearance.entries.firstOrNull { it.name == prefs.getString("appearance", "GLASS") } ?: HubAppearance.GLASS) }
             val light = appearance == HubAppearance.PEARL
+            var artworkColor by remember { mutableStateOf(Color(0xFF76B7B2)) }
+            val dynamicAccent = artworkColor
             androidx.compose.runtime.SideEffect {
                 WindowCompat.getInsetsController(window, window.decorView).apply {
                     isAppearanceLightStatusBars = light
@@ -234,7 +236,7 @@ class MainActivity : ComponentActivity() {
             }
             MusicHubTheme {
                 val original = MaterialTheme.colorScheme
-                val palette = if (appearance == HubAppearance.GLASS) original else if (light)
+                val palette = if (appearance == HubAppearance.GLASS) original else if (appearance == HubAppearance.CHAMELEON) androidx.compose.material3.darkColorScheme(primary = dynamicAccent, onPrimary = Color.Black, secondary = dynamicAccent, background = androidx.compose.ui.graphics.lerp(Color(0xFF09090D), dynamicAccent, 0.13f), surface = androidx.compose.ui.graphics.lerp(Color(0xFF141418), dynamicAccent, 0.18f), onSurface = Color.White, surfaceVariant = androidx.compose.ui.graphics.lerp(Color(0xFF222222), dynamicAccent, 0.22f), onSurfaceVariant = Color(0xFFDDDDDD)) else if (light)
                     androidx.compose.material3.lightColorScheme(primary = Color(0xFFE50914), onPrimary = Color.White, background = Color(0xFFFAFAFA), surface = Color.White, onSurface = Color(0xFF151515), surfaceVariant = Color(0xFFF2EEEE), onSurfaceVariant = Color(0xFF555555), secondary = Color(0xFFE50914))
                 else androidx.compose.material3.darkColorScheme(primary = Color(0xFFE50914), onPrimary = Color.White, background = Color.Black, surface = Color(0xFF111111), onSurface = Color.White, surfaceVariant = Color(0xFF222222), onSurfaceVariant = Color(0xFFBBBBBB), secondary = Color(0xFFE50914))
                 androidx.compose.runtime.CompositionLocalProvider(LocalHubAppearance provides appearance) {
@@ -242,7 +244,7 @@ class MainActivity : ComponentActivity() {
                         Box(Modifier.fillMaxSize()) {
                             if (appearance == HubAppearance.GLASS) AmbientMusicBackground()
                             else Box(Modifier.fillMaxSize().background(palette.background))
-                            MusicHubApp(appearance) { next ->
+                            MusicHubApp(appearance, onArtworkColor = { artworkColor = it }) { next ->
                                 appearance = next
                                 prefs.edit().putString("appearance", next.name).apply()
                             }
@@ -256,7 +258,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @androidx.compose.runtime.Composable
-private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppearance) -> Unit) {
+private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Unit, onAppearanceChange: (HubAppearance) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val libraryDisplayPrefs = remember(context) { context.getSharedPreferences("music_hub_settings", 0) }
@@ -340,6 +342,25 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
     var currentTitle by remember { mutableStateOf("") }
     var currentArtist by remember { mutableStateOf("") }
     var currentArtwork by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(currentArtwork, appearance) {
+        if (appearance != HubAppearance.CHAMELEON) return@LaunchedEffect
+        val artwork = currentArtwork
+        val extracted = if (artwork.isNullOrBlank()) null else runCatching {
+            val request = coil.request.ImageRequest.Builder(context).data(artwork).size(64).allowHardware(false).build()
+            val drawable = (context.imageLoader.execute(request) as? coil.request.SuccessResult)?.drawable
+            val bitmap = (drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return@runCatching null
+            val hsv = FloatArray(3)
+            var best = -1f
+            var hue = 180f
+            for (y in 0 until bitmap.height step 3) for (x in 0 until bitmap.width step 3) {
+                android.graphics.Color.colorToHSV(bitmap.getPixel(x, y), hsv)
+                val score = hsv[1] * hsv[2]
+                if (score > best) { best = score; hue = hsv[0] }
+            }
+            Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.48f, 0.92f)))
+        }.getOrNull()
+        onArtworkColor(extracted ?: Color(0xFF76B7B2))
+    }
     var currentVideoUrl by remember { mutableStateOf<String?>(null) }
     var videoEnabled by remember { mutableStateOf(true) }
     var videoUnavailable by remember(currentVideoUrl) { mutableStateOf(false) }
