@@ -223,6 +223,11 @@ private fun MusicHubApp() {
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var popularTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
+    var musicCategories by remember { mutableStateOf(emptyList<com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicCategory>()) }
+    var selectedMusicCategory by remember { mutableStateOf<com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicCategory?>(null) }
+    var categoryPlaylists by remember { mutableStateOf(emptyList<com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicCategoryPlaylist>()) }
+    var categoryTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
+    var categoryLoading by remember { mutableStateOf(false) }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     var suppressedSuggestionQuery by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf(0) }
@@ -925,7 +930,7 @@ private fun MusicHubApp() {
             val displayedTracks = when (selectedTab) {
                 1 -> libraryPlaylistTracks
                 2 -> favoriteTracks
-                else -> if (query.trim().length >= 2) results else popularTracks
+                else -> if (query.trim().length >= 2) results else categoryTracks.ifEmpty { popularTracks }
             }
             val tabEnter = remember { Animatable(1f) }
             LaunchedEffect(selectedTab) {
