@@ -230,6 +230,7 @@ private fun MusicHubApp() {
     var selectedMusicCategory by remember { mutableStateOf<com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicCategory?>(null) }
     var categoryPlaylists by remember { mutableStateOf(emptyList<com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicCategoryPlaylist>()) }
     var categoryTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
+    var categoryFolderStack by remember { mutableStateOf(emptyList<com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicCategoryPlaylist>()) }
     var categoryLoading by remember { mutableStateOf(false) }
     var showAllMusicCategories by remember { mutableStateOf(false) }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
@@ -298,6 +299,22 @@ private fun MusicHubApp() {
     BackHandler(enabled = selectedTab == 0 && (showAllMusicCategories || selectedMusicCategory != null)) {
         if (showAllMusicCategories) {
             showAllMusicCategories = false
+        } else if (categoryFolderStack.isNotEmpty()) {
+            val parentStack = categoryFolderStack.dropLast(1)
+            categoryFolderStack = parentStack
+            categoryTracks = emptyList()
+            categoryLoading = true
+            scope.launch {
+                val parent = parentStack.lastOrNull()
+                runCatching {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        if (parent == null) selectedMusicCategory?.let { repository.getCategoryPlaylists(it) }.orEmpty()
+                        else repository.getCategoryPlaylists(parent.browseId, parent.params)
+                    }
+                }.onSuccess { categoryPlaylists = it }
+                 .onFailure { Log.w("MusicHubCategories", "Failed to return to parent folder", it) }
+                categoryLoading = false
+            }
         } else {
             selectedMusicCategory = null
             categoryPlaylists = emptyList()
@@ -1193,14 +1210,9 @@ private fun MusicHubApp() {
                             }
                             selectedMusicCategory?.let { category ->
                                 Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(category.title, color = Color.White, fontWeight = FontWeight.Bold,
-                                        style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                                    TextButton(onClick = {
-                                        selectedMusicCategory = null
-                                        categoryPlaylists = emptyList()
-                                        categoryTracks = emptyList()
-                                        showAllMusicCategories = true
-                                    }) { Text("Все категории", color = com.watrooshkadev.musichub.ui.theme.HubAccent) }
+                                    Text(categoryFolderStack.lastOrNull()?.title ?: category.title,
+                                        color = Color.White, fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.titleSmall)
                                 }
                                 if (categoryLoading) {
                                     CircularProgressIndicator(Modifier.size(20.dp).padding(top = 4.dp),
@@ -1220,16 +1232,32 @@ private fun MusicHubApp() {
                                                     .clickable {
                                                         categoryLoading = true
                                                         scope.launch {
-                                                            runCatching {
-                                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                    repository.getPublicPlaylistTracks(playlist.browseId)
+                                                            if (playlist.isFolder) {
+                                                                runCatching {
+                                                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                                        repository.getCategoryPlaylists(playlist.browseId, playlist.params)
+                                                                    }
+                                                                }.onSuccess { contents ->
+                                                                    categoryFolderStack = categoryFolderStack + playlist
+                                                                    categoryPlaylists = contents
+                                                                    categoryTracks = emptyList()
+                                                                    status = playlist.title
+                                                                }.onFailure {
+                                                                    Log.w("MusicHubCategories", "Failed to open folder", it)
+                                                                    status = "Не удалось открыть папку"
                                                                 }
-                                                            }.onSuccess { tracks ->
-                                                                categoryTracks = tracks
-                                                                status = if (tracks.isEmpty()) "В этой подборке не удалось получить треки" else playlist.title
-                                                            }.onFailure {
-                                                                Log.w("MusicHubCategories", "Failed to load playlist tracks", it)
-                                                                status = "Не удалось загрузить подборку"
+                                                            } else {
+                                                                runCatching {
+                                                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                                        repository.getPublicPlaylistTracks(playlist.browseId)
+                                                                    }
+                                                                }.onSuccess { tracks ->
+                                                                    categoryTracks = tracks
+                                                                    status = if (tracks.isEmpty()) "В этой подборке не удалось получить треки" else playlist.title
+                                                                }.onFailure {
+                                                                    Log.w("MusicHubCategories", "Failed to load playlist tracks", it)
+                                                                    status = "Не удалось загрузить подборку"
+                                                                }
                                                             }
                                                             categoryLoading = false
                                                         }
