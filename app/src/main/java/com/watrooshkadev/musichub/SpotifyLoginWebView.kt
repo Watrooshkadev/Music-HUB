@@ -8,6 +8,7 @@ package com.watrooshkadev.musichub
 import android.annotation.SuppressLint
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,9 +23,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 
 private const val SPOTIFY_LOGIN_URL =
     "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F"
-
-private const val SPOTIFY_LOGIN_USER_AGENT =
-    "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Mobile Safari/537.36"
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -49,14 +47,18 @@ internal fun SpotifyLoginWebView(
         factory = { context ->
             val cookies = CookieManager.getInstance()
             cookies.setAcceptCookie(true)
-            cookies.removeAllCookies(null)
-            cookies.flush()
 
             WebView(context).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
-                settings.userAgentString = SPOTIFY_LOGIN_USER_AGENT
+                // Keep the installed WebView's current Chromium version, but remove
+                // the embedded-WebView marker that some login pages reject.
+                settings.userAgentString = settings.userAgentString
+                    .replace("; wv", "")
+                    .replace("Version/4.0 ", "")
+                settings.javaScriptCanOpenWindowsAutomatically = true
                 cookies.setAcceptThirdPartyCookies(this, true)
+                webChromeClient = WebChromeClient()
 
                 webViewClient = object : WebViewClient() {
                     private fun capture() {
