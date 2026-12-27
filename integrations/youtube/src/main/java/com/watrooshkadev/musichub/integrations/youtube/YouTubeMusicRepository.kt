@@ -18,7 +18,8 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 data class ResolvedAudioStream(
     val url: String,
     val manifestMimeType: String? = null,
-    val fallbackUrl: String? = null
+    val fallbackUrl: String? = null,
+    val videoUrl: String? = null
 )
 
 class YouTubeMusicRepository {
@@ -91,6 +92,16 @@ class YouTubeMusicRepository {
         val extractionMs = SystemClock.elapsedRealtime() - startedAt
 
         val playableStreams = extractor.audioStreams.filter { it.isUrl && it.content.isNotBlank() }
+        // NewPipe's videoStreams contain both picture and sound; videoOnlyStreams do not.
+        // Prefer a muxed stream up to 720p to keep clip playback reasonably network-friendly.
+        val muxedVideoStreams = runCatching { extractor.videoStreams }
+            .getOrDefault(emptyList())
+            .filter { it.isUrl && !it.isVideoOnly && it.content.isNotBlank() }
+        val preferredVideoStream = muxedVideoStreams
+            .filter { it.height in 1..720 }
+            .maxByOrNull { it.height }
+            ?: muxedVideoStreams.minByOrNull { if (it.height > 0) it.height else Int.MAX_VALUE }
+        val videoUrl = preferredVideoStream?.content?.takeIf(String::isNotBlank)
         // Always prefer the highest available audio bitrate.
         val directFallback = playableStreams
             .maxByOrNull { it.averageBitrate }
@@ -107,6 +118,7 @@ class YouTubeMusicRepository {
         Log.i(
             TAG,
             "Resolved in ${extractionMs}ms; directStreams=${playableStreams.size}; " +
+                "muxedVideoStreams=${muxedVideoStreams.size}; video=${videoUrl != null}; " +
                 "HLS=${hlsUrl != null}; DASH=${dashUrl != null}; " +
                 "methods=${playableStreams.groupingBy { it.deliveryMethod }.eachCount()}; " +
                 "fallbackBitrate=${playableStreams.firstOrNull { it.content == directFallback }?.averageBitrate ?: -1}kbps"
@@ -118,7 +130,8 @@ class YouTubeMusicRepository {
             dashUrl != null -> ResolvedAudioStream(
                 url = dashUrl,
                 manifestMimeType = "application/dash+xml",
-                fallbackUrl = directFallback
+                fallbackUrl = directFallback,
+                videoUrl = videoUrl
             )
             hlsUrl != null -> ResolvedAudioStream(
                 url = hlsUrl,
