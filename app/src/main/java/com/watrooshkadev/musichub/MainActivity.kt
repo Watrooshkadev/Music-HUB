@@ -165,6 +165,11 @@ import com.music.spotify.models.SpotifyPlaylist
 import com.watrooshkadev.musichub.ui.theme.MusicHubTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 private data class PlaybackSnapshot(val queue: List<YouTubeTrack>, val queueIndex: Int, val positionMs: Long, val playWhenReady: Boolean)
 
@@ -273,6 +278,7 @@ private fun MusicHubApp() {
     var spotifyAlbumLoading by remember { mutableStateOf(false) }
     var spotifyLikedSongsCount by remember { mutableStateOf(0) }
     var spotifyLoading by remember { mutableStateOf(false) }
+    var spotifyIndexingProgress by remember { mutableStateOf<String?>(null) }
     var spotifyError by remember { mutableStateOf<String?>(null) }
     var isSearching by remember { mutableStateOf(false) }
     var resolvingTrackId by remember { mutableStateOf<String?>(null) }
@@ -422,6 +428,7 @@ private fun MusicHubApp() {
                 spotifyAlbums = connection.albums
                 spotifySavedTracks = connection.savedTracks
                 spotifyLikedSongsCount = connection.likedSongsCount
+                scope.launch { indexSpotifyLibrary(connection) }
             }
         }.onFailure { error ->
             spotifyError = error.message ?: "Не удалось восстановить Spotify."
@@ -611,6 +618,62 @@ private fun MusicHubApp() {
         }
     }
 
+    suspend fun indexSpotifyLibrary(connection: SpotifyConnection) {
+        spotifyIndexingProgress = "Подготавливаем список треков Spotify…"
+        val allTracks = buildList {
+            addAll(connection.savedTracks)
+            connection.playlists.forEach { playlist ->
+                runCatching { SpotifyConnectionManager.loadPlaylist(context, playlist.id) }
+                    .onSuccess { addAll(it) }
+                    .onFailure { Log.w("MusicHubSpotify", "Playlist preload failed: ${playlist.id}", it) }
+            }
+            connection.albums.forEach { album -> addAll(album.tracks) }
+        }.distinctBy { it.id }
+
+        val pending = allTracks.filter { SpotifyConnectionManager.getCachedYouTubeTrack(context, it.id) == null }
+        if (pending.isEmpty()) {
+            spotifyIndexingProgress = null
+            return
+        }
+        val semaphore = Semaphore(3)
+        var completed = 0
+        pending.chunked(12).forEach { batch ->
+            coroutineScope {
+                batch.map { spotifyTrack ->
+                    async(kotlinx.coroutines.Dispatchers.IO) {
+                        semaphore.withPermit {
+                            val artist = spotifyTrack.artists.joinToString(" ") { it.name }
+                            runCatching {
+                                repository.searchSongs("${spotifyTrack.name} $artist".trim()).firstOrNull()
+                            }.onSuccess { match ->
+                                if (match != null) SpotifyConnectionManager.saveYouTubeMatch(context, spotifyTrack.id, match)
+                            }.onFailure {
+                                Log.w("MusicHubSpotify", "YouTube match failed: ${spotifyTrack.name}", it)
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+            completed += batch.size
+            spotifyIndexingProgress = "Поиск в YouTube Music: ${completed} из ${pending.size}"
+        }
+        spotifyIndexingProgress = null
+    }
+
+    suspend fun resolveSpotifyQueue(tracks: List<SpotifyTrack>): List<YouTubeTrack> = coroutineScope {
+        val semaphore = Semaphore(3)
+        tracks.map { spotifyTrack ->
+            async(kotlinx.coroutines.Dispatchers.IO) {
+                SpotifyConnectionManager.getCachedYouTubeTrack(context, spotifyTrack.id)
+                    ?: semaphore.withPermit {
+                        val artist = spotifyTrack.artists.joinToString(" ") { it.name }
+                        repository.searchSongs("${spotifyTrack.name} $artist".trim()).firstOrNull()
+                            ?.also { SpotifyConnectionManager.saveYouTubeMatch(context, spotifyTrack.id, it) }
+                    }
+            }
+        }.awaitAll().filterNotNull().distinctBy { it.id }
+    }
+
     fun playSpotifyTrack(track: SpotifyTrack) {
         if (resolvingTrackId != null) return
         val savedTracks = spotifySavedTracks.toList()
@@ -620,14 +683,7 @@ private fun MusicHubApp() {
             status = "Подготавливаем очередь сохранённых треков Spotify…"
             try {
                 val orderedTracks = savedTracks.drop(selectedIndex) + savedTracks.take(selectedIndex)
-                val matchedTracks = mutableListOf<YouTubeTrack>()
-                orderedTracks.forEach { spotifyTrack ->
-                    val artist = spotifyTrack.artists.joinToString(" ") { it.name }
-                    val matches = repository.searchSongs("${spotifyTrack.name} $artist".trim())
-                    matches.firstOrNull()?.let { match ->
-                        if (matchedTracks.none { it.id == match.id }) matchedTracks += match
-                    }
-                }
+                val matchedTracks = resolveSpotifyQueue(orderedTracks)
                 if (matchedTracks.isEmpty()) {
                     throw IllegalStateException("Не удалось найти сохранённые треки Spotify на YouTube Music.")
                 }
@@ -649,14 +705,7 @@ private fun MusicHubApp() {
             status = "Подготавливаем очередь плейлиста Spotify…"
             try {
                 val orderedTracks = playlistTracks.drop(selectedIndex) + playlistTracks.take(selectedIndex)
-                val matchedTracks = mutableListOf<YouTubeTrack>()
-                orderedTracks.forEach { spotifyTrack ->
-                    val artist = spotifyTrack.artists.joinToString(" ") { it.name }
-                    val matches = repository.searchSongs("${spotifyTrack.name} $artist".trim())
-                    matches.firstOrNull()?.let { match ->
-                        if (matchedTracks.none { it.id == match.id }) matchedTracks += match
-                    }
-                }
+                val matchedTracks = resolveSpotifyQueue(orderedTracks)
                 if (matchedTracks.isEmpty()) {
                     throw IllegalStateException("Не удалось найти треки плейлиста на YouTube Music.")
                 }
@@ -677,21 +726,8 @@ private fun MusicHubApp() {
             resolvingTrackId = "spotify_album:${track.id}"
             status = "Подготавливаем очередь альбома Spotify…"
             try {
-                val matchedTracks = mutableListOf<YouTubeTrack>()
-                albumTracks.drop(selectedIndex).forEach { spotifyTrack ->
-                    val artist = spotifyTrack.artists.joinToString(" ") { it.name }
-                    val matches = repository.searchSongs("${spotifyTrack.name} $artist".trim())
-                    matches.firstOrNull()?.let { match ->
-                        if (matchedTracks.none { it.id == match.id }) matchedTracks += match
-                    }
-                }
-                albumTracks.take(selectedIndex).forEach { spotifyTrack ->
-                    val artist = spotifyTrack.artists.joinToString(" ") { it.name }
-                    val matches = repository.searchSongs("${spotifyTrack.name} $artist".trim())
-                    matches.firstOrNull()?.let { match ->
-                        if (matchedTracks.none { it.id == match.id }) matchedTracks += match
-                    }
-                }
+                val orderedTracks = albumTracks.drop(selectedIndex) + albumTracks.take(selectedIndex)
+                val matchedTracks = resolveSpotifyQueue(orderedTracks)
                 if (matchedTracks.isEmpty()) {
                     throw IllegalStateException("Не удалось найти треки альбома на YouTube Music.")
                 }
@@ -1662,6 +1698,7 @@ private fun MusicHubApp() {
                     spotifyAlbums = spotifyAlbums,
                     spotifyLikedSongsCount = spotifyLikedSongsCount,
                     spotifyLoading = spotifyLoading,
+                    spotifyIndexingProgress = spotifyIndexingProgress,
                     spotifyError = spotifyError,
                     onConnectSpotify = { showSpotifyLogin = true },
                     onRefreshSpotify = {
@@ -2540,6 +2577,7 @@ private fun MusicHubApp() {
                                 spotifyAlbums = connection.albums
                                 spotifySavedTracks = connection.savedTracks
                                 spotifyLikedSongsCount = connection.likedSongsCount
+                                indexSpotifyLibrary(connection)
                             }.onFailure { error ->
                                 spotifyError = error.message ?: "Не удалось подключить Spotify."
                                 Log.w("MusicHubSpotify", "Spotify connection failed", error)
@@ -2838,6 +2876,7 @@ private fun SettingsContent(
     spotifyAlbums: List<SpotifyAlbum>,
     spotifyLikedSongsCount: Int,
     spotifyLoading: Boolean,
+    spotifyIndexingProgress: String?,
     spotifyError: String?,
     onConnectSpotify: () -> Unit,
     onRefreshSpotify: () -> Unit,
@@ -2996,6 +3035,11 @@ private fun SettingsContent(
                                 Text(if (spotifyLoading) "Подключение…" else "Войти через Spotify",
                                     color = Color.Black, fontWeight = FontWeight.Bold)
                             }
+                        }
+                        spotifyIndexingProgress?.let {
+                            Text(it, color = Color.White.copy(alpha = 0.78f),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(top = 6.dp))
                         }
                         spotifyError?.let {
                             Text(it, color = MaterialTheme.colorScheme.error,
