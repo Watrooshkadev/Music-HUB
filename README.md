@@ -80,7 +80,7 @@ On Windows, run `gradlew.bat assembleDebug`.
 - YouTube Music guest playback is the primary listening experience; account connection is optional.
 - Third-party integrations are independent. Music HUB uses supported access models for each service, importing metadata and matching tracks where direct playback is not supported.
 - Music HUB is an independent project. It is not affiliated with YouTube, Google or Spotify.
-- Vivi Music is a technical reference only; its source code is not copied.
+- The Spotify integration includes code adapted from [Vivi Music](https://github.com/vivizzz007/vivi-music) under GPL-3.0. See [Third-party notices](THIRD_PARTY_NOTICES.md#spotify-integration-adapted-from-vivi-music) for attribution and licensing details.
 - NewPipeExtractor is licensed under GPL-3.0-or-later.
 
 ## License
