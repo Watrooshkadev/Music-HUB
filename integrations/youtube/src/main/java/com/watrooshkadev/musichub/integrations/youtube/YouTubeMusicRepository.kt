@@ -10,7 +10,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import java.io.IOException
 import java.time.Year
-import java.util.concurrent.atomic.AtomicBoolean\nimport org.json.JSONArray\nimport org.json.JSONObject\nimport okhttp3.RequestBody.Companion.toRequestBody\nimport okhttp3.MediaType.Companion.toMediaType
+import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONArray
+import org.json.JSONObject
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.MediaType.Companion.toMediaType
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
@@ -225,7 +229,11 @@ class YouTubeMusicRepository {
         }
     }
 
-    private companion object {\n        val publicClient = okhttp3.OkHttpClient.Builder().connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS).readTimeout(25, java.util.concurrent.TimeUnit.SECONDS).build()
+    private companion object {
+        val publicClient = okhttp3.OkHttpClient.Builder()
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
         const val TAG = "MusicHubExtractor"
         val initialized = AtomicBoolean(false)
         val VIDEO_ID = Regex("(?:v=|youtu\\.be/)([A-Za-z0-9_-]{11})")
