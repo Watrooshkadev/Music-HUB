@@ -270,6 +270,7 @@ private fun MusicHubApp() {
     var spotifySavedTracks by remember { mutableStateOf(emptyList<SpotifyTrack>()) }
     var selectedSpotifyAlbum by remember { mutableStateOf<SpotifyAlbum?>(null) }
     var selectedSpotifySavedTracks by remember { mutableStateOf(false) }
+    var activeSpotifyCollectionKey by remember { mutableStateOf<String?>(null) }
     var spotifyAlbumTracks by remember { mutableStateOf(emptyList<SpotifyTrack>()) }
     var spotifyAlbumLoading by remember { mutableStateOf(false) }
     var spotifyLikedSongsCount by remember { mutableStateOf(0) }
@@ -624,28 +625,20 @@ private fun MusicHubApp() {
             Log.w("MusicHubSpotify", "YouTube match failed: ${track.name}", error)
             throw error
         }
-        if (match != null) SpotifyConnectionManager.saveYouTubeMatch(context, track.id, match)
-        return match
-    }
-
-    fun playSpotifyCollectionTrack(track: SpotifyTrack, collection: List<SpotifyTrack>) {
+        if (match != null) SpotifyConnecti    fun playSpotifyCollectionTrack(track: SpotifyTrack, collection: List<SpotifyTrack>, collectionKey: String) {
         if (resolvingTrackId != null) return
         val selectedIndex = collection.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         scope.launch {
             status = "Открываем композицию…"
             try {
-                // Reuse the already resolved playlist queue. Selecting another row must only
-                // move playback to that item, not restart Spotify/YouTube matching.
-                val cachedMatches = collection.mapNotNull { spotifyTrack ->
-                    SpotifyConnectionManager.getCachedYouTubeTrack(context, spotifyTrack.id)
-                }
+                val sameCollection = activeSpotifyCollectionKey == collectionKey
+                val cachedMatches = collection.mapNotNull { SpotifyConnectionManager.getCachedYouTubeTrack(context, it.id) }
                 val cachedIds = cachedMatches.mapTo(mutableSetOf()) { it.id }
                 val currentQueueIds = playbackQueue.mapTo(mutableSetOf()) { it.id }
                 val selectedCached = SpotifyConnectionManager.getCachedYouTubeTrack(context, track.id)
 
-                if (selectedCached != null && selectedCached.id in currentQueueIds &&
-                    currentQueueIds.all { it in cachedIds }
-                ) {
+                if (sameCollection && selectedCached != null && selectedCached.id in currentQueueIds &&
+                    currentQueueIds.all { it in cachedIds }) {
                     val queuePosition = playbackQueue.indexOfFirst { it.id == selectedCached.id }
                     if (queuePosition >= 0) {
                         startTrack(selectedCached, playbackQueue, queuePosition)
@@ -654,35 +647,33 @@ private fun MusicHubApp() {
                 }
 
                 if (cachedMatches.size == collection.size && selectedCached != null) {
-                    val queuePosition = cachedMatches.indexOfFirst { it.id == selectedCached.id }
-                    startTrack(selectedCached, cachedMatches, queuePosition.coerceAtLeast(0))
+                    val orderedMatches = (collection.drop(selectedIndex) + collection.take(selectedIndex))
+                        .mapNotNull { SpotifyConnectionManager.getCachedYouTubeTrack(context, it.id) }
+                        .distinctBy { it.id }
+                    val queuePosition = orderedMatches.indexOfFirst { it.id == selectedCached.id }
+                    activeSpotifyCollectionKey = collectionKey
+                    startTrack(selectedCached, orderedMatches, queuePosition.coerceAtLeast(0))
                     return@launch
                 }
 
                 val orderedTracks = collection.drop(selectedIndex) + collection.take(selectedIndex)
                 val firstMatch = selectedCached ?: findSpotifyYouTubeTrack(track)
                     ?: throw IllegalStateException("Не удалось найти трек в YouTube Music.")
-
-                // Start the selected song immediately; resolve only uncached collection items
-                // in the background. Existing YouTube IDs and thumbnail URLs are reused.
+                activeSpotifyCollectionKey = collectionKey
                 startTrack(firstMatch, listOf(firstMatch), 0)
                 var waitCount = 0
-                while (playbackQueue.firstOrNull()?.id != firstMatch.id && waitCount++ < 300) {
-                    delay(100)
-                }
-                if (playbackQueue.firstOrNull()?.id != firstMatch.id) {
-                    throw IllegalStateException("Не удалось запустить выбранный трек.")
-                }
+                while (activeSpotifyCollectionKey == collectionKey &&
+                    playbackQueue.firstOrNull()?.id != firstMatch.id && waitCount++ < 300) delay(100)
+                if (activeSpotifyCollectionKey != collectionKey || playbackQueue.firstOrNull()?.id != firstMatch.id) return@launch
 
                 for (spotifyTrack in orderedTracks.drop(1)) {
+                    if (activeSpotifyCollectionKey != collectionKey) break
                     val match = findSpotifyYouTubeTrack(spotifyTrack) ?: continue
+                    if (activeSpotifyCollectionKey != collectionKey) break
                     if (playbackQueue.any { it.id == match.id }) continue
                     playbackQueue = playbackQueue + match
-                    savePlaybackSnapshot(
-                        playbackPrefs, playbackQueue, queueIndex,
-                        controller?.currentPosition ?: currentPosition,
-                        controller?.playWhenReady ?: isPlaying
-                    )
+                    savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex,
+                        controller?.currentPosition ?: currentPosition, controller?.playWhenReady ?: isPlaying)
                     val activeController = controller
                     if (activeController != null) {
                         val targetIndex = playbackQueue.lastIndex
@@ -691,43 +682,40 @@ private fun MusicHubApp() {
                             runCatching {
                                 val stream = repository.resolveAudioStream(match.pageUrl)
                                 stream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[match.id] = it }
-                                val metadata = MediaMetadata.Builder()
-                                    .setTitle(match.title)
-                                    .setArtist(match.artist)
-                                    .setArtworkUri(match.thumbnailUrl?.let(android.net.Uri::parse))
-                                    .build()
+                                val metadata = MediaMetadata.Builder().setTitle(match.title).setArtist(match.artist)
+                                    .setArtworkUri(match.thumbnailUrl?.let(android.net.Uri::parse)).build()
                                 fallbackItemsByTrack[match.id] = buildFallbackMediaItems(match, stream, metadata)
                                 val item = buildPrimaryMediaItem(match, stream, metadata)
-                                if (activeController.mediaItemCount <= activeController.currentMediaItemIndex + distanceFromCurrent) {
-                                    activeController.addMediaItem(item)
-                                }
-                            }.onFailure {
-                                Log.w("MusicHubSpotify", "Could not preload next track: ${match.title}", it)
-                            }
+                                if (activeSpotifyCollectionKey == collectionKey &&
+                                    activeController.mediaItemCount <= activeController.currentMediaItemIndex + distanceFromCurrent
+                                ) activeController.addMediaItem(item)
+                            }.onFailure { Log.w("MusicHubSpotify", "Could not preload next track: ${match.title}", it) }
                         }
                     }
-                    savePlaybackSnapshot(
-                        playbackPrefs, playbackQueue, queueIndex,
-                        controller?.currentPosition ?: currentPosition,
-                        controller?.playWhenReady ?: isPlaying
-                    )
+                    savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex,
+                        controller?.currentPosition ?: currentPosition, controller?.playWhenReady ?: isPlaying)
                 }
             } catch (error: Throwable) {
-                status = error.message ?: "Не удалось подготовить воспроизведение Spotify."
+                if (activeSpotifyCollectionKey == collectionKey) status = error.message ?: "Не удалось подготовить воспроизведение Spotify."
+            }
+        }
+    }
+
+"Не удалось подготовить воспроизведение Spotify."
             }
         }
     }
 
     fun playSpotifyTrack(track: SpotifyTrack) {
-        playSpotifyCollectionTrack(track, spotifySavedTracks.toList())
+        playSpotifyCollectionTrack(track, spotifySavedTracks.toList(), "saved_tracks")
     }
 
     fun playSpotifyPlaylistTrack(track: SpotifyTrack) {
-        playSpotifyCollectionTrack(track, spotifyPlaylistTracks.toList())
+        playSpotifyCollectionTrack(track, spotifyPlaylistTracks.toList(), "playlist:${selectedSpotifyPlaylist?.id.orEmpty()}")
     }
 
     fun playSpotifyAlbumTrack(track: SpotifyTrack) {
-        playSpotifyCollectionTrack(track, spotifyAlbumTracks.toList())
+        playSpotifyCollectionTrack(track, spotifyAlbumTracks.toList(), "album:${selectedSpotifyAlbum?.id.orEmpty()}")
     }
 
     LaunchedEffect(controller) {
@@ -2319,8 +2307,9 @@ private fun MusicHubApp() {
                                 }
                                 items(spotifySavedTracks, key = { "spotify_saved_track_detail_${it.id}" },
                                     span = { GridItemSpan(maxLineSpan) }) { track ->
+                                    val trackPlaying = isPlaying && currentTitle.equals(track.name, ignoreCase = true)
                                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0x22FFFFFF))
+                                        .background(if (trackPlaying) Color(0x35FF2D55) else Color(0x22FFFFFF))
                                         .clickable { playSpotifyTrack(track) }
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
@@ -2331,14 +2320,15 @@ private fun MusicHubApp() {
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop
                                         )
                                         Column(Modifier.weight(1f).padding(start = 11.dp)) {
-                                            Text(track.name, color = Color.White, fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(track.artists.joinToString(", ") { it.name },
-                                                color = Color.White.copy(alpha = 0.68f),
-                                                style = MaterialTheme.typography.bodySmall,
+                                            Text(track.name, color = if (trackPlaying) com.watrooshkadev.musichub.ui.theme.HubAccent else Color.White,
+                                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(if (trackPlaying) "СЕЙЧАС ИГРАЕТ · " + track.artists.joinToString(", ") { it.name }
+                                                else track.artists.joinToString(", ") { it.name },
+                                                color = Color.White.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall,
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Найти на YouTube Music",
+                                        Icon(if (trackPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = if (trackPlaying) "Сейчас играет" else "Найти на YouTube Music",
                                             tint = com.watrooshkadev.musichub.ui.theme.HubAccent)
                                     }
                                 }
