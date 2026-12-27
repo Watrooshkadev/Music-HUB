@@ -231,6 +231,7 @@ private fun MusicHubApp() {
     var categoryPlaylists by remember { mutableStateOf(emptyList<com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicCategoryPlaylist>()) }
     var categoryTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var categoryFolderStack by remember { mutableStateOf(emptyList<com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicCategoryPlaylist>()) }
+    var categoryTrackTitle by remember { mutableStateOf("") }
     var categoryLoading by remember { mutableStateOf(false) }
     var showAllMusicCategories by remember { mutableStateOf(false) }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
@@ -303,6 +304,7 @@ private fun MusicHubApp() {
             val parentStack = categoryFolderStack.dropLast(1)
             categoryFolderStack = parentStack
             categoryTracks = emptyList()
+            categoryTrackTitle = ""
             categoryLoading = true
             scope.launch {
                 val parent = parentStack.lastOrNull()
@@ -319,6 +321,7 @@ private fun MusicHubApp() {
             selectedMusicCategory = null
             categoryPlaylists = emptyList()
             categoryTracks = emptyList()
+            categoryTrackTitle = ""
             showAllMusicCategories = true
         }
     }
@@ -1125,6 +1128,7 @@ private fun MusicHubApp() {
                                                         categoryFolderStack = emptyList()
                                                         categoryPlaylists = emptyList()
                                                         categoryTracks = emptyList()
+                                                        categoryTrackTitle = ""
                                                         categoryLoading = true
                                                         scope.launch {
                                                             runCatching {
@@ -1243,6 +1247,7 @@ private fun MusicHubApp() {
                                                                     categoryFolderStack = categoryFolderStack + playlist
                                                                     categoryPlaylists = contents
                                                                     categoryTracks = emptyList()
+                                                                    categoryTrackTitle = ""
                                                                     status = playlist.title
                                                                 }.onFailure {
                                                                     Log.w("MusicHubCategories", "Failed to open folder", it)
@@ -1255,6 +1260,7 @@ private fun MusicHubApp() {
                                                                     }
                                                                 }.onSuccess { tracks ->
                                                                     categoryTracks = tracks
+                                                                    categoryTrackTitle = playlist.title
                                                                     status = if (tracks.isEmpty()) "В этой подборке не удалось получить треки" else playlist.title
                                                                 }.onFailure {
                                                                     Log.w("MusicHubCategories", "Failed to load playlist tracks", it)
@@ -1297,9 +1303,19 @@ private fun MusicHubApp() {
                         Text(statusText, style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.70f))
                     }
-                    Crossfade(targetState = query.trim().length >= 2, modifier = Modifier.padding(bottom = 10.dp), label = "heading") { searching ->
-                        Text(if (searching) "Результаты поиска" else "Популярное сейчас",
-                            color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    val tracksSectionTitle = when {
+                        query.trim().length >= 2 -> "Результаты поиска"
+                        categoryTracks.isNotEmpty() -> categoryTrackTitle.ifBlank { "Треки подборки" }
+                        else -> "Популярное сейчас"
+                    }
+                    AnimatedContent(
+                        targetState = tracksSectionTitle,
+                        modifier = Modifier.padding(bottom = 10.dp),
+                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                        label = "heading"
+                    ) { heading ->
+                        Text(heading, color = Color.White,
+                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     }
                     AnimatedVisibility(
                         visible = displayedTracks.isNotEmpty(),
