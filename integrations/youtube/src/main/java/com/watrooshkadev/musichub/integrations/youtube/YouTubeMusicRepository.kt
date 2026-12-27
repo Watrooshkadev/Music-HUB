@@ -18,6 +18,8 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 data class ResolvedAudioStream(
     val url: String,
     val manifestMimeType: String? = null,
+    val fallbackManifestUrl: String? = null,
+    val fallbackManifestMimeType: String? = null,
     val fallbackUrl: String? = null,
     val videoUrl: String? = null
 )
@@ -125,11 +127,12 @@ class YouTubeMusicRepository {
         )
 
         when {
-            // DASH provides separate audio representations and segment-based delivery.
-            // Prefer it over HLS when both are exposed by the extractor.
+            // Try DASH first, then HLS, and only then the progressive audio URL.
             dashUrl != null -> ResolvedAudioStream(
                 url = dashUrl,
                 manifestMimeType = "application/dash+xml",
+                fallbackManifestUrl = hlsUrl,
+                fallbackManifestMimeType = if (hlsUrl != null) "application/x-mpegURL" else null,
                 fallbackUrl = directFallback,
                 videoUrl = videoUrl
             )
