@@ -1122,6 +1122,7 @@ private fun MusicHubApp() {
                                                     onClick = {
                                                         showAllMusicCategories = false
                                                         selectedMusicCategory = category
+                                                        categoryFolderStack = emptyList()
                                                         categoryPlaylists = emptyList()
                                                         categoryTracks = emptyList()
                                                         categoryLoading = true
@@ -1188,6 +1189,7 @@ private fun MusicHubApp() {
                                                 .border(1.dp, if (active) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0x33FFFFFF), RoundedCornerShape(18.dp))
                                                 .clickable {
                                                     selectedMusicCategory = category
+                                                    categoryFolderStack = emptyList()
                                                     categoryPlaylists = emptyList()
                                                     categoryTracks = emptyList()
                                                     categoryLoading = true
