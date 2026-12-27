@@ -1452,7 +1452,7 @@ private fun MusicHubApp() {
                                                         style = MaterialTheme.typography.titleSmall,
                                                         fontWeight = FontWeight.SemiBold,
                                                         modifier = Modifier.weight(1f))
-                                                    Icon(Icons.Rounded.ChevronRight, contentDescription = null,
+                                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null,
                                                         tint = Color.White.copy(alpha = 0.65f))
                                                 }
                                             }
