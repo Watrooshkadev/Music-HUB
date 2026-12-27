@@ -20,7 +20,7 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
 data class YouTubeMusicCategory(val title: String, val params: String)
-data class YouTubeMusicCategoryPlaylist(val id: String, val title: String, val subtitle: String, val thumbnailUrl: String?, val browseId: String)
+data class YouTubeMusicCategoryPlaylist(val id: String, val title: String, val subtitle: String, val thumbnailUrl: String?, val browseId: String, val params: String = "", val isFolder: Boolean = false)
 
 data class ResolvedAudioStream(
     val url: String,
@@ -55,27 +55,33 @@ class YouTubeMusicRepository {
     }
 
     suspend fun getCategoryPlaylists(category: YouTubeMusicCategory): List<YouTubeMusicCategoryPlaylist> =
+        getCategoryPlaylists("FEmusic_moods_and_genres_category", category.params)
+
+    suspend fun getCategoryPlaylists(browseId: String, params: String = ""): List<YouTubeMusicCategoryPlaylist> =
         withContext(Dispatchers.IO) {
-            val response = browsePublic("FEmusic_moods_and_genres_category", category.params)
+            val response = browsePublic(browseId, params.takeIf { it.isNotBlank() })
             findObjects(response, "musicTwoRowItemRenderer").mapNotNull { renderer ->
                 val title = rendererText(renderer.opt("title"))
                 val subtitle = rendererText(renderer.opt("subtitle"))
                 val endpoint = findObjects(renderer, "browseEndpoint").firstOrNull()
-                val browseId = endpoint?.optString("browseId").orEmpty()
-                if (title.isBlank() || browseId.isBlank()) return@mapNotNull null
+                val itemBrowseId = endpoint?.optString("browseId").orEmpty()
+                val itemParams = endpoint?.optString("params").orEmpty()
+                if (title.isBlank() || itemBrowseId.isBlank()) return@mapNotNull null
                 val thumbnail = extractThumbnailUrl(renderer)
                 YouTubeMusicCategoryPlaylist(
-                    id = browseId,
+                    id = itemBrowseId,
                     title = title,
                     subtitle = subtitle,
                     thumbnailUrl = thumbnail?.let(::upgradeThumbnailUrl),
-                    browseId = browseId
+                    browseId = itemBrowseId,
+                    params = itemParams,
+                    isFolder = itemBrowseId.startsWith("FEmusic") || itemParams.isNotBlank()
                 )
-            }.distinctBy { it.browseId }.take(30)
+            }.distinctBy { it.browseId + it.params }.take(30)
         }
 
     suspend fun getPublicPlaylistTracks(browseId: String): List<YouTubeTrack> = withContext(Dispatchers.IO) {
-        val normalized = if (browseId.startsWith("VL")) browseId else "VL$browseId"
+        val normalized = if (browseId.startsWith("VL") || browseId.startsWith("MPRE") || browseId.startsWith("FEmusic")) browseId else "VL$browseId"
         val response = browsePublic(normalized)
         findObjects(response, "musicResponsiveListItemRenderer").mapNotNull { renderer ->
             val endpoint = findObjects(renderer, "watchEndpoint").firstOrNull()
