@@ -169,6 +169,14 @@ internal object SpotifyConnectionManager {
             put("pageUrl", track.pageUrl)
         }
 
+    fun hasCachedYouTubeMatch(context: Context, spotifyTrackId: String): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).contains("youtube_match_$spotifyTrackId")
+
+    fun saveYouTubeMiss(context: Context, spotifyTrackId: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("youtube_match_$spotifyTrackId", "__NO_MATCH__").apply()
+    }
+
     fun saveYouTubeMatch(context: Context, spotifyTrackId: String, track: com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack) {
         saveYouTubeMatches(context, mapOf(spotifyTrackId to track))
     }
@@ -185,6 +193,7 @@ internal object SpotifyConnectionManager {
     fun getCachedYouTubeTrack(context: Context, spotifyTrackId: String): com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack? {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString("youtube_match_$spotifyTrackId", null) ?: return null
+        if (raw == "__NO_MATCH__") return null
         return runCatching {
             val item = org.json.JSONObject(raw)
             com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack(
