@@ -38,7 +38,10 @@ internal object YandexConnectionManager {
         catch (error: Exception) { file.failWrite(out); throw error }
     }
     private fun enc(value: String) = URLEncoder.encode(value, "UTF-8")
-    private fun form(values: Map<String, String>) = values.entries.joinToString("&") { enc(it.key) + "=" + enc(it.value) }
+    private fun form(values: Map<String, String>) = values.entries.flatMap { entry ->
+        if (entry.key == "track-ids") entry.value.split(",").map { enc(entry.key) + "=" + enc(it) }
+        else listOf(enc(entry.key) + "=" + enc(entry.value))
+    }.joinToString("&")
     private class ApiError(val status: Int, val code: String) : java.io.IOException("Яндекс Музыка: HTTP $status ($code)")
     private fun request(url: String, token: String? = null, body: Map<String, String>? = null): JSONObject {
         val connection = URL(url).openConnection() as HttpURLConnection
@@ -146,15 +149,15 @@ internal object YandexConnectionManager {
                 val full = row.optJSONObject("track") ?: row
                 val id = full.optString("id").ifBlank { row.optString("trackId") }
                 if (id.isBlank()) null else {
-                    track(full)?.let { parsed[id] = it }
+                    track(full)?.let { parsed[id.substringBefore(":")] = it }
                     id
                 }
             }
-            for (chunk in ids.distinct().filterNot { it in parsed }.chunked(50)) {
+            for (chunk in ids.distinct().filterNot { it.substringBefore(":") in parsed }.chunked(50)) {
                 val response = request("$API/tracks", token, mapOf("track-ids" to chunk.joinToString(","), "with-positions" to "true"))
-                objects(response.optJSONArray("result")).mapNotNull(::track).forEach { parsed[it.id] = it }
+                objects(response.optJSONArray("result")).mapNotNull(::track).forEach { parsed[it.id.substringBefore(":")] = it }
             }
-            return ids.mapNotNull { parsed[it] }
+            return ids.mapNotNull { parsed[it.substringBefore(":")] }
         }
         fun addPlaylist(item: JSONObject, fallbackOwner: String) {
             val kind = item.optString("kind")
@@ -163,8 +166,14 @@ internal object YandexConnectionManager {
             val key = if (uuid.isNotBlank()) "playlist:$uuid" else "playlist:$owner:$kind"
             if (key in collections || (kind.isBlank() && uuid.isBlank())) return
             guarded(item.optString("title").ifBlank { "Плейлист" }, { previous[key]?.let { collections[key] = it } }) {
-                val path = if (uuid.isNotBlank()) "/playlist/${enc(uuid)}?richTracks=true" else "/users/${enc(owner)}/playlists/${enc(kind)}?richTracks=true"
-                val detail = get(path) as JSONObject
+                val legacy = "/users/${enc(owner)}/playlists/${enc(kind)}?richTracks=true"
+                val detail = if (uuid.isNotBlank()) {
+                    try { get("/playlist/${enc(uuid)}?richTracks=false") as JSONObject }
+                    catch (error: ApiError) {
+                        if (kind.isBlank() || error.status !in listOf(400, 404)) throw error
+                        get(legacy) as JSONObject
+                    }
+                } else get(legacy) as JSONObject
                 val tracks = hydrate(objects(detail.optJSONArray("tracks")))
                 val title = detail.optString("title").ifBlank { item.optString("title").ifBlank { "Плейлист" } }
                 val image = detail.optJSONObject("cover")?.optString("uri") ?: item.optJSONObject("cover")?.optString("uri")
