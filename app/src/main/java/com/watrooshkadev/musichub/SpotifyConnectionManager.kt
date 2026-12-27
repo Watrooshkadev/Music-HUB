@@ -160,6 +160,18 @@ internal object SpotifyConnectionManager {
         cipher.init(Cipher.DECRYPT_MODE, getSecretKey(), GCMParameterSpec(128, iv))
         return cipher.doFinal(encrypted).toString(Charsets.UTF_8)
     }
+    suspend fun loadPlaylist(playlistId: String): List<com.music.spotify.models.SpotifyTrack> = withContext(Dispatchers.IO) {
+        val result = mutableListOf<com.music.spotify.models.SpotifyTrack>()
+        var offset = 0
+        while (true) {
+            val page = Spotify.playlistTracks(playlistId, limit = 100, offset = offset).getOrThrow()
+            result += page.items.mapNotNull { it.track }
+            offset += page.items.size
+            if (page.items.isEmpty() || offset >= page.total) break
+        }
+        result
+    }
+
     suspend fun loadAlbum(albumId: String): SpotifyAlbum = withContext(Dispatchers.IO) {
         val firstPage = Spotify.album(albumId, limit = 50, offset = 0).getOrThrow()
         val tracks = firstPage.tracks.toMutableList()
