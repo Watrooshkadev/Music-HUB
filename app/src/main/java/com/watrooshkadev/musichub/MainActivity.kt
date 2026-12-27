@@ -403,6 +403,61 @@ private fun MusicHubApp() {
         }
     }
 
+    suspend fun indexSpotifyLibrary(connection: SpotifyConnection) {
+        spotifyIndexingProgress = "Подготавливаем список треков Spotify…"
+        val allTracks = buildList {
+            addAll(connection.savedTracks)
+            connection.playlists.forEach { playlist ->
+                runCatching { SpotifyConnectionManager.loadPlaylist(context, playlist.id) }
+                    .onSuccess { addAll(it) }
+                    .onFailure { Log.w("MusicHubSpotify", "Playlist preload failed: ${playlist.id}", it) }
+            }
+            connection.albums.forEach { album -> addAll(album.tracks) }
+        }.distinctBy { it.id }
+
+        val pending = allTracks.filter { SpotifyConnectionManager.getCachedYouTubeTrack(context, it.id) == null }
+        if (pending.isEmpty()) {
+            spotifyIndexingProgress = null
+            return
+        }
+        val semaphore = Semaphore(3)
+        var completed = 0
+        pending.chunked(12).forEach { batch ->
+            val batchMatches = coroutineScope {
+                batch.map { spotifyTrack ->
+                    async(kotlinx.coroutines.Dispatchers.IO) {
+                        semaphore.withPermit {
+                            val artist = spotifyTrack.artists.joinToString(" ") { it.name }
+                            runCatching {
+                                repository.searchSongs("${spotifyTrack.name} $artist".trim()).firstOrNull()
+                            }.onFailure {
+                                Log.w("MusicHubSpotify", "YouTube match failed: ${spotifyTrack.name}", it)
+                            }.getOrNull()?.let { spotifyTrack.id to it }
+                        }
+                    }
+                }.awaitAll().filterNotNull().toMap()
+            }
+            SpotifyConnectionManager.saveYouTubeMatches(context, batchMatches)
+            completed += batch.size
+            spotifyIndexingProgress = "Поиск в YouTube Music: ${completed} из ${pending.size}"
+        }
+        spotifyIndexingProgress = null
+    }
+
+    suspend fun resolveSpotifyQueue(tracks: List<SpotifyTrack>): List<YouTubeTrack> = coroutineScope {
+        val semaphore = Semaphore(3)
+        tracks.map { spotifyTrack ->
+            async(kotlinx.coroutines.Dispatchers.IO) {
+                SpotifyConnectionManager.getCachedYouTubeTrack(context, spotifyTrack.id)
+                    ?: semaphore.withPermit {
+                        val artist = spotifyTrack.artists.joinToString(" ") { it.name }
+                        repository.searchSongs("${spotifyTrack.name} $artist".trim()).firstOrNull()
+                            ?.also { SpotifyConnectionManager.saveYouTubeMatch(context, spotifyTrack.id, it) }
+                    }
+            }
+        }.awaitAll().filterNotNull().distinctBy { it.id }
+    }
+
     LaunchedEffect(Unit) {
         updateCheckStatus = "Проверяем обновления…"
         runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { fetchAppUpdateInfo() } }
@@ -616,61 +671,6 @@ private fun MusicHubApp() {
                 resolvingTrackId = null
             }
         }
-    }
-
-    suspend fun indexSpotifyLibrary(connection: SpotifyConnection) {
-        spotifyIndexingProgress = "Подготавливаем список треков Spotify…"
-        val allTracks = buildList {
-            addAll(connection.savedTracks)
-            connection.playlists.forEach { playlist ->
-                runCatching { SpotifyConnectionManager.loadPlaylist(context, playlist.id) }
-                    .onSuccess { addAll(it) }
-                    .onFailure { Log.w("MusicHubSpotify", "Playlist preload failed: ${playlist.id}", it) }
-            }
-            connection.albums.forEach { album -> addAll(album.tracks) }
-        }.distinctBy { it.id }
-
-        val pending = allTracks.filter { SpotifyConnectionManager.getCachedYouTubeTrack(context, it.id) == null }
-        if (pending.isEmpty()) {
-            spotifyIndexingProgress = null
-            return
-        }
-        val semaphore = Semaphore(3)
-        var completed = 0
-        pending.chunked(12).forEach { batch ->
-            val batchMatches = coroutineScope {
-                batch.map { spotifyTrack ->
-                    async(kotlinx.coroutines.Dispatchers.IO) {
-                        semaphore.withPermit {
-                            val artist = spotifyTrack.artists.joinToString(" ") { it.name }
-                            runCatching {
-                                repository.searchSongs("${spotifyTrack.name} $artist".trim()).firstOrNull()
-                            }.onFailure {
-                                Log.w("MusicHubSpotify", "YouTube match failed: ${spotifyTrack.name}", it)
-                            }.getOrNull()?.let { spotifyTrack.id to it }
-                        }
-                    }
-                }.awaitAll().filterNotNull().toMap()
-            }
-            SpotifyConnectionManager.saveYouTubeMatches(context, batchMatches)
-            completed += batch.size
-            spotifyIndexingProgress = "Поиск в YouTube Music: ${completed} из ${pending.size}"
-        }
-        spotifyIndexingProgress = null
-    }
-
-    suspend fun resolveSpotifyQueue(tracks: List<SpotifyTrack>): List<YouTubeTrack> = coroutineScope {
-        val semaphore = Semaphore(3)
-        tracks.map { spotifyTrack ->
-            async(kotlinx.coroutines.Dispatchers.IO) {
-                SpotifyConnectionManager.getCachedYouTubeTrack(context, spotifyTrack.id)
-                    ?: semaphore.withPermit {
-                        val artist = spotifyTrack.artists.joinToString(" ") { it.name }
-                        repository.searchSongs("${spotifyTrack.name} $artist".trim()).firstOrNull()
-                            ?.also { SpotifyConnectionManager.saveYouTubeMatch(context, spotifyTrack.id, it) }
-                    }
-            }
-        }.awaitAll().filterNotNull().distinctBy { it.id }
     }
 
     fun playSpotifyTrack(track: SpotifyTrack) {
