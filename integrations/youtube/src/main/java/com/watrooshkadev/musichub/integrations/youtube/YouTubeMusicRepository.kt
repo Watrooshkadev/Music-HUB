@@ -201,8 +201,23 @@ class YouTubeMusicRepository {
      * Real YouTube Music chart feed instead of pretending that a generic
      * search query is a "popular" list.
      */
-    suspend fun getTrendingMusic(): List<YouTubeTrack> = withContext(Dispatchers.IO) {
+    suspend fun getTrendingMusic(regionCode: String? = null): List<YouTubeTrack> = withContext(Dispatchers.IO) {
         initializeExtractor()
+        val regionalTracks = regionCode?.let { region ->
+            runCatching {
+                val charts = browsePublic("FEmusic_charts", regionCode = region)
+                val topSongsShelf = findObjects(charts, "musicCarouselShelfRenderer").firstOrNull { shelf ->
+                    findObjects(shelf, "musicCarouselShelfBasicHeaderRenderer").any { header ->
+                        rendererText(header.opt("title")).contains("top songs", ignoreCase = true)
+                    }
+                }
+                val firstChart = topSongsShelf?.let { findObjects(it, "musicTwoRowItemRenderer").firstOrNull() }
+                val chartBrowseId = firstChart?.let { findObjects(it, "browseEndpoint").firstOrNull()?.optString("browseId") }.orEmpty()
+                if (chartBrowseId.isBlank()) emptyList() else getPublicPlaylistTracks(chartBrowseId, region)
+            }.getOrDefault(emptyList())
+        }.orEmpty()
+        if (regionalTracks.size >= 8) return@withContext regionalTracks.take(30)
+
         val chartTracks = runCatching {
             val extractor = ServiceList.YouTube.kioskList.getExtractorById("trending_music", null)
             extractor.fetchPage()
