@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
+import androidx.compose.material3.AlertDialog
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
@@ -242,6 +243,21 @@ private fun MusicHubApp() {
     var isSearching by remember { mutableStateOf(false) }
     var resolvingTrackId by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("Загружаем музыку…") }
+    val installedVersionCode = remember {
+        runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0).versionCode
+        }.getOrDefault(0)
+    }
+    val installedVersionName = remember {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "—" }
+            .getOrDefault("—")
+    }
+    var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var updateCheckStatus by remember { mutableStateOf("Проверяем при запуске") }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    var updateDownloading by remember { mutableStateOf(false) }
+    var updateError by remember { mutableStateOf<String?>(null) }
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
     var currentTitle by remember { mutableStateOf("") }
@@ -317,6 +333,21 @@ private fun MusicHubApp() {
         }
     }
 
+    LaunchedEffect(Unit) {
+        updateCheckStatus = "Проверяем обновления…"
+        runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { fetchAppUpdateInfo() } }
+            .onSuccess { info ->
+                updateInfo = info
+                if (info.versionCode > installedVersionCode) {
+                    updateCheckStatus = "Доступна версия " + info.versionName
+                    showUpdateDialog = true
+                } else updateCheckStatus = "Установлена последняя версия"
+            }
+            .onFailure {
+                updateCheckStatus = "Не удалось проверить обновления"
+                Log.w("MusicHubUpdater", "Update check failed", it)
+            }
+    }
     LaunchedEffect(Unit) {
         runCatching { repository.getTrendingMusic() }
             .onSuccess { tracks ->
@@ -856,6 +887,40 @@ private fun MusicHubApp() {
         }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
+            if (showUpdateDialog && updateInfo != null) {
+                val available = updateInfo!!
+                AlertDialog(
+                    onDismissRequest = { if (!available.mandatory) showUpdateDialog = false },
+                    title = { Text("Доступно обновление Music HUB") },
+                    text = {
+                        Column {
+                            Text("Версия " + available.versionName)
+                            if (available.changelog.isNotBlank()) Text(available.changelog, modifier = Modifier.padding(top = 8.dp))
+                            updateError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(enabled = !updateDownloading, onClick = {
+                            scope.launch {
+                                updateDownloading = true
+                                updateError = null
+                                runCatching {
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        downloadAndInstallUpdate(context, available)
+                                    }
+                                }.onFailure { updateError = it.message ?: "Не удалось установить обновление" }
+                                updateDownloading = false
+                            }
+                        }) {
+                            if (updateDownloading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            else Text("Установить")
+                        }
+                    },
+                    dismissButton = {
+                        if (!available.mandatory) TextButton(onClick = { showUpdateDialog = false }) { Text("Позже") }
+                    }
+                )
+            }
             val displayedTracks = when (selectedTab) {
                 1 -> libraryPlaylistTracks
                 2 -> favoriteTracks
@@ -1117,6 +1182,24 @@ private fun MusicHubApp() {
                         libraryPlaylistTracks = emptyList()
                         favoriteTracks = emptyList()
                         accountError = null
+                    },
+                    appVersion = installedVersionName,
+                    updateStatus = updateCheckStatus,
+                    updateAvailable = updateInfo?.takeIf { it.versionCode > installedVersionCode },
+                    updateDownloading = updateDownloading,
+                    onInstallUpdate = {
+                        updateInfo?.let { available ->
+                            scope.launch {
+                                updateDownloading = true
+                                updateError = null
+                                runCatching {
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        downloadAndInstallUpdate(context, available)
+                                    }
+                                }.onFailure { updateError = it.message ?: "Не удалось установить обновление" }
+                                updateDownloading = false
+                            }
+                        }
                     },
                     onClearCache = {
                         runCatching {
@@ -1805,6 +1888,11 @@ private fun SettingsContent(
     onConnectYouTubeMusic: () -> Unit,
     onRefreshYouTubeMusic: () -> Unit,
     onLogoutYouTubeMusic: () -> Unit,
+    appVersion: String,
+    updateStatus: String,
+    updateAvailable: AppUpdateInfo?,
+    updateDownloading: Boolean,
+    onInstallUpdate: () -> Unit,
     onClearCache: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1924,6 +2012,42 @@ private fun SettingsContent(
                 }
             }
             item {
+                Text("ОБНОВЛЕНИЯ", style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 8.dp))
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    backgroundColor = glassBackground,
+                    borderColor = glassBorder
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Music HUB", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text("Установлена версия " + appVersion,
+                                    style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.66f))
+                            }
+                            Text(if (updateAvailable != null) "Доступно" else "Актуально",
+                                color = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                                style = MaterialTheme.typography.labelMedium)
+                        }
+                        Text(updateStatus, style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.66f), modifier = Modifier.padding(top = 6.dp))
+                        updateAvailable?.let { available ->
+                            Text("Новая версия: " + available.versionName, color = Color.White, modifier = Modifier.padding(top = 8.dp))
+                            if (available.changelog.isNotBlank()) Text(available.changelog,
+                                style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.66f),
+                                modifier = Modifier.padding(top = 4.dp))
+                            TextButton(onClick = onInstallUpdate, enabled = !updateDownloading) {
+                                if (updateDownloading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                else Text("Установить обновление", color = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+            item {
                 Text("О ПРИЛОЖЕНИИ", style = MaterialTheme.typography.labelMedium,
                     color = Color.White.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(bottom = 8.dp))
@@ -1935,7 +2059,7 @@ private fun SettingsContent(
                 ) {
                     Column(Modifier.fillMaxWidth().padding(14.dp)) {
                         Text("Music HUB", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        Text("Версия 1.0 · Музыка без границ",
+                        Text("Музыка без границ",
                             style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.66f))
                     }
                 }
