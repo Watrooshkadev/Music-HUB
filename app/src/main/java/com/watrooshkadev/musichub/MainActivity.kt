@@ -628,12 +628,17 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
         }
     }
 
+    fun preloadMetadata(track: YouTubeTrack, url: String?, metadata: MediaMetadata): MediaMetadata = metadata.buildUpon().setExtras(android.os.Bundle().apply {
+        putLong("hub_preload_duration", track.durationSeconds)
+        putString("hub_preload_url", url)
+    }).build()
+
     fun buildPrimaryMediaItem(track: YouTubeTrack, stream: ResolvedAudioStream, metadata: MediaMetadata): MediaItem {
         val preloadUrl = stream.fallbackUrl ?: stream.url.takeIf { stream.manifestMimeType == null }
         val builder = MediaItem.Builder()
             .setMediaId(track.id)
             .setUri(stream.url)
-            .setMediaMetadata(metadata)
+            .setMediaMetadata(preloadMetadata(track, preloadUrl, metadata))
             .setTag(Triple(track.durationSeconds, preloadUrl, track.id))
         if (stream.manifestMimeType == null) {
             builder.setCustomCacheKey(track.id)
@@ -654,7 +659,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                 .setMediaId(track.id)
                 .setUri(stream.fallbackManifestUrl)
                 .setMimeType(stream.fallbackManifestMimeType)
-                .setMediaMetadata(metadata)
+                .setMediaMetadata(preloadMetadata(track, stream.fallbackUrl, metadata))
                 .setTag(preloadTag)
                 .build()
         }
@@ -665,7 +670,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
             fallbacks += MediaItem.Builder()
                 .setMediaId(track.id)
                 .setUri(stream.fallbackUrl)
-                .setMediaMetadata(metadata)
+                .setMediaMetadata(preloadMetadata(track, stream.fallbackUrl, metadata))
                 .setCustomCacheKey(track.id)
                 .setTag(preloadTag)
                 .build()
@@ -682,12 +687,21 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                 val cached = kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
                     MusicPlaybackService.saveOfflineAudio(track.id, null, target)
                 }
-                if (!cached) {
-                    val stream = resolvedStreamsByTrack[track.id] ?: kotlinx.coroutines.withTimeout(45_000L) {
-                        repository.resolveAudioStream(track.pageUrl)
-                    }.also { resolvedStreamsByTrack[track.id] = it }
-                    val url = stream.fallbackUrl ?: stream.url.takeIf { stream.manifestMimeType == null }
-                        ?: error("Для этого трека нет доступного аудиофайла")
+                val savedByPreload = if (!cached && MusicPlaybackService.isPreloading(track.id)) {
+                    kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+                        while (MusicPlaybackService.isPreloading(track.id) && !MusicPlaybackService.isFullyCached(track.id)) delay(100)
+                        kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+                            MusicPlaybackService.saveOfflineAudio(track.id, null, target)
+                        }
+                    } ?: false
+                } else false
+                if (!cached && !savedByPreload) {
+                    val url = MusicPlaybackService.knownPreloadUrl(track.id) ?: run {
+                        val stream = resolvedStreamsByTrack[track.id] ?: kotlinx.coroutines.withTimeout(45_000L) {
+                            repository.resolveAudioStream(track.pageUrl)
+                        }.also { resolvedStreamsByTrack[track.id] = it }
+                        stream.fallbackUrl ?: stream.url.takeIf { stream.manifestMimeType == null }
+                    } ?: error("Для этого трека нет доступного аудиофайла")
                     kotlinx.coroutines.withTimeout(180_000L) {
                         kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
                             if (!MusicPlaybackService.saveOfflineAudio(track.id, url, target))
