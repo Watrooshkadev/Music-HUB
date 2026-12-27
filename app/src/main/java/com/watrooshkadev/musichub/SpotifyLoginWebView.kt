@@ -167,13 +167,22 @@ internal fun SpotifyLoginWebView(
                             (function(){
                               const main=document.querySelector('main');
                               if(!main)return 'main not found';
+                              main.getAnimations().forEach(animation=>animation.cancel());
+                              main.style.setProperty('transition','none','important');
+                              main.style.setProperty('animation','none','important');
+                              main.style.setProperty('position','fixed','important');
+                              main.style.setProperty('top','0','important');
+                              main.style.setProperty('right','0','important');
+                              main.style.setProperty('bottom','0','important');
+                              main.style.setProperty('left','0','important');
+                              main.style.setProperty('width','100vw','important');
                               main.style.setProperty('height','100vh','important');
                               main.style.setProperty('min-height','100vh','important');
-                              main.style.setProperty('max-height','100vh','important');
-                              main.style.setProperty('flex-shrink','0','important');
+                              main.style.setProperty('max-height','none','important');
                               main.style.setProperty('overflow-y','auto','important');
-                              const r=main.getBoundingClientRect();
-                              return JSON.stringify({height:getComputedStyle(main).height,rect:[r.width,r.height],scrollHeight:main.scrollHeight});
+                              main.style.setProperty('overflow-x','hidden','important');
+                              const r=main.getBoundingClientRect(),cs=getComputedStyle(main);
+                              return JSON.stringify({height:cs.height,minHeight:cs.minHeight,position:cs.position,inlineHeight:main.style.getPropertyValue('height'),priority:main.style.getPropertyPriority('height'),rect:[r.width,r.height],scrollHeight:main.scrollHeight});
                             })()
                             """.trimIndent()
                         ) { result ->
