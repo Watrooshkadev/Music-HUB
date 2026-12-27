@@ -182,13 +182,13 @@ private fun offlineFile(context: android.content.Context, id: String, extension:
     return java.io.File(java.io.File(context.filesDir, "offline_cache").apply { mkdirs() }, "$safeId.$extension")
 }
 private fun readOfflineTracks(context: android.content.Context): List<YouTubeTrack> = runCatching {
-    val raw = context.getSharedPreferences("offline_library", 0).getString("tracks", "[]") ?: "[]"
+    val raw = context.getSharedPreferences("offline_library_v2", 0).getString("tracks", "[]") ?: "[]"
     val array = JSONArray(raw)
     buildList {
         for (i in 0 until array.length()) {
             val item = array.getJSONObject(i)
             val id = item.getString("id")
-            if (!offlineFile(context, id).isFile) continue
+            
             val cover = offlineFile(context, id, "cover")
             add(YouTubeTrack(id, item.optString("title"), item.optString("artist"), item.optLong("durationSeconds"),
                 if (cover.isFile) android.net.Uri.fromFile(cover).toString() else null, item.getString("pageUrl")))
@@ -201,15 +201,13 @@ private fun writeOfflineTracks(context: android.content.Context, tracks: List<Yo
         array.put(JSONObject().put("id", track.id).put("title", track.title).put("artist", track.artist)
             .put("durationSeconds", track.durationSeconds).put("pageUrl", track.pageUrl))
     }
-    context.getSharedPreferences("offline_library", 0).edit().putString("tracks", array.toString()).apply()
+    context.getSharedPreferences("offline_library_v2", 0).edit().putString("tracks", array.toString()).apply()
 }
 private fun offlineMediaItem(context: android.content.Context, track: YouTubeTrack): MediaItem? {
-    val file = offlineFile(context, track.id)
-    if (!file.isFile || file.length() == 0L) return null
+    val item = MusicPlaybackService.savedMediaItem(track.id) ?: return null
     val cover = offlineFile(context, track.id, "cover")
-    return MediaItem.Builder().setMediaId(track.id).setUri(android.net.Uri.fromFile(file))
-        .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist)
-            .setArtworkUri(if (cover.isFile) android.net.Uri.fromFile(cover) else null).build()).build()
+    return item.buildUpon().setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist)
+        .setArtworkUri(if (cover.isFile) android.net.Uri.fromFile(cover) else null).build()).build()
 }
 private data class PlaybackSnapshot(val queue: List<YouTubeTrack>, val queueIndex: Int, val positionMs: Long, val playWhenReady: Boolean)
 
@@ -686,26 +684,40 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
         offlineProgress[track.id] = MusicPlaybackService.downloadProgress(track.id).coerceIn(0f, 0.99f)
         scope.launch {
             try {
-                val target = offlineFile(context, track.id)
-                val cached = kotlinx.coroutines.withTimeout(180_000L) {
-                    kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                        MusicPlaybackService.saveOfflineAudio(track.id, null, target)
+                val metadata = MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist)
+                    .setArtworkUri(track.thumbnailUrl?.let(android.net.Uri::parse)).build()
+                val activeItem = MusicPlaybackService.activeMediaItem(track.id)
+                val candidates = mutableListOf<MediaItem>()
+                if (activeItem != null) candidates.add(activeItem)
+                if (activeItem == null) {
+                    val stream = resolvedStreamsByTrack[track.id] ?: kotlinx.coroutines.withTimeout(45_000L) {
+                        repository.resolveAudioStream(track.pageUrl)
+                    }.also { resolvedStreamsByTrack[track.id] = it }
+                    candidates.add(buildPrimaryMediaItem(track, stream, metadata))
+                    candidates.addAll(buildFallbackMediaItems(track, stream, metadata))
+                } else {
+                    resolvedStreamsByTrack[track.id]?.let { stream ->
+                        candidates.add(buildPrimaryMediaItem(track, stream, metadata))
+                        candidates.addAll(buildFallbackMediaItems(track, stream, metadata))
                     }
                 }
-                if (!cached) {
-                    val url = MusicPlaybackService.knownPreloadUrl(track.id) ?: run {
-                        val stream = resolvedStreamsByTrack[track.id] ?: kotlinx.coroutines.withTimeout(45_000L) {
-                            repository.resolveAudioStream(track.pageUrl)
-                        }.also { resolvedStreamsByTrack[track.id] = it }
-                        stream.fallbackUrl ?: stream.url.takeIf { stream.manifestMimeType == null }
-                    } ?: error("Для этого трека нет доступного аудиофайла")
-                    kotlinx.coroutines.withTimeout(180_000L) {
-                        kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                            if (!MusicPlaybackService.saveOfflineAudio(track.id, url, target))
-                                error("Плеер ещё подключается. Повторите попытку.")
+                var savedSuccessfully = false
+                var lastError: Exception? = null
+                for (item in candidates.distinctBy { it.localConfiguration?.uri }) {
+                    try {
+                        savedSuccessfully = kotlinx.coroutines.withTimeout(180_000L) {
+                            kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+                                MusicPlaybackService.downloadAudio(item)
+                            }
                         }
+                        if (savedSuccessfully) break
+                    } catch (error: Exception) {
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        lastError = error
+                        Log.w("MusicHubOffline", "Download source failed: ${error.javaClass.simpleName}")
                     }
                 }
+                if (!savedSuccessfully) throw lastError ?: IllegalStateException("Нет доступного источника аудио")
                 val cover = offlineFile(context, track.id, "cover")
                 val saved = YouTubeTrack(track.id, track.title, track.artist, track.durationSeconds,
                     if (cover.isFile) android.net.Uri.fromFile(cover).toString() else track.thumbnailUrl, track.pageUrl)
@@ -2115,10 +2127,19 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                                 if (controller?.currentMediaItem?.mediaId == track.id || playbackQueue.any { it.id == track.id }) {
                                     Toast.makeText(context, "Сначала уберите трек из очереди", Toast.LENGTH_SHORT).show()
                                 } else {
-                                    offlineFile(context, track.id).delete()
-                                    offlineFile(context, track.id, "cover").delete()
-                                    offlineTracks = offlineTracks.filterNot { it.id == track.id }
-                                    writeOfflineTracks(context, offlineTracks)
+                                    scope.launch {
+                                        try {
+                                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                MusicPlaybackService.deleteOfflineAudio(track.id)
+                                                offlineFile(context, track.id, "cover").delete()
+                                            }
+                                            offlineTracks = offlineTracks.filterNot { it.id == track.id }
+                                            writeOfflineTracks(context, offlineTracks)
+                                        } catch (error: Exception) {
+                                            if (error is kotlinx.coroutines.CancellationException) throw error
+                                            Toast.makeText(context, error.message ?: "Не удалось удалить загрузку", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
                                 }
                             }) { Icon(Icons.Rounded.Delete, "Удалить загрузку", tint = ink) }
                         }
