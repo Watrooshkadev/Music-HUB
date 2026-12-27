@@ -814,9 +814,9 @@ private fun MusicHubApp() {
         controller?.pause()
         controller?.clearMediaItems()
         if (!activeTrackId.isNullOrBlank()) {
-            context.sendBroadcast(
-                Intent("com.watrooshkadev.musichub.CLEAR_TRACK_CACHE")
-                    .setPackage(context.packageName)
+            context.startService(
+                Intent(context, com.watrooshkadev.musichub.core.player.MusicPlaybackService::class.java)
+                    .setAction("com.watrooshkadev.musichub.CLEAR_TRACK_CACHE")
                     .putExtra("track_id", activeTrackId)
             )
             videoUrlsByTrack.remove(activeTrackId)
