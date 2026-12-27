@@ -159,22 +159,35 @@ internal object SpotifyConnectionManager {
         }.getOrNull()
     }
 
-    fun saveYouTubeMatch(context: Context, spotifyTrackId: String, track: com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack) {
-        val encoded = org.json.JSONObject().apply {
+    private fun encodeYouTubeTrack(track: com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack) =
+        org.json.JSONObject().apply {
             put("id", track.id)
             put("title", track.title)
             put("artist", track.artist)
             put("durationSeconds", track.durationSeconds)
             put("thumbnailUrl", track.thumbnailUrl)
             put("pageUrl", track.pageUrl)
-        }.toString()
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("youtube_match_$spotifyTrackId", encoded).apply()
+        }
+
+    fun saveYouTubeMatch(context: Context, spotifyTrackId: String, track: com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack) {
+        saveYouTubeMatches(context, mapOf(spotifyTrackId to track))
+    }
+
+    fun saveYouTubeMatches(context: Context, matches: Map<String, com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack>) {
+        if (matches.isEmpty()) return
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val cache = runCatching { org.json.JSONObject(prefs.getString("youtube_matches", "{}").orEmpty()) }
+            .getOrElse { org.json.JSONObject() }
+        matches.forEach { (spotifyId, track) -> cache.put(spotifyId, encodeYouTubeTrack(track)) }
+        prefs.edit().putString("youtube_matches", cache.toString()).apply()
     }
 
     fun getCachedYouTubeTrack(context: Context, spotifyTrackId: String): com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack? {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString("youtube_match_$spotifyTrackId", null) ?: return null
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val raw = runCatching {
+            org.json.JSONObject(prefs.getString("youtube_matches", "{}").orEmpty())
+                .optJSONObject(spotifyTrackId)?.toString()
+        }.getOrNull() ?: prefs.getString("youtube_match_$spotifyTrackId", null) ?: return null
         return runCatching {
             val item = org.json.JSONObject(raw)
             com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack(
