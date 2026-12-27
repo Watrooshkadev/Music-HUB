@@ -9,7 +9,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * The session player remains authoritative for the queue, position and media controls.
@@ -18,8 +19,9 @@ import kotlin.math.abs
  */
 @OptIn(UnstableApi::class)
 internal class CrossfadeController(
-    private val primary: ExoPlayer,
+    private var primary: ExoPlayer,
     private val createIncoming: () -> ExoPlayer,
+    private val promote: (ExoPlayer) -> Unit,
     private val durationSeconds: () -> Int
 ) : Player.Listener {
     private val handler = Handler(primary.applicationLooper)
@@ -29,14 +31,10 @@ internal class CrossfadeController(
     private var blockedFrom: MediaItem? = null
     private var blockedNext: MediaItem? = null
     private var fading = false
-    private var handingOff = false
-    private var internalSeekPosition: Long? = null
+    private var autoAdvanced = false
     private var fadeStart = 0L
     private var incomingStartTime = 0L
     private var fadeLength = 1L
-    private var handoffStarted = 0L
-    private var handoffRampStarted = 0L
-    private var resynced = false
     private var baseVolume = 1f
     private var closed = false
 
@@ -49,7 +47,7 @@ internal class CrossfadeController(
                 Log.w(TAG, "Crossfade cancelled", error)
                 reset(block = true)
             } finally {
-                if (!closed) handler.postDelayed(this, 40L)
+                if (!closed) handler.postDelayed(this, if (fading) 16L else 40L)
             }
         }
     }
@@ -66,13 +64,11 @@ internal class CrossfadeController(
         }
         val auxiliary = incoming
         incoming = null
-        if (fading || handingOff) primary.volume = baseVolume
+        if (fading) primary.volume = baseVolume
         fading = false
-        handingOff = false
-        internalSeekPosition = null
+        autoAdvanced = false
         fromItem = null
         nextItem = null
-        handoffRampStarted = 0L
         auxiliary?.release()
     }
 
@@ -95,6 +91,7 @@ internal class CrossfadeController(
                 }
             }
         })
+        auxiliary.playbackParameters = primary.playbackParameters
         auxiliary.setMediaItem(next)
         auxiliary.prepare()
     }
@@ -107,8 +104,13 @@ internal class CrossfadeController(
             return
         }
 
-        if (handingOff) {
-            finishHandoff()
+        if (autoAdvanced) {
+            val auxiliary = incoming
+            if (auxiliary != null && auxiliary.isPlaying && primary.currentMediaItem == nextItem) {
+                transfer(auxiliary, primary.currentMediaItemIndex)
+            } else {
+                reset()
+            }
             return
         }
 
@@ -152,8 +154,10 @@ internal class CrossfadeController(
                 return
             }
             val fraction = ((primary.currentPosition - fadeStart).toFloat() / fadeLength).coerceIn(0f, 1f)
-            primary.volume = baseVolume * (1f - fraction)
-            auxiliary.volume = baseVolume * fraction
+            val angle = fraction * Math.PI / 2
+            primary.volume = baseVolume * cos(angle).toFloat()
+            auxiliary.volume = baseVolume * sin(angle).toFloat()
+            if (fraction >= 1f) transfer(auxiliary, nextIndex)
             return
         }
 
@@ -162,7 +166,7 @@ internal class CrossfadeController(
             auxiliary.duration != C.TIME_UNSET && auxiliary.duration > remaining + MIN_OVERLAP_MS) {
             baseVolume = primary.volume
             fadeStart = primary.currentPosition
-            fadeLength = remaining.coerceAtLeast(1L)
+            fadeLength = remaining - 50L
             fading = true
             incomingStartTime = SystemClock.elapsedRealtime()
             auxiliary.play()
@@ -170,29 +174,45 @@ internal class CrossfadeController(
         }
     }
 
+    // Keep the audible decoder running. Inserting items around the current
+    // item preserves its MediaPeriod, including buffered audio and position.
+    private fun transfer(auxiliary: ExoPlayer, index: Int) {
+        val old = primary
+        val queue = List(old.mediaItemCount) { old.getMediaItemAt(it) }
+        if (queue.getOrNull(index) != nextItem || auxiliary.currentMediaItem != nextItem) {
+            reset()
+            return
+        }
+        if (index > 0) auxiliary.addMediaItems(0, queue.take(index))
+        if (index < queue.lastIndex) auxiliary.addMediaItems(queue.drop(index + 1))
+        auxiliary.repeatMode = old.repeatMode
+        auxiliary.shuffleModeEnabled = old.shuffleModeEnabled
+        auxiliary.playbackParameters = old.playbackParameters
+        auxiliary.volume = baseVolume
+        old.volume = 0f
+        promote(auxiliary)
+        old.removeListener(this)
+        primary = auxiliary
+        incoming = null
+        fading = false
+        autoAdvanced = false
+        fromItem = null
+        nextItem = null
+        primary.addListener(this)
+        old.release()
+    }
+
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         val auxiliary = incoming ?: return
-        if (handingOff && mediaItem == nextItem) return
         if (fading && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
             mediaItem == nextItem && auxiliary.isPlaying) {
-            // The session has advanced normally. Keep the audible auxiliary playing
-            // while positioning the session player at the already-heard opening.
-            handingOff = true
-            fading = false
+            // A delayed ticker may miss the last frame before automatic advance.
             primary.volume = 0f
             auxiliary.volume = baseVolume
-            handoffStarted = SystemClock.elapsedRealtime()
-            handoffRampStarted = 0L
-            resynced = false
-            seekForHandoff(auxiliary.currentPosition)
+            autoAdvanced = true
         } else {
             reset()
         }
-    }
-
-    private fun seekForHandoff(position: Long) {
-        internalSeekPosition = position.coerceAtLeast(0L)
-        primary.seekTo(primary.currentMediaItemIndex, internalSeekPosition!!)
     }
 
     override fun onPositionDiscontinuity(
@@ -201,44 +221,9 @@ internal class CrossfadeController(
         reason: Int
     ) {
         if (reason != Player.DISCONTINUITY_REASON_SEEK) return
-        val expected = internalSeekPosition
-        if (handingOff && expected != null && abs(newPosition.positionMs - expected) < 250L) {
-            internalSeekPosition = null
-            return
-        }
         if (incoming != null) reset()
         blockedFrom = null
         blockedNext = null
-    }
-
-    private fun finishHandoff() {
-        val auxiliary = incoming ?: run { reset(); return }
-        if (primary.currentMediaItem != nextItem || !auxiliary.isPlaying) {
-            reset()
-            return
-        }
-        val now = SystemClock.elapsedRealtime()
-        if (now - handoffStarted > HANDOFF_TIMEOUT_MS) {
-            reset()
-            return
-        }
-        if (!primary.isPlaying) return
-
-        if (handoffRampStarted == 0L) {
-            if (!resynced && abs(primary.currentPosition - auxiliary.currentPosition) > 250L) {
-                resynced = true
-                seekForHandoff(auxiliary.currentPosition)
-                return
-            }
-            handoffRampStarted = now
-        }
-        val fraction = ((now - handoffRampStarted).toFloat() / HANDOFF_RAMP_MS).coerceIn(0f, 1f)
-        primary.volume = baseVolume * fraction
-        auxiliary.volume = baseVolume * (1f - fraction)
-        if (fraction >= 1f) {
-            Log.i(TAG, "Crossfade handoff completed")
-            reset()
-        }
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -260,7 +245,5 @@ internal class CrossfadeController(
         const val TAG = "MusicHubCrossfade"
         const val PREPARE_AHEAD_MS = 15_000L
         const val MIN_OVERLAP_MS = 500L
-        const val HANDOFF_TIMEOUT_MS = 3_000L
-        const val HANDOFF_RAMP_MS = 120L
     }
 }

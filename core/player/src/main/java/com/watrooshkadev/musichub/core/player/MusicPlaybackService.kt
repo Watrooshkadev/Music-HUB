@@ -72,7 +72,7 @@ class MusicPlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         // Balanced buffering: start quickly, then keep a reserve for unstable mobile networks.
-        val loadControl = DefaultLoadControl.Builder()
+        fun newLoadControl() = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 30_000,
                 120_000,
@@ -199,7 +199,7 @@ class MusicPlaybackService : MediaSessionService() {
         }
 
         // Music HUB is audio-only. For DASH manifests, do not download video renditions.
-        val trackSelector = DefaultTrackSelector(this).apply {
+        fun newTrackSelector() = DefaultTrackSelector(this).apply {
             setParameters(
                 buildUponParameters()
                     .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
@@ -207,38 +207,38 @@ class MusicPlaybackService : MediaSessionService() {
             )
         }
 
-        val exoPlayer = ExoPlayer.Builder(this)
-            .setTrackSelector(trackSelector)
+        fun newPlayer() = ExoPlayer.Builder(this)
+            .setTrackSelector(newTrackSelector())
             .setMediaSourceFactory(playbackSourceFactory(6))
-            .setLoadControl(loadControl)
+            .setLoadControl(newLoadControl())
             .setHandleAudioBecomingNoisy(true)
             .build()
 
-        exoPlayer.addAnalyticsListener(EventLogger())
-        exoPlayer.addListener(object : androidx.media3.common.Player.Listener {
+        val sourceListener = object : androidx.media3.common.Player.Listener {
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 val item = mediaItem ?: return
                 if (item.localConfiguration != null && storedItem(item.mediaId) == null) currentSources[item.mediaId] = item
                 publishCacheProgress(item.mediaId, if (storedItem(item.mediaId) != null) 1f else 0f, false)
             }
-        })
+        }
+        val exoPlayer = newPlayer()
+        exoPlayer.addAnalyticsListener(EventLogger())
+        exoPlayer.addListener(sourceListener)
         player = exoPlayer
-        mediaSession = MediaSession.Builder(this, exoPlayer).build()
+        val session = MediaSession.Builder(this, exoPlayer).build()
+        mediaSession = session
         val playbackSettings = getSharedPreferences("music_hub_settings", MODE_PRIVATE)
         crossfadeController = CrossfadeController(
             primary = exoPlayer,
-            createIncoming = {
-                val incomingSelector = DefaultTrackSelector(this).apply {
-                    setParameters(buildUponParameters().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build())
-                }
-                ExoPlayer.Builder(this)
-                    .setTrackSelector(incomingSelector)
-                    .setMediaSourceFactory(playbackSourceFactory(1))
-                    .setLoadControl(DefaultLoadControl.Builder()
-                        .setBufferDurationsMs(5_000, 20_000, 250, 1_000)
-                        .setPrioritizeTimeOverSizeThresholds(true).build())
-                    .setAudioAttributes(exoPlayer.audioAttributes, false)
-                    .build()
+            createIncoming = { newPlayer() },
+            promote = { next ->
+                session.setPlayer(next)
+                player = next
+                next.addAnalyticsListener(EventLogger())
+                next.addListener(sourceListener)
+                sourceListener.onMediaItemTransition(
+                    next.currentMediaItem, androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+                )
             },
             durationSeconds = { playbackSettings.getInt("crossfade_seconds", 0) }
         )
