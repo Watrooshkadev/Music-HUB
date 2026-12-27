@@ -35,6 +35,7 @@ class MusicPlaybackService : MediaSessionService() {
     @Volatile private var cache: SimpleCache? = null
     @Volatile private var offlineSourceFactory: CacheDataSource.Factory? = null
     private val activePreloads = ConcurrentHashMap<String, CacheWriter>()
+    private val completedLengths = ConcurrentHashMap<String, Long>()
     override fun onCreate() {
         super.onCreate()
         // Balanced buffering: start quickly, then keep a reserve for unstable mobile networks.
@@ -92,6 +93,9 @@ class MusicPlaybackService : MediaSessionService() {
                 val trackCacheKey = preloadInfo.third as? String ?: return
                 if (durationSeconds !in 1L..1800L || preloadUrl.isBlank() || trackCacheKey.isBlank()) return
                 val uri = android.net.Uri.parse(preloadUrl)
+                if (activePreloads.containsKey(trackCacheKey)) return
+                var reportedLength = C.LENGTH_UNSET.toLong()
+                var reportedBytes = 0L
                 val writer = CacheWriter(
                     cacheDataSourceFactory.createDataSource(),
                     DataSpec.Builder()
@@ -102,6 +106,8 @@ class MusicPlaybackService : MediaSessionService() {
                         .build(),
                     null,
                     CacheWriter.ProgressListener { requestLength, bytesCached, _ ->
+                        reportedLength = requestLength
+                        reportedBytes = bytesCached
                         val progress = if (requestLength > 0L && requestLength != C.LENGTH_UNSET.toLong()) {
                             (bytesCached.toFloat() / requestLength.toFloat()).coerceIn(0f, 1f)
                         } else 0f
@@ -110,13 +116,16 @@ class MusicPlaybackService : MediaSessionService() {
                         Log.i(TAG, "Full-track preload progress: " + bytesCached + "/" + total + " bytes")
                     }
                 )
-                activePreloads[trackCacheKey] = writer
+                if (activePreloads.putIfAbsent(trackCacheKey, writer) != null) return
                 publishCacheProgress(trackCacheKey, 0f, true)
                 Log.i(TAG, "Full-track preload started from byte 0 for " + trackCacheKey)
                 preloadExecutor.execute {
                     try {
                         runCatching { writer.cache() }
                             .onSuccess {
+                                val metadataLength = androidx.media3.datasource.cache.ContentMetadata.getContentLength(audioCache.getContentMetadata(trackCacheKey))
+                                val length = if (metadataLength > 0) metadataLength else if (reportedLength > 0) reportedLength else reportedBytes
+                                if (length > 0 && audioCache.isCached(trackCacheKey, 0, length)) completedLengths[trackCacheKey] = length
                                 publishCacheProgress(trackCacheKey, 1f, false)
                                 Log.i(TAG, "Full-track preload completed; entire resource cached: " + uri)
                             }
@@ -139,8 +148,40 @@ class MusicPlaybackService : MediaSessionService() {
     private fun exportCachedAudio(trackId: String, url: String?, target: java.io.File): Boolean {
         val audioCache = cache ?: return false
         // Only a contiguous, complete progressive resource can become a standalone file.
-        val length = androidx.media3.datasource.cache.ContentMetadata.getContentLength(audioCache.getContentMetadata(trackId))
+        val metadataLength = androidx.media3.datasource.cache.ContentMetadata.getContentLength(audioCache.getContentMetadata(trackId))
+        val length = if (metadataLength > 0) metadataLength else completedLengths[trackId] ?: -1L
         val complete = length > 0 && audioCache.isCached(trackId, 0, length)
+        if (complete) {
+            val temp = java.io.File(target.parentFile, target.name + ".part")
+            try {
+                var position = 0L
+                temp.outputStream().buffered(128 * 1024).use { output ->
+                    for (span in audioCache.getCachedSpans(trackId)) {
+                        if (position >= length) break
+                        if (span.position + span.length <= position) continue
+                        if (span.position > position) error("Пропуск в аудиокеше")
+                        val file = span.file ?: error("Файл кеша недоступен")
+                        java.io.RandomAccessFile(file, "r").use { input ->
+                            input.seek(position - span.position)
+                            var remaining = minOf(span.position + span.length, length) - position
+                            val buffer = ByteArray(128 * 1024)
+                            while (remaining > 0) {
+                                if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException()
+                                val count = input.read(buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
+                                if (count <= 0) error("Неполный файл кеша")
+                                output.write(buffer, 0, count)
+                                remaining -= count
+                                position += count
+                            }
+                        }
+                    }
+                }
+                if (position != length) error("Неполный аудиокеш")
+                if (!temp.renameTo(target)) error("Не удалось сохранить аудио")
+                Log.i(TAG, "Offline audio copied directly from cache: bytes=$position")
+                return true
+            } finally { temp.delete() }
+        }
         if (!complete && url.isNullOrBlank()) return false
         val factory = if (complete) CacheDataSource.Factory().setCache(audioCache)
             .setUpstreamDataSourceFactory(null).setCacheWriteDataSinkFactory(null)
@@ -214,6 +255,7 @@ class MusicPlaybackService : MediaSessionService() {
         if (intent?.action == ACTION_CLEAR_TRACK_CACHE) {
             val trackId = intent.getStringExtra(EXTRA_TRACK_ID).orEmpty()
             if (trackId.isNotBlank()) {
+                completedLengths.remove(trackId)
                 runCatching { activePreloads.remove(trackId)?.cancel() }
                     .onFailure { Log.w(TAG, "Unable to cancel preload for " + trackId, it) }
                 preloadExecutor.execute {
