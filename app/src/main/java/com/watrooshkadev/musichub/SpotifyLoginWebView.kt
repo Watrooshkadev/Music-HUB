@@ -147,11 +147,16 @@ internal fun SpotifyLoginWebView(
                                 next.style.setProperty('overflow','visible','important');
                               }
                               if(main){
+                                main.style.setProperty('transition','none','important');
+                                main.style.setProperty('animation','none','important');
                                 main.style.setProperty('position','fixed','important');
-                                main.style.setProperty('inset','0','important');
-                                main.style.setProperty('width','100vw','important');
-                                main.style.setProperty('height','100dvh','important');
-                                main.style.setProperty('min-height','100dvh','important');
+                                main.style.setProperty('top','0px','important');
+                                main.style.setProperty('right','0px','important');
+                                main.style.setProperty('bottom','0px','important');
+                                main.style.setProperty('left','0px','important');
+                                main.style.setProperty('width',window.innerWidth+'px','important');
+                                main.style.setProperty('height',window.innerHeight+'px','important');
+                                main.style.setProperty('min-height',window.innerHeight+'px','important');
                                 main.style.setProperty('max-height','none','important');
                                 main.style.setProperty('overflow-y','auto','important');
                                 main.style.setProperty('overflow-x','hidden','important');
@@ -161,7 +166,8 @@ internal fun SpotifyLoginWebView(
                               }
                               return JSON.stringify({
                                 forced:!!main,
-                                main:main&&{position:getComputedStyle(main).position,height:getComputedStyle(main).height,rect:(()=>{const r=main.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()},
+                                viewport:[window.innerWidth,window.innerHeight],
+                                main:main&&{position:getComputedStyle(main).position,height:getComputedStyle(main).height,inlineHeight:main.style.getPropertyValue('height'),inlinePriority:main.style.getPropertyPriority('height'),transition:getComputedStyle(main).transition,rect:(()=>{const r=main.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()},
                                 next:next&&{height:getComputedStyle(next).height},
                                 body:body&&{height:getComputedStyle(body).height}
                               });
