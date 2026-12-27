@@ -108,10 +108,21 @@ class YouTubeMusicRepository {
             Log.i(TAG, "Playlist row sample browseId=$normalized keys=${sample.keys().asSequence().toList()} json=${sample.toString().take(3500)}")
         }
         rows.mapNotNull { renderer ->
-            val videoId = findObjects(renderer, "watchEndpoint")
-                .firstOrNull()?.optString("videoId").orEmpty()
-                .ifBlank { renderer.optJSONObject("playlistItemData")?.optString("videoId").orEmpty() }
-                .ifBlank { renderer.optJSONObject("overlay")?.let { findObjects(it, "watchEndpoint").firstOrNull()?.optString("videoId") }.orEmpty() }
+            val videoId = renderer.optJSONObject("playlistItemData")?.optString("videoId").orEmpty()
+                .ifBlank {
+                    renderer.optJSONObject("overlay")
+                        ?.optJSONObject("musicItemThumbnailOverlayRenderer")
+                        ?.optJSONObject("content")
+                        ?.optJSONObject("musicPlayButtonRenderer")
+                        ?.optJSONObject("playNavigationEndpoint")
+                        ?.optJSONObject("watchEndpoint")
+                        ?.optString("videoId").orEmpty()
+                }
+                .ifBlank {
+                    findObjects(renderer, "watchEndpoint")
+                        .firstNotNullOfOrNull { it.optString("videoId").takeIf(String::isNotBlank) }
+                        .orEmpty()
+                }
             if (videoId.isBlank()) return@mapNotNull null
             val columns = renderer.optJSONArray("flexColumns")
             val title = columns?.optJSONObject(0)
