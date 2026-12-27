@@ -1918,7 +1918,7 @@ private fun MusicHubApp() {
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
                     ) {
-                        if (selectedTab == 1 && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null) {
+                        if (selectedTab == 1 && selectedLibraryPlaylist == null && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null) {
                             item(key = "youtube_library_header", span = { GridItemSpan(maxLineSpan) }) {
                                 Text("YOUTUBE MUSIC", color = Color.White, fontWeight = FontWeight.Bold,
                                     style = MaterialTheme.typography.titleMedium,
@@ -2010,7 +2010,8 @@ private fun MusicHubApp() {
                                         Text(item.title, maxLines = 1, color = Color.White, fontWeight = FontWeight.Bold,
                                             style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp),
                                             overflow = TextOverflow.Ellipsis)
-                                        Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall,
+                                        Text(item.trackCount?.let { "$it треков" } ?: item.subtitle, maxLines = 1,
+                                            style = MaterialTheme.typography.bodySmall,
                                             color = Color.White.copy(alpha = 0.72f), modifier = Modifier.padding(top = 2.dp),
                                             overflow = TextOverflow.Ellipsis)
                                     }
@@ -2117,7 +2118,53 @@ private fun MusicHubApp() {
                                 }
                             }
                         }
-                        if (selectedTab == 1 && (spotifyAccountName.isNotBlank() || selectedSpotifyAlbum != null || selectedSpotifyPlaylist != null || spotifySavedTracks.isNotEmpty())) {
+                        if (selectedTab == 1 && selectedLibraryPlaylist != null) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Text(selectedLibraryPlaylist?.title.orEmpty(), color = Color.White,
+                                        fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall,
+                                        modifier = Modifier.weight(1f))
+                                    TextButton(onClick = {
+                                        selectedLibraryPlaylist = null
+                                        libraryPlaylistTracks = emptyList()
+                                        accountError = null
+                                    }) { Text("Закрыть", color = Color.White) }
+                                }
+                            }
+                            if (libraryPlaylistLoading) item(span = { GridItemSpan(maxLineSpan) }) {
+                                CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                            }
+                            if (!libraryPlaylistLoading && libraryPlaylistTracks.isEmpty()) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Text(accountError ?: "В этом разделе пока нет треков.",
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        modifier = Modifier.padding(vertical = 12.dp))
+                                }
+                            }
+                            items(libraryPlaylistTracks, key = { "youtube_library_track_${it.id}" },
+                                span = { GridItemSpan(maxLineSpan) }) { track ->
+                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0x22FFFFFF))
+                                    .clickable { startTrack(track, libraryPlaylistTracks, libraryPlaylistTracks.indexOf(track)) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    AsyncImage(model = track.thumbnailUrl, contentDescription = null,
+                                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                    Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                                        Text(track.title, color = Color.White, fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(track.artist, color = Color.White.copy(alpha = 0.68f),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Воспроизвести",
+                                        tint = com.watrooshkadev.musichub.ui.theme.HubAccent)
+                                }
+                            }
+                        }
+                        if (selectedTab == 1 && selectedLibraryPlaylist == null && (spotifyAccountName.isNotBlank() || selectedSpotifyAlbum != null || selectedSpotifyPlaylist != null || spotifySavedTracks.isNotEmpty())) {
                             if (selectedSpotifyPlaylist != null) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
                                     Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
