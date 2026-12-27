@@ -321,6 +321,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     var suppressedSuggestionQuery by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf(0) }
+    var previousContentTab by remember { mutableStateOf(0) }
     var offlineTracks by remember { mutableStateOf(readOfflineTracks(context)) }
     val downloadingTracks = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
     var favoriteTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
@@ -695,32 +696,41 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                         }
                     }
                 }
-                track.thumbnailUrl?.let { coverUrl ->
-                    try {
-                        kotlinx.coroutines.withTimeout(8_000L) {
-                            val request = coil.request.ImageRequest.Builder(context).data(coverUrl)
-                                .size(512).allowHardware(false).build()
-                            val result = context.imageLoader.execute(request) as? coil.request.SuccessResult
-                            val bitmap = (result?.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
-                            if (bitmap != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                offlineFile(context, track.id, "cover").outputStream().use {
-                                    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it)
-                                }
-                            }
-                        }
-                    } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
-                        Log.w("MusicHubOffline", "Cover download timed out")
-                    } catch (error: Exception) {
-                        if (error is kotlinx.coroutines.CancellationException) throw error
-                        Log.w("MusicHubOffline", "Cover unavailable", error)
-                    }
-                }
                 val cover = offlineFile(context, track.id, "cover")
                 val saved = YouTubeTrack(track.id, track.title, track.artist, track.durationSeconds,
-                    if (cover.isFile) android.net.Uri.fromFile(cover).toString() else null, track.pageUrl)
+                    if (cover.isFile) android.net.Uri.fromFile(cover).toString() else track.thumbnailUrl, track.pageUrl)
                 offlineTracks = listOf(saved) + offlineTracks.filterNot { it.id == track.id }
                 writeOfflineTracks(context, offlineTracks)
                 Toast.makeText(context, "Трек загружен", Toast.LENGTH_SHORT).show()
+                downloadingTracks.remove(track.id)
+                scope.launch {
+                    track.thumbnailUrl?.let { coverUrl ->
+                        try {
+                            kotlinx.coroutines.withTimeout(8_000L) {
+                                val request = coil.request.ImageRequest.Builder(context).data(coverUrl)
+                                    .size(512).allowHardware(false).build()
+                                val result = context.imageLoader.execute(request) as? coil.request.SuccessResult
+                                val bitmap = (result?.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+                                if (bitmap != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    offlineFile(context, track.id, "cover").outputStream().use {
+                                        bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it)
+                                    }
+                                }
+                            }
+                        } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+                            Log.w("MusicHubOffline", "Cover download timed out")
+                        } catch (error: Exception) {
+                            if (error is kotlinx.coroutines.CancellationException) throw error
+                            Log.w("MusicHubOffline", "Cover unavailable", error)
+                        }
+                    }
+                        val cover = offlineFile(context, track.id, "cover")
+                    if (cover.isFile && offlineTracks.any { it.id == track.id }) {
+                        offlineTracks = offlineTracks.map {
+                            if (it.id == track.id) YouTubeTrack(it.id, it.title, it.artist, it.durationSeconds, android.net.Uri.fromFile(cover).toString(), it.pageUrl) else it
+                        }
+                    }
+                }
             } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
                 Toast.makeText(context, "Время загрузки истекло. Повторите попытку.", Toast.LENGTH_LONG).show()
             } catch (error: Exception) {
@@ -1254,6 +1264,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
         spotifyAlbumTracks = emptyList()
         selectedSpotifySavedTracks = false
     }
+    BackHandler(selectedTab == 3 && !showFullPlayer && !showQueueDialog) { selectedTab = previousContentTab }
     BackHandler(showQueueDialog) { showQueueDialog = false }
     BackHandler(showFullPlayer && !showQueueDialog) { showFullPlayer = false }
 
@@ -1262,13 +1273,24 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
             Icons.Rounded.Home to "Главная",
             Icons.Rounded.LibraryMusic to "Библиотека",
             Icons.Rounded.Favorite to "Избранное",
-            Icons.Rounded.Settings to "Настройки",
             Icons.Rounded.MusicNote to "Загруженные"
         )
     }
 
     Scaffold(
         containerColor = Color.Transparent,
+        topBar = {
+            if (!showFullPlayer) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                IconButton(onClick = {
+                    if (selectedTab == 3) selectedTab = previousContentTab
+                    else { previousContentTab = selectedTab; selectedTab = 3 }
+                }) {
+                    Icon(if (selectedTab == 3) Icons.Rounded.Close else Icons.Rounded.Settings,
+                        contentDescription = if (selectedTab == 3) "Закрыть настройки" else "Настройки", tint = ink)
+                }
+            }
+        },
         bottomBar = {
             if (!showFullPlayer) {
                 Column {
@@ -1438,12 +1460,12 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                         ) {
                             Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                 navItems.forEachIndexed { index, item ->
-                                    val selected = selectedTab == index
+                                    val selected = selectedTab == (if (index == 3) 4 else index)
                                     Column(
                                         Modifier.weight(1f).heightIn(min = 52.dp)
                                             .clip(RoundedCornerShape(22.dp))
                                             .background(if (selected) accent.copy(alpha = 0.13f) else Color.Transparent)
-                                            .clickable { selectedTab = index }
+                                            .clickable { selectedTab = if (index == 3) 4 else index }
                                             .padding(vertical = 5.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.Center
@@ -1456,8 +1478,8 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                             }
                         }
                     } else FloatingGlassNavigationBar(
-                        selectedTab = selectedTab,
-                        onTabSelected = { selectedTab = it },
+                        selectedTab = if (selectedTab == 4) 3 else if (selectedTab == 3) -1 else selectedTab,
+                        onTabSelected = { selectedTab = if (it == 3) 4 else it },
                         items = navItems
                     )
                 }
@@ -3171,6 +3193,13 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                                         tint = ink, modifier = Modifier.size(24.dp))
                                 }
                             } else Spacer(Modifier.size(44.dp))
+                            PlayerIconButton(onClick = {
+                                previousContentTab = if (selectedTab == 3) previousContentTab else selectedTab
+                                showFullPlayer = false
+                                selectedTab = 3
+                            }, size = 44.dp) {
+                                Icon(Icons.Rounded.Settings, contentDescription = "Настройки", tint = ink, modifier = Modifier.size(24.dp))
+                            }
                             PlayerIconButton(onClick = { showQueueDialog = true }, size = 44.dp) {
                                 Icon(Icons.Rounded.QueueMusic, contentDescription = "Очередь воспроизведения",
                                     tint = ink, modifier = Modifier.size(26.dp))
@@ -3204,9 +3233,10 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                             if (activeTrack != null) {
                                 val downloaded = offlineTracks.any { it.id == activeTrack.id }
                                 val downloading = downloadingTracks[activeTrack.id] == true
-                                TextButton(onClick = { downloadTrack(activeTrack) }, enabled = !downloaded && !downloading) {
-                                    if (downloading) CircularProgressIndicator(Modifier.size(18.dp), color = accent, strokeWidth = 2.dp)
-                                    else Text(if (downloaded) "✓" else "Скачать", color = accent, maxLines = 1)
+                                IconButton(onClick = { downloadTrack(activeTrack) }, enabled = !downloaded && !downloading) {
+                                    if (downloading) CircularProgressIndicator(Modifier.size(20.dp), color = accent, strokeWidth = 2.dp)
+                                    else if (downloaded) Icon(Icons.Rounded.Check, contentDescription = "Загружено", tint = accent)
+                                    else Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Скачать", tint = accent, modifier = Modifier.size(28.dp))
                                 }
                             }
                             val activeIsLiked = activeTrack != null && favoriteTracks.any { it.id == activeTrack.id }
