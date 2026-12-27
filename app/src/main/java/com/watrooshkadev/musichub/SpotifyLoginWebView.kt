@@ -50,6 +50,19 @@ internal fun SpotifyLoginWebView(
         factory = { context ->
             val cookies = CookieManager.getInstance()
             cookies.setAcceptCookie(true)
+            // Force a fresh Spotify sign-in each time the user explicitly connects.
+            // Remove only Spotify cookies; keep cookies belonging to other services.
+            listOf("https://accounts.spotify.com", "https://open.spotify.com").forEach { url ->
+                val names = cookies.getCookie(url).orEmpty()
+                    .split(";")
+                    .mapNotNull { item -> item.trim().substringBefore("=").takeIf(String::isNotBlank) }
+                    .distinct()
+                names.forEach { name ->
+                    cookies.setCookie(url, "$name=; Max-Age=0; Path=/")
+                    cookies.setCookie(url, "$name=; Max-Age=0; Path=/; Domain=.spotify.com")
+                }
+            }
+            cookies.flush()
 
             WebView(context).apply {
                 // Work around blank AndroidView/WebView surfaces on some GPU/OS combinations.
