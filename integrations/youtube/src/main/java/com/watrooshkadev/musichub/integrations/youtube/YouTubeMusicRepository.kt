@@ -181,6 +181,14 @@ class YouTubeMusicRepository {
             val body = JSONObject(response.body?.string().orEmpty())
             body.optJSONObject("responseContext")?.optString("visitorData")
                 ?.takeIf { it.isNotBlank() }?.let { cachedVisitorData = it }
+            val shelfHeaders = findObjects(body, "musicCarouselShelfBasicHeaderRenderer")
+                .map { rendererText(it.opt("title")) }.filter { it.isNotBlank() }.distinct().take(12)
+            val navigationCount = findObjects(body, "musicNavigationButtonRenderer").size
+            val playlistCount = findObjects(body, "musicTwoRowItemRenderer").size
+            val trackRowCount = findObjects(body, "musicResponsiveListItemRenderer").size
+            val browseIds = findObjects(body, "browseEndpoint")
+                .map { it.optString("browseId") }.filter { it.isNotBlank() }.distinct().take(12)
+            Log.i(TAG, "Browse diagnostic id=$browseId region=${regionCode ?: "AUTO"} http=${response.code} bytes=${body.toString().length} shelves=${shelfHeaders.joinToString("|")} nav=$navigationCount playlists=$playlistCount trackRows=$trackRowCount browseIds=${browseIds.joinToString("|")}")
             body
         }
     }
