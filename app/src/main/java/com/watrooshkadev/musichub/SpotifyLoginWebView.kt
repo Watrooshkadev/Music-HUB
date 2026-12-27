@@ -18,7 +18,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.weight
 import androidx.compose.ui.viewinterop.AndroidView
 
 private const val SPOTIFY_LOGIN_URL =
