@@ -630,6 +630,41 @@ private fun MusicHubApp() {
         }
     }
 
+    fun playSpotifyAlbumTrack(track: SpotifyTrack) {
+        if (resolvingTrackId != null) return
+        val albumTracks = spotifyAlbumTracks.toList()
+        val selectedIndex = albumTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+        scope.launch {
+            resolvingTrackId = "spotify_album:${track.id}"
+            status = "Подготавливаем очередь альбома Spotify…"
+            try {
+                val matchedTracks = mutableListOf<YouTubeTrack>()
+                albumTracks.drop(selectedIndex).forEach { spotifyTrack ->
+                    val artist = spotifyTrack.artists.joinToString(" ") { it.name }
+                    val matches = repository.searchSongs("${spotifyTrack.name} $artist".trim())
+                    matches.firstOrNull()?.let { match ->
+                        if (matchedTracks.none { it.id == match.id }) matchedTracks += match
+                    }
+                }
+                albumTracks.take(selectedIndex).forEach { spotifyTrack ->
+                    val artist = spotifyTrack.artists.joinToString(" ") { it.name }
+                    val matches = repository.searchSongs("${spotifyTrack.name} $artist".trim())
+                    matches.firstOrNull()?.let { match ->
+                        if (matchedTracks.none { it.id == match.id }) matchedTracks += match
+                    }
+                }
+                if (matchedTracks.isEmpty()) {
+                    throw IllegalStateException("Не удалось найти треки альбома на YouTube Music.")
+                }
+                startTrack(matchedTracks.first(), matchedTracks, 0)
+            } catch (error: Throwable) {
+                status = error.message ?: "Не удалось подготовить очередь альбома."
+            } finally {
+                resolvingTrackId = null
+            }
+        }
+    }
+
     LaunchedEffect(controller) {
         var lastSnapshotSaveAt = 0L
         while (true) {
@@ -2109,7 +2144,7 @@ private fun MusicHubApp() {
                                             style = MaterialTheme.typography.titleSmall,
                                             modifier = Modifier.padding(top = 10.dp),
                                             overflow = TextOverflow.Ellipsis)
-                                        Text(album.artists.joinToString(", ") { it.name }, maxLines = 1,
+                                        Text("${album.totalTracks} треков", maxLines = 1,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = Color.White.copy(alpha = 0.72f),
                                             modifier = Modifier.padding(top = 2.dp),
@@ -2217,7 +2252,7 @@ private fun MusicHubApp() {
                                     Row(
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                                             .background(Color(0x22FFFFFF))
-                                            .clickable { playSpotifyTrack(track) }
+                                            .clickable { playSpotifyAlbumTrack(track) }
                                             .padding(horizontal = 12.dp, vertical = 11.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
