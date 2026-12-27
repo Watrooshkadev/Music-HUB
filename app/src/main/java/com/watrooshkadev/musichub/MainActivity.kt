@@ -157,6 +157,7 @@ import com.watrooshkadev.musichub.core.player.MusicPlaybackService
 import com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicRepository
 import com.watrooshkadev.musichub.integrations.youtube.ResolvedAudioStream
 import com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack
+import com.music.spotify.models.SpotifyPlaylist
 import com.watrooshkadev.musichub.ui.theme.MusicHubTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -255,6 +256,12 @@ private fun MusicHubApp() {
     var accountLoading by remember { mutableStateOf(false) }
     var accountError by remember { mutableStateOf<String?>(null) }
     var showGoogleLogin by remember { mutableStateOf(false) }
+    var showSpotifyLogin by remember { mutableStateOf(false) }
+    var spotifyAccountName by remember { mutableStateOf("") }
+    var spotifyPlaylists by remember { mutableStateOf(emptyList<SpotifyPlaylist>()) }
+    var spotifyLikedSongsCount by remember { mutableStateOf(0) }
+    var spotifyLoading by remember { mutableStateOf(false) }
+    var spotifyError by remember { mutableStateOf<String?>(null) }
     var isSearching by remember { mutableStateOf(false) }
     var resolvingTrackId by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("Загружаем музыку…") }
@@ -392,6 +399,20 @@ private fun MusicHubApp() {
                 updateCheckStatus = "Не удалось проверить обновления"
                 Log.w("MusicHubUpdater", "Update check failed", it)
             }
+    }
+    LaunchedEffect(Unit) {
+        runCatching {
+            SpotifyConnectionManager.restore(context)
+        }.onSuccess { connection ->
+            if (connection != null) {
+                spotifyAccountName = connection.accountName
+                spotifyPlaylists = connection.playlists
+                spotifyLikedSongsCount = connection.likedSongsCount
+            }
+        }.onFailure { error ->
+            spotifyError = error.message ?: "Не удалось восстановить Spotify."
+            Log.w("MusicHubSpotify", "Spotify session restore failed", error)
+        }
     }
     LaunchedEffect(Unit) {
         runCatching { repository.getTrendingMusic(null) }
@@ -1528,6 +1549,40 @@ private fun MusicHubApp() {
                 SettingsContent(
                     youtubeMusicConnected = accountCookie.isNotBlank(),
                     youtubeMusicAccountName = accountDisplayName,
+                    spotifyConnected = spotifyAccountName.isNotBlank(),
+                    spotifyAccountName = spotifyAccountName,
+                    spotifyPlaylists = spotifyPlaylists,
+                    spotifyLikedSongsCount = spotifyLikedSongsCount,
+                    spotifyLoading = spotifyLoading,
+                    spotifyError = spotifyError,
+                    onConnectSpotify = { showSpotifyLogin = true },
+                    onRefreshSpotify = {
+                        if (!spotifyLoading) scope.launch {
+                            spotifyLoading = true
+                            spotifyError = null
+                            runCatching { SpotifyConnectionManager.refresh(context) }
+                                .onSuccess { connection ->
+                                    if (connection != null) {
+                                        spotifyAccountName = connection.accountName
+                                        spotifyPlaylists = connection.playlists
+                                        spotifyLikedSongsCount = connection.likedSongsCount
+                                    } else {
+                                        spotifyAccountName = ""
+                                        spotifyPlaylists = emptyList()
+                                        spotifyLikedSongsCount = 0
+                                    }
+                                }
+                                .onFailure { spotifyError = it.message ?: "Не удалось обновить Spotify." }
+                            spotifyLoading = false
+                        }
+                    },
+                    onLogoutSpotify = {
+                        SpotifyConnectionManager.disconnect(context)
+                        spotifyAccountName = ""
+                        spotifyPlaylists = emptyList()
+                        spotifyLikedSongsCount = 0
+                        spotifyError = null
+                    },
                     accountLoading = accountLoading,
                     accountError = accountError,
                     onConnectYouTubeMusic = { showGoogleLogin = true },
@@ -1980,6 +2035,47 @@ private fun MusicHubApp() {
         )
     }
 
+    if (showSpotifyLogin) {
+        Dialog(onDismissRequest = { showSpotifyLogin = false }) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                shape = RoundedCornerShape(20.dp),
+                color = Color(0xFF111318)
+            ) {
+                Column(Modifier.fillMaxSize()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Вход в Spotify", color = Color.White, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f))
+                        TextButton(onClick = { showSpotifyLogin = false }) {
+                            Text("Закрыть", color = Color.White)
+                        }
+                    }
+                    SpotifyLoginWebView { spDc, spKey ->
+                        showSpotifyLogin = false
+                        spotifyLoading = true
+                        spotifyError = null
+                        scope.launch {
+                            runCatching {
+                                SpotifyConnectionManager.connect(context, spDc, spKey)
+                            }.onSuccess { connection ->
+                                spotifyAccountName = connection.accountName
+                                spotifyPlaylists = connection.playlists
+                                spotifyLikedSongsCount = connection.likedSongsCount
+                            }.onFailure { error ->
+                                spotifyError = error.message ?: "Не удалось подключить Spotify."
+                                Log.w("MusicHubSpotify", "Spotify connection failed", error)
+                            }
+                            spotifyLoading = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (showQueueDialog) {
         Dialog(onDismissRequest = { showQueueDialog = false }) {
             Surface(
@@ -2260,6 +2356,15 @@ private fun MusicHubApp() {
 private fun SettingsContent(
     youtubeMusicConnected: Boolean,
     youtubeMusicAccountName: String,
+    spotifyConnected: Boolean,
+    spotifyAccountName: String,
+    spotifyPlaylists: List<SpotifyPlaylist>,
+    spotifyLikedSongsCount: Int,
+    spotifyLoading: Boolean,
+    spotifyError: String?,
+    onConnectSpotify: () -> Unit,
+    onRefreshSpotify: () -> Unit,
+    onLogoutSpotify: () -> Unit,
     accountLoading: Boolean,
     accountError: String?,
     onConnectYouTubeMusic: () -> Unit,
@@ -2276,7 +2381,6 @@ private fun SettingsContent(
 ) {
     val context = LocalContext.current
     val services = listOf(
-        "Spotify" to "Музыка и плейлисты",
         "Яндекс Музыка" to "Музыка, Моя волна и коллекция",
         "VK Музыка" to "Треки и плейлисты",
         "Apple Music" to "Музыкальная библиотека",
@@ -2344,6 +2448,82 @@ private fun SettingsContent(
                         accountError?.let {
                             Text(it, color = MaterialTheme.colorScheme.error,
                                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+                        }
+                    }
+                }
+            }
+            item {
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    backgroundColor = glassBackground,
+                    borderColor = glassBorder
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.MusicNote, null, tint = Color(0xFF1DB954),
+                                modifier = Modifier.size(28.dp))
+                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                Text("Spotify", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    if (spotifyConnected) spotifyAccountName else "Импорт плейлистов и любимых треков",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.68f)
+                                )
+                            }
+                            Text(if (spotifyConnected) "Подключён" else "Не подключён",
+                                color = if (spotifyConnected) Color(0xFF1DB954) else Color.White.copy(alpha = 0.7f),
+                                style = MaterialTheme.typography.labelMedium)
+                        }
+                        if (spotifyConnected) {
+                            Text("Плейлистов: ${spotifyPlaylists.size} · Любимых треков: $spotifyLikedSongsCount",
+                                color = Color.White.copy(alpha = 0.72f),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(top = 8.dp))
+                            if (spotifyPlaylists.isNotEmpty()) {
+                                Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                                    spotifyPlaylists.take(5).forEach { playlist ->
+                                        Text(
+                                            playlist.name,
+                                            color = Color.White.copy(alpha = 0.88f),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(vertical = 3.dp)
+                                        )
+                                    }
+                                    if (spotifyPlaylists.size > 5) {
+                                        Text("+ ещё ${spotifyPlaylists.size - 5}",
+                                            color = Color.White.copy(alpha = 0.58f),
+                                            style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth().padding(top = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = onRefreshSpotify, enabled = !spotifyLoading) {
+                                    if (spotifyLoading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    else Text("Обновить", color = Color.White)
+                                }
+                                TextButton(onClick = onLogoutSpotify, enabled = !spotifyLoading) {
+                                    Text("Отключить", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        } else {
+                            Box(
+                                Modifier.fillMaxWidth().padding(top = 10.dp).height(42.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0xFF1DB954))
+                                    .pressClickable(onClick = onConnectSpotify),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(if (spotifyLoading) "Подключение…" else "Войти через Spotify",
+                                    color = Color.Black, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        spotifyError?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(top = 6.dp))
                         }
                     }
                 }
