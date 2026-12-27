@@ -108,9 +108,9 @@ internal fun SpotifyLoginWebView(
                     override fun onPageFinished(view: WebView, url: String?) {
                         Log.d("SpotifyWebView", "Page finished: $url, title=${view.title}")
                         view.evaluateJavascript(
-                            "(function(){return JSON.stringify({ready:document.readyState,body:document.body&&document.body.innerText.slice(0,1200),html:document.documentElement&&document.documentElement.innerHTML.slice(0,2500)});})()"
+                            "(function(){const b=document.body,e=[...document.querySelectorAll('input,button,a,[role=button],main,form')].slice(0,25).map(x=>{const s=getComputedStyle(x),r=x.getBoundingClientRect();return {tag:x.tagName,text:(x.innerText||x.getAttribute('aria-label')||'').slice(0,80),display:s.display,visibility:s.visibility,opacity:s.opacity,color:s.color,bg:s.backgroundColor,w:r.width,h:r.height,x:r.x,y:r.y}});const links=[...document.querySelectorAll('link[rel=stylesheet]')].map(x=>({href:x.href,sheet:!!x.sheet}));return JSON.stringify({ready:document.readyState,viewport:[innerWidth,innerHeight],bodyText:b&&b.innerText.slice(0,800),bodyStyle:b&&{display:getComputedStyle(b).display,visibility:getComputedStyle(b).visibility,opacity:getComputedStyle(b).opacity,color:getComputedStyle(b).color,bg:getComputedStyle(b).backgroundColor},bodySize:b&&[b.scrollWidth,b.scrollHeight],elements:e,styles:links,resources:performance.getEntriesByType('resource').filter(x=>x.name.includes('.css')||x.name.includes('.js')).map(x=>({name:x.name,duration:Math.round(x.duration),size:x.transferSize}))})})()"
                         ) { result ->
-                            Log.d("SpotifyWebView", "DOM snapshot: $result")
+                            Log.d("SpotifyWebView", "DOM diagnostics: $result")
                         }
                         capture()
                     }
