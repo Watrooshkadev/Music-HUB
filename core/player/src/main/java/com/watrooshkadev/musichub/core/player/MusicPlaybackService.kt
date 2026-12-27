@@ -18,6 +18,8 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.util.EventLogger
 import androidx.media3.session.MediaSession
@@ -94,7 +96,41 @@ class MusicPlaybackService : MediaSessionService() {
             .setFlags(CacheDataSource.FLAG_BLOCK_ON_CACHE)
         offlineSourceFactory = cacheDataSourceFactory
         runningService = this
-        val dataSourceFactory = cacheDataSourceFactory
+        // Saved tracks must use their exact downloaded representations and must
+        // never try to refresh a signed URL over the network during playback.
+        val cacheOnlyFactory = CacheDataSource.Factory()
+            .setCache(audioCache)
+            .setUpstreamDataSourceFactory(null)
+            .setCacheWriteDataSinkFactory(null)
+            .setFlags(CacheDataSource.FLAG_BLOCK_ON_CACHE)
+        fun playbackSourceFactory(retryCount: Int): MediaSource.Factory {
+            val online = DefaultMediaSourceFactory(cacheDataSourceFactory)
+                .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(retryCount))
+            val offline = DefaultMediaSourceFactory(cacheOnlyFactory)
+                .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(0))
+            val local = DefaultMediaSourceFactory(DefaultDataSource.Factory(this))
+                .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(0))
+            return object : MediaSource.Factory by online {
+                override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+                    val config = mediaItem.localConfiguration
+                    if (config?.uri?.scheme == "content" || config?.uri?.scheme == "file") {
+                        return local.createMediaSource(mediaItem)
+                    }
+                    val saved = storedItem(mediaItem.mediaId)?.localConfiguration
+                    if (saved != null) {
+                        val item = mediaItem.buildUpon()
+                            .setUri(saved.uri)
+                            .setMimeType(saved.mimeType)
+                            .setStreamKeys(saved.streamKeys)
+                            .setCustomCacheKey(saved.customCacheKey)
+                            .build()
+                        Log.i(TAG, "Offline playback: track=${item.mediaId}, mime=${saved.mimeType}, streamKeys=${saved.streamKeys.size}")
+                        return offline.createMediaSource(item)
+                    }
+                    return online.createMediaSource(mediaItem)
+                }
+            }
+        }
 
         // Music HUB is audio-only. For DASH manifests, do not download video renditions.
         val trackSelector = DefaultTrackSelector(this).apply {
@@ -107,10 +143,7 @@ class MusicPlaybackService : MediaSessionService() {
 
         val exoPlayer = ExoPlayer.Builder(this)
             .setTrackSelector(trackSelector)
-            .setMediaSourceFactory(
-                DefaultMediaSourceFactory(dataSourceFactory)
-                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
-            )
+            .setMediaSourceFactory(playbackSourceFactory(6))
             .setLoadControl(loadControl)
             .setHandleAudioBecomingNoisy(true)
             .build()
@@ -134,8 +167,7 @@ class MusicPlaybackService : MediaSessionService() {
                 }
                 ExoPlayer.Builder(this)
                     .setTrackSelector(incomingSelector)
-                    .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory)
-                        .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(1)))
+                    .setMediaSourceFactory(playbackSourceFactory(1))
                     .setLoadControl(DefaultLoadControl.Builder()
                         .setBufferDurationsMs(5_000, 20_000, 250, 1_000)
                         .setPrioritizeTimeOverSizeThresholds(true).build())
