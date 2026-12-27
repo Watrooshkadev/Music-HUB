@@ -96,6 +96,18 @@ data class SpotifySimpleAlbum(
 )
 
 @Serializable
+data class SpotifyAlbum(
+    val id: String,
+    val name: String,
+    val artists: List<SpotifySimpleArtist> = emptyList(),
+    val images: List<SpotifyImage> = emptyList(),
+    val releaseDate: String? = null,
+    val totalTracks: Int = 0,
+    val tracks: List<SpotifyTrack> = emptyList(),
+    val uri: String? = null,
+)
+
+@Serializable
 data class SpotifySavedTrack(
     val track: SpotifyTrack,
 )
