@@ -2619,20 +2619,18 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                     ) {
                         if (selectedTab == 1 && selectedLibraryPlaylist == null && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && !selectedSpotifySavedTracks) {
                             item(key = "youtube_library_header", span = { GridItemSpan(maxLineSpan) }) {
-                                Text("YOUTUBE MUSIC", color = ink, fontWeight = FontWeight.Bold,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
+                                LibrarySectionHeader("YouTube Music", youtubeExpanded) {
+                                    youtubeExpanded = !youtubeExpanded
+                                    libraryDisplayPrefs.edit().putBoolean("library_youtube_expanded", youtubeExpanded).apply()
+                                }
                             }
+                            if (youtubeExpanded) {
                             if (accountCookie.isBlank()) {
                                 item(key = "youtube_connect_hint", span = { GridItemSpan(maxLineSpan) }) {
                                     Text("Подключите YouTube Music, чтобы увидеть плейлисты и альбомы.",
                                         color = ink.copy(alpha = 0.65f),
                                         style = MaterialTheme.typography.bodySmall)
                                 }
-                            }
-                            item(key = "youtube_playlists_label", span = { GridItemSpan(maxLineSpan) }) {
-                                Text("ПЛЕЙЛИСТЫ", color = ink.copy(alpha = 0.78f), fontWeight = FontWeight.SemiBold,
-                                    style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
                             }
                             items(accountPlaylists, key = { "account_playlist_${it.id}" }) { item ->
                                 GlassCard(
@@ -2663,10 +2661,6 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                                     LibraryCollectionContent(item.thumbnailUrl, item.title, item.subtitle, "Плейлист", libraryListView)
                                 }
                             }
-                            if (accountAlbums.isNotEmpty()) item(key = "youtube_albums_label", span = { GridItemSpan(maxLineSpan) }) {
-                                Text("АЛЬБОМЫ", color = ink.copy(alpha = 0.78f), fontWeight = FontWeight.SemiBold,
-                                    style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 10.dp))
-                            }
                             items(accountAlbums, key = { "account_album_${it.id}" }) { item ->
                                 GlassCard(modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
                                     shape = RoundedCornerShape(20.dp), backgroundColor = ink.copy(alpha = 0.12156862745098039f),
@@ -2693,20 +2687,19 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                                     LibraryCollectionContent(item.thumbnailUrl, item.title, item.trackCount?.let { "$it треков" } ?: item.subtitle, "Альбом", libraryListView)
                                 }
                             }
-                            item(key = "spotify_library_header", span = { GridItemSpan(maxLineSpan) }) {
-                                Text("SPOTIFY", color = ink, fontWeight = FontWeight.Bold,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    modifier = Modifier.padding(top = 18.dp, bottom = 2.dp))
                             }
+                            item(key = "spotify_library_header", span = { GridItemSpan(maxLineSpan) }) {
+                                LibrarySectionHeader("Spotify", spotifyExpanded) {
+                                    spotifyExpanded = !spotifyExpanded
+                                    libraryDisplayPrefs.edit().putBoolean("library_spotify_expanded", spotifyExpanded).apply()
+                                }
+                            }
+                            if (spotifyExpanded) {
                             if (spotifyAccountName.isBlank()) {
                                 item(key = "spotify_connect_hint", span = { GridItemSpan(maxLineSpan) }) {
                                     Text("Подключите Spotify, чтобы увидеть плейлисты и альбомы.",
                                         color = ink.copy(alpha = 0.65f), style = MaterialTheme.typography.bodySmall)
                                 }
-                            }
-                            item(key = "spotify_playlists_label", span = { GridItemSpan(maxLineSpan) }) {
-                                Text("ПЛЕЙЛИСТЫ", color = ink.copy(alpha = 0.78f), fontWeight = FontWeight.SemiBold,
-                                    style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
                             }
                             if (spotifySavedTracks.isNotEmpty()) {
                                 item(key = "spotify_saved_tracks_folder") {
@@ -2749,14 +2742,6 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                                         playlist.name, "${playlist.tracks?.total ?: 0} треков", "Плейлист", libraryListView)
                                 }
                             }
-                        }
-                        if (selectedTab == 1 && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && !selectedSpotifySavedTracks && spotifyAlbums.isNotEmpty()) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                Text("АЛЬБОМЫ SPOTIFY", color = ink,
-                                    fontWeight = FontWeight.Bold,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
-                            }
                             items(spotifyAlbums.distinctBy { it.id }, key = { "spotify_album_${it.id}" }) { album ->
                                 GlassCard(
                                     modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
@@ -2781,6 +2766,69 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                                 ) {
                                     LibraryCollectionContent(album.images.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
                                         album.name, "${album.totalTracks} треков", "Альбом", libraryListView)
+                                }
+                            }
+                            }
+                            item(key = "local_library_header", span = { GridItemSpan(maxLineSpan) }) {
+                                LibrarySectionHeader("Локальные файлы", localExpanded) {
+                                    localExpanded = !localExpanded
+                                    libraryDisplayPrefs.edit().putBoolean("library_local_expanded", localExpanded).apply()
+                                }
+                            }
+                            if (localExpanded) {
+                                if (!localAudioGranted) {
+                                    item(key = "local_permission", span = { GridItemSpan(maxLineSpan) }) {
+                                        Column {
+                                            Text("Разрешите доступ к аудиофайлам на устройстве.", color = ink.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall)
+                                            Row {
+                                                TextButton(onClick = { localPermissionLauncher.launch(localAudioPermission()) }) {
+                                                    Text("Разрешить", color = accent)
+                                                }
+                                                TextButton(onClick = {
+                                                    context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                        android.net.Uri.parse("package:" + context.packageName)))
+                                                }) { Text("Настройки доступа", color = ink) }
+                                            }
+                                        }
+                                    }
+                                } else if (localAudioLoading) {
+                                    item(key = "local_loading", span = { GridItemSpan(maxLineSpan) }) {
+                                        CircularProgressIndicator(Modifier.size(20.dp), color = accent, strokeWidth = 2.dp)
+                                    }
+                                } else if (localAudioTracks.isNotEmpty()) {
+                                    item(key = "local_collection") {
+                                        GlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+                                            backgroundColor = ink.copy(alpha = 0.12f), borderColor = ink.copy(alpha = 0.15f),
+                                            onClick = { selectedLocalFiles = true }) {
+                                            if (libraryListView) {
+                                                Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    Box(Modifier.size(width = 66.dp, height = 46.dp).clip(RoundedCornerShape(10.dp))
+                                                        .background(accent.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+                                                        Icon(Icons.Rounded.LibraryMusic, null, tint = accent, modifier = Modifier.size(26.dp))
+                                                    }
+                                                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                                        Text("Музыка на устройстве", color = ink, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        Text("${localAudioTracks.size} треков", color = ink.copy(alpha = 0.72f), style = MaterialTheme.typography.bodySmall)
+                                                    }
+                                                }
+                                            } else {
+                                                Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                                    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))
+                                                        .background(accent.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+                                                        Icon(Icons.Rounded.LibraryMusic, null, tint = accent, modifier = Modifier.size(44.dp))
+                                                    }
+                                                    Text("Музыка на устройстве", color = ink, fontWeight = FontWeight.Bold, maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+                                                    Text("${localAudioTracks.size} треков", color = ink.copy(alpha = 0.72f), style = MaterialTheme.typography.bodySmall)
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    item(key = "local_empty", span = { GridItemSpan(maxLineSpan) }) {
+                                        Text(localAudioError ?: "На устройстве не найдено аудиофайлов.", color = ink.copy(alpha = 0.68f),
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
                                 }
                             }
                         }
@@ -3489,6 +3537,18 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
 }
 
 }
+}
+
+@androidx.compose.runtime.Composable
+private fun LibrarySectionHeader(label: String, expanded: Boolean, onToggle: () -> Unit) {
+    val ink = appearanceInk()
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onToggle)
+        .padding(horizontal = 4.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f))
+        Icon(if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+            contentDescription = if (expanded) "Свернуть" else "Развернуть", tint = ink)
+    }
 }
 
 @androidx.compose.runtime.Composable
