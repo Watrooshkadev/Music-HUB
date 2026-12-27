@@ -79,10 +79,15 @@ internal object SpotifyConnectionManager {
             likedSongsCount = likedCount,
             savedTracks = likedTracks,
             albums = albums,
-        )
+        ).also { saveLibraryCache(context, it) }
     }
 
     suspend fun restore(context: Context): SpotifyConnection? = withContext(Dispatchers.IO) {
+        loadLibraryCache(context)?.let { return@withContext it }
+        restoreFromNetwork(context)
+    }
+
+    private suspend fun restoreFromNetwork(context: Context): SpotifyConnection? = withContext(Dispatchers.IO) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val encryptedSpDc = prefs.getString(KEY_SP_DC, null)?.takeIf { it.isNotBlank() } ?: return@withContext null
         val spDc = decrypt(encryptedSpDc)
@@ -120,10 +125,68 @@ internal object SpotifyConnectionManager {
             likedSongsCount = likedCount,
             savedTracks = likedTracks,
             albums = albums,
-        )
+        ).also { saveLibraryCache(context, it) }
     }
 
-    suspend fun refresh(context: Context): SpotifyConnection? = restore(context)
+    suspend fun refresh(context: Context): SpotifyConnection? = restoreFromNetwork(context)
+
+    private fun saveLibraryCache(context: Context, connection: SpotifyConnection) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString("cached_account_name", connection.accountName)
+            .putString("cached_avatar_url", connection.avatarUrl)
+            .putString("cached_playlists", cacheJson.encodeToString(ListSerializer(SpotifyPlaylist.serializer()), connection.playlists))
+            .putString("cached_saved_tracks", cacheJson.encodeToString(ListSerializer(SpotifyTrack.serializer()), connection.savedTracks))
+            .putString("cached_albums", cacheJson.encodeToString(ListSerializer(SpotifyAlbum.serializer()), connection.albums))
+            .putInt("cached_liked_count", connection.likedSongsCount)
+            .apply()
+    }
+
+    private fun loadLibraryCache(context: Context): SpotifyConnection? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val playlistsRaw = prefs.getString("cached_playlists", null) ?: return null
+        val savedRaw = prefs.getString("cached_saved_tracks", null) ?: return null
+        val albumsRaw = prefs.getString("cached_albums", null) ?: return null
+        return runCatching {
+            SpotifyConnection(
+                accountName = prefs.getString("cached_account_name", "Spotify").orEmpty(),
+                avatarUrl = prefs.getString("cached_avatar_url", null),
+                playlists = cacheJson.decodeFromString(ListSerializer(SpotifyPlaylist.serializer()), playlistsRaw),
+                likedSongsCount = prefs.getInt("cached_liked_count", 0),
+                savedTracks = cacheJson.decodeFromString(ListSerializer(SpotifyTrack.serializer()), savedRaw),
+                albums = cacheJson.decodeFromString(ListSerializer(SpotifyAlbum.serializer()), albumsRaw),
+            )
+        }.getOrNull()
+    }
+
+    fun saveYouTubeMatch(context: Context, spotifyTrackId: String, track: com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack) {
+        val encoded = org.json.JSONObject().apply {
+            put("id", track.id)
+            put("title", track.title)
+            put("artist", track.artist)
+            put("durationSeconds", track.durationSeconds)
+            put("thumbnailUrl", track.thumbnailUrl)
+            put("pageUrl", track.pageUrl)
+        }.toString()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("youtube_match_$spotifyTrackId", encoded).apply()
+    }
+
+    fun getCachedYouTubeTrack(context: Context, spotifyTrackId: String): com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack? {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString("youtube_match_$spotifyTrackId", null) ?: return null
+        return runCatching {
+            val item = org.json.JSONObject(raw)
+            com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack(
+                item.getString("id"),
+                item.optString("title"),
+                item.optString("artist"),
+                item.optLong("durationSeconds", 0L),
+                item.optString("thumbnailUrl").takeIf { it.isNotBlank() && it != "null" },
+                item.optString("pageUrl"),
+            )
+        }.getOrNull()
+    }
 
     fun disconnect(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
