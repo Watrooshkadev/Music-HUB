@@ -1210,7 +1210,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                     queueIndex = savedIndex
                 } else if (activeId.isNotBlank()) {
                     val activeTrack = YouTubeTrack(activeId, currentTitle, currentArtist, duration / 1000L,
-                        currentArtwork, "https://www.youtube.com/watch?v=$activeId")
+                        currentArtwork, if (activeId.startsWith("local:")) activeId.removePrefix("local:") else "https://www.youtube.com/watch?v=$activeId")
                     val insertAt = snapshot.queueIndex.coerceIn(0, snapshot.queue.size)
                     playbackQueue = snapshot.queue.toMutableList().apply { add(insertAt, activeTrack) }
                     queueIndex = insertAt
@@ -1220,7 +1220,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                 }
             } else if (activeId.isNotBlank()) {
                 playbackQueue = listOf(YouTubeTrack(activeId, currentTitle, currentArtist, duration / 1000L, currentArtwork,
-                    "https://www.youtube.com/watch?v=$activeId"))
+                    if (activeId.startsWith("local:")) activeId.removePrefix("local:") else "https://www.youtube.com/watch?v=$activeId"))
                 queueIndex = 0
             }
         } else if (snapshot != null) {
@@ -3573,6 +3573,7 @@ private fun LibraryCollectionContent(imageUrl: String?, title: String, subtitle:
             }
             Text(title, maxLines = 1, color = ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.padding(top = 10.dp), overflow = TextOverflow.Ellipsis)
+            Text(typeLabel, color = accent, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.72f),
                 modifier = Modifier.padding(top = 2.dp), overflow = TextOverflow.Ellipsis)
         }
