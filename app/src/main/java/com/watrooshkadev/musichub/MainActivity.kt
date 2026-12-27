@@ -1136,13 +1136,20 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                     status = "Не удалось воспроизвести сохранённый трек: ${error.errorCodeName}"
                     Log.e("MusicHubOffline", "Offline playback failed: track=$failedId code=${error.errorCodeName}", error)
                     val causes = generateSequence<Throwable>(error) { it.cause }.take(8).toList()
+                    val savedConfig = MusicPlaybackService.savedMediaItem(failedId)?.localConfiguration
                     offlinePlaybackError = buildString {
                         append(error.errorCodeName)
+                        append("\nИсточник: ")
+                        append(savedConfig?.mimeType ?: if (failedId.startsWith("local:")) "Локальный файл" else "Direct Audio")
+                        append("\nАудиодорожки: ")
+                        append(savedConfig?.streamKeys?.joinToString { "${it.periodIndex}/${it.groupIndex}/${it.streamIndex}" } ?: "—")
                         causes.forEach { cause ->
                             append("\n\n")
                             append(cause.javaClass.simpleName)
                             cause.message?.let { append(": "); append(it) }
                         }
+                        append("\n\nМесто ошибки:\n")
+                        append(causes.last().stackTrace.take(16).joinToString("\n") { it.toString() })
                     }
                     return
                 }
