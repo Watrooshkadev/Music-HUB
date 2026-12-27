@@ -1835,14 +1835,15 @@ private fun MusicHubApp() {
                 Text(if (selectedTab == 1) "Библиотека" else "Избранное",
                     color = Color.White, style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
-                Text(
-                    if (selectedTab == 1) "${accountPlaylists.size} плейлистов · ${accountAlbums.size} альбомов · Spotify: ${spotifySavedTracks.size} треков, ${spotifyAlbums.size} альбомов"
-                    else "${favoriteTracks.size} сохранённых композиций",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.70f),
-                    modifier = Modifier.padding(bottom = 16.dp)
-                )
-                if (selectedTab == 1) {
+                if (selectedTab != 1) {
+                    Text(
+                        "${favoriteTracks.size} сохранённых композиций",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.70f),
+                        modifier = Modifier.padding(bottom = 16.dp)
+                    )
+                }
+                if (selectedTab == 1 && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && !selectedSpotifySavedTracks) {
                     if (accountCookie.isBlank()) {
                         Box(
                             modifier = Modifier
