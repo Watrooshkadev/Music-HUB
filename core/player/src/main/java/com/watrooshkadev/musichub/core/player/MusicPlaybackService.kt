@@ -2,9 +2,6 @@ package com.watrooshkadev.musichub.core.player
 
 import android.util.Log
 import android.content.Intent
-import android.content.BroadcastReceiver
-import android.content.IntentFilter
-import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
@@ -37,32 +34,8 @@ class MusicPlaybackService : MediaSessionService() {
     private var cronetEngine: CronetEngine? = null
     private var cache: SimpleCache? = null
     private val activePreloads = ConcurrentHashMap<String, CacheWriter>()
-    private val cacheClearReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: android.content.Context?, intent: Intent?) {
-            if (intent?.action != ACTION_CLEAR_TRACK_CACHE) return
-            val trackId = intent.getStringExtra(EXTRA_TRACK_ID).orEmpty()
-            if (trackId.isBlank()) return
-
-            runCatching { activePreloads.remove(trackId)?.cancel() }
-                .onFailure { Log.w(TAG, "Unable to cancel preload for " + trackId, it) }
-            preloadExecutor.execute {
-                runCatching { cache?.removeResource(trackId) }
-                    .onSuccess { Log.i(TAG, "Removed cached audio for track " + trackId) }
-                    .onFailure { Log.w(TAG, "Unable to remove cached audio for " + trackId, it) }
-                publishCacheProgress(trackId, 0f, false)
-            }
-        }
-    }
-
     override fun onCreate() {
         super.onCreate()
-        ContextCompat.registerReceiver(
-            this,
-            cacheClearReceiver,
-            IntentFilter(ACTION_CLEAR_TRACK_CACHE),
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
-
         // Balanced buffering: start quickly, then keep a reserve for unstable mobile networks.
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -195,10 +168,26 @@ class MusicPlaybackService : MediaSessionService() {
             .setAllowCrossProtocolRedirects(true)
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_CLEAR_TRACK_CACHE) {
+            val trackId = intent.getStringExtra(EXTRA_TRACK_ID).orEmpty()
+            if (trackId.isNotBlank()) {
+                runCatching { activePreloads.remove(trackId)?.cancel() }
+                    .onFailure { Log.w(TAG, "Unable to cancel preload for " + trackId, it) }
+                preloadExecutor.execute {
+                    runCatching { cache?.removeResource(trackId) }
+                        .onSuccess { Log.i(TAG, "Removed cached audio for track " + trackId) }
+                        .onFailure { Log.w(TAG, "Unable to remove cached audio for " + trackId, it) }
+                    publishCacheProgress(trackId, 0f, false)
+                }
+            }
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onDestroy() {
-        runCatching { unregisterReceiver(cacheClearReceiver) }
         mediaSession?.release()
         mediaSession = null
         activePreloads.forEach { runCatching { it.cancel() } }
