@@ -414,7 +414,7 @@ class MusicPlaybackService : MediaSessionService() {
         const val EXTRA_PROGRESS = "progress"
         const val EXTRA_ACTIVE = "active"
         const val TAG = "MusicHubNetwork"
-        const val USER_AGENT = "Music HUB/0.3.2 (Android)"
+        const val USER_AGENT = "Music HUB/0.4.0 (Android)"
         val cronetExecutor = Executors.newFixedThreadPool(4) { runnable ->
             Thread(runnable, "MusicHub-Cronet").apply { isDaemon = true }
         }
