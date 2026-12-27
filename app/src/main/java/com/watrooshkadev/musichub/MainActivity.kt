@@ -1374,7 +1374,7 @@ private fun MusicHubApp() {
                                                     scope.launch {
                                                         runCatching {
                                                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                repository.getCategoryPlaylists(category)
+                                                                repository.getCategoryPlaylists(category, selectedListeningCountry)
                                                             }
                                                         }.onSuccess { categoryPlaylists = it }
                                                             .onFailure { Log.w("MusicHubCategories", "Failed to load category ${category.title}", it) }
