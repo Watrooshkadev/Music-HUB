@@ -124,57 +124,42 @@ internal fun SpotifyLoginWebView(
 
                     override fun onPageFinished(view: WebView, url: String?) {
                         Log.d("SpotifyWebView", "Page finished: $url, title=${view.title}")
-                        // Spotify's login page can report a zero-height body in Android
-                        // WebView even though its form nodes are laid out. Restore a
-                        // viewport-sized document so the page is painted and scrollable.
+                        // Keep the responsive Spotify layout intact. On some Android WebView
+                        // versions the document body collapses to zero height; repair only the
+                        // document flow instead of pinning <main> to a fixed full-screen layer.
                         view.evaluateJavascript(
                             """
                             (function(){
                               const root=document.documentElement;
                               const body=document.body;
-                              const main=document.querySelector('main');
-                              [root,body].forEach(el=>{
+                              const next=document.getElementById('__next');
+                              [root,body,next].forEach(el=>{
                                 if(!el)return;
-                                el.style.setProperty('width','100%','important');
-                                el.style.setProperty('height','100%','important');
-                                el.style.setProperty('min-height','100%','important');
+                                el.style.setProperty('height','auto','important');
+                                el.style.setProperty('min-height','100vh','important');
                                 el.style.setProperty('overflow','visible','important');
                               });
-                              const next=document.getElementById('__next');
-                              if(next){
-                                next.style.setProperty('height','100%','important');
-                                next.style.setProperty('min-height','100%','important');
-                                next.style.setProperty('overflow','visible','important');
-                              }
+                              const main=document.querySelector('main');
                               if(main){
-                                main.style.setProperty('transition','none','important');
-                                main.style.setProperty('animation','none','important');
-                                main.style.setProperty('position','fixed','important');
-                                main.style.setProperty('top','0px','important');
-                                main.style.setProperty('right','0px','important');
-                                main.style.setProperty('bottom','0px','important');
-                                main.style.setProperty('left','0px','important');
-                                main.style.setProperty('width',window.innerWidth+'px','important');
-                                main.style.setProperty('height',window.innerHeight+'px','important');
-                                main.style.setProperty('min-height',window.innerHeight+'px','important');
+                                main.style.setProperty('position','relative','important');
+                                main.style.setProperty('inset','auto','important');
+                                main.style.setProperty('height','auto','important');
+                                main.style.setProperty('min-height','100vh','important');
                                 main.style.setProperty('max-height','none','important');
-                                main.style.setProperty('overflow-y','auto','important');
-                                main.style.setProperty('overflow-x','hidden','important');
-                                main.style.setProperty('z-index','2147483647','important');
-                                main.style.setProperty('background-color','#121212','important');
+                                main.style.setProperty('width','100%','important');
+                                main.style.setProperty('overflow','visible','important');
                                 main.style.setProperty('box-sizing','border-box','important');
                               }
                               return JSON.stringify({
-                                forced:!!main,
                                 viewport:[window.innerWidth,window.innerHeight],
-                                main:main&&{position:getComputedStyle(main).position,height:getComputedStyle(main).height,inlineHeight:main.style.getPropertyValue('height'),inlinePriority:main.style.getPropertyPriority('height'),transition:getComputedStyle(main).transition,rect:(()=>{const r=main.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()},
-                                next:next&&{height:getComputedStyle(next).height},
-                                body:body&&{height:getComputedStyle(body).height}
+                                bodyHeight:body&&getComputedStyle(body).height,
+                                mainHeight:main&&getComputedStyle(main).height,
+                                mainRect:main&&(()=>{const r=main.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()
                               });
                             })()
                             """.trimIndent()
                         ) { result ->
-                            Log.d("SpotifyWebView", "Spotify layout override: $result")
+                            Log.d("SpotifyWebView", "Spotify responsive layout: $result")
                             view.post { view.requestLayout(); view.invalidate() }
                         }
                         capture()
