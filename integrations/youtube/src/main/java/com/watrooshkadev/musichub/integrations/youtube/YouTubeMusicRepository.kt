@@ -33,6 +33,9 @@ data class ResolvedAudioStream(
 
 class YouTubeMusicRepository {
 
+    @Volatile
+    private var cachedVisitorData: String? = null
+
     suspend fun getMoodAndGenreCategories(regionCode: String? = null): List<YouTubeMusicCategory> = withContext(Dispatchers.IO) {
         val response = browsePublic("FEmusic_explore", regionCode = regionCode)
         val shelves = findObjects(response, "musicCarouselShelfRenderer")
@@ -114,30 +117,55 @@ class YouTubeMusicRepository {
             .put("clientVersion", clientVersion)
             .put("hl", "en")
         regionCode?.takeIf { it.matches(Regex("[A-Z]{2}")) }?.let { client.put("gl", it) }
+        // WEB_REMIX responses are degraded and often ignore regional settings
+        // without an anonymous visitor identity. Fetch it once and reuse it.
+        val visitorData = cachedVisitorData ?: runCatching {
+            val visitorContext = JSONObject().put("client", JSONObject()
+                .put("clientName", "WEB_REMIX")
+                .put("clientVersion", clientVersion)
+                .put("hl", "en"))
+            val visitorPayload = JSONObject().put("context", visitorContext)
+            val visitorRequest = okhttp3.Request.Builder()
+                .url("https://music.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
+                .post(visitorPayload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .header("Origin", "https://music.youtube.com")
+                .header("Referer", "https://music.youtube.com/")
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36")
+                .header("X-YouTube-Client-Name", "67")
+                .header("X-YouTube-Client-Version", clientVersion)
+                .build()
+            publicClient.newCall(visitorRequest).execute().use { response ->
+                if (!response.isSuccessful) error("YouTube Music visitor_id HTTP ${response.code}")
+                JSONObject(response.body?.string().orEmpty())
+                    .optJSONObject("responseContext")?.optString("visitorData")
+                    ?.takeIf { it.isNotBlank() }
+            }
+        }.getOrNull()?.also { cachedVisitorData = it }
+
+        if (visitorData != null) client.put("visitorData", visitorData)
         val context = JSONObject().put("client", client)
         val payload = JSONObject().put("context", context).put("browseId", browseId)
         if (!params.isNullOrBlank()) payload.put("params", params)
-        // The Charts page has its own country selector. For this page YouTube
-        // ignores context.client.gl unless the selected country is also sent
-        // through formData, exactly as the Music website does.
+        // Charts require the same explicit country selection as the website.
         if (browseId == "FEmusic_charts" && regionCode != null) {
-            payload.put("formData", JSONObject().put(
-                "selectedValues",
-                JSONArray().put(regionCode)
-            ))
+            payload.put("formData", JSONObject().put("selectedValues", JSONArray().put(regionCode)))
         }
-        val request = okhttp3.Request.Builder()
+        val requestBuilder = okhttp3.Request.Builder()
             .url("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .header("Origin", "https://music.youtube.com")
             .header("Referer", "https://music.youtube.com/")
-            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36")
             .header("X-YouTube-Client-Name", "67")
             .header("X-YouTube-Client-Version", clientVersion)
-            .build()
+        if (!visitorData.isNullOrBlank()) requestBuilder.header("X-Goog-Visitor-Id", visitorData)
+        val request = requestBuilder.build()
         return publicClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) error("YouTube Music вернул HTTP ${response.code}")
-            JSONObject(response.body?.string().orEmpty())
+            val body = JSONObject(response.body?.string().orEmpty())
+            body.optJSONObject("responseContext")?.optString("visitorData")
+                ?.takeIf { it.isNotBlank() }?.let { cachedVisitorData = it }
+            body
         }
     }
 
@@ -215,14 +243,34 @@ class YouTubeMusicRepository {
         val regionalTracks = regionCode?.let { region ->
             runCatching {
                 val charts = browsePublic("FEmusic_charts", regionCode = region)
-                val topSongsShelf = findObjects(charts, "musicCarouselShelfRenderer").firstOrNull { shelf ->
+                // Depending on the WEB_REMIX layout, Top songs can be a
+                // playlist-card carousel or a responsive song shelf.
+                val topSongsCarousel = findObjects(charts, "musicCarouselShelfRenderer").firstOrNull { shelf ->
                     findObjects(shelf, "musicCarouselShelfBasicHeaderRenderer").any { header ->
                         rendererText(header.opt("title")).contains("top songs", ignoreCase = true)
                     }
                 }
-                val firstChart = topSongsShelf?.let { findObjects(it, "musicTwoRowItemRenderer").firstOrNull() }
-                val chartBrowseId = firstChart?.let { findObjects(it, "browseEndpoint").firstOrNull()?.optString("browseId") }.orEmpty()
-                if (chartBrowseId.isBlank()) emptyList() else getPublicPlaylistTracks(chartBrowseId, region)
+                val topSongsShelf = findObjects(charts, "musicShelfRenderer").firstOrNull { shelf ->
+                    rendererText(shelf.opt("title")).contains("top songs", ignoreCase = true)
+                }
+                val directRows = topSongsShelf?.let { findObjects(it, "musicResponsiveListItemRenderer") }.orEmpty()
+                val parsedDirect = directRows.mapNotNull { renderer ->
+                    val videoId = findObjects(renderer, "watchEndpoint").firstOrNull()?.optString("videoId").orEmpty()
+                    val columns = renderer.optJSONArray("flexColumns")
+                    val title = columns?.optJSONObject(0)?.let { findObjects(it, "text").firstOrNull() }?.let(::rendererText).orEmpty()
+                    val artist = columns?.optJSONObject(1)?.let { findObjects(it, "text").firstOrNull() }?.let(::rendererText).orEmpty()
+                    if (videoId.isBlank() || title.isBlank()) null else YouTubeTrack(
+                        id = videoId, title = title, artist = artist.ifBlank { "YouTube Music" },
+                        durationSeconds = 0L, thumbnailUrl = extractThumbnailUrl(renderer)?.let(::upgradeThumbnailUrl),
+                        pageUrl = "https://music.youtube.com/watch?v=$videoId"
+                    )
+                }
+                if (parsedDirect.isNotEmpty()) parsedDirect
+                else {
+                    val firstChart = topSongsCarousel?.let { findObjects(it, "musicTwoRowItemRenderer").firstOrNull() }
+                    val chartBrowseId = firstChart?.let { findObjects(it, "browseEndpoint").firstOrNull()?.optString("browseId") }.orEmpty()
+                    if (chartBrowseId.isBlank()) emptyList() else getPublicPlaylistTracks(chartBrowseId, region)
+                }
             }.getOrDefault(emptyList())
         }.orEmpty()
         if (regionCode != null) {
