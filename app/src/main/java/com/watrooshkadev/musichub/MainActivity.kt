@@ -683,21 +683,25 @@ private fun MusicHubApp() {
                                 } catch (error: Throwable) {
                                     Log.w("MusicHubSpotify", "Background match failed: ${spotifyTrack.name}", error)
                                     null
-                                } ?: run {
+                                }
+                                if (match == null) {
                                     processed++
                                     spotifyIndexingProgress = "Подготовлено: $processed из ${collection.size}"
                                     continue
                                 }
 
-                                val stream = resolvedStreamsByTrack[match.id] ?: try {
-                                    repository.resolveAudioStream(match.pageUrl).also {
-                                        resolvedStreamsByTrack[match.id] = it
+                                val cachedStream = resolvedStreamsByTrack[match.id]
+                                val stream = if (cachedStream != null) cachedStream else {
+                                    try {
+                                        repository.resolveAudioStream(match.pageUrl).also {
+                                            resolvedStreamsByTrack[match.id] = it
+                                        }
+                                    } catch (error: Throwable) {
+                                        Log.w("MusicHubSpotify", "Background stream resolve failed: ${match.title}", error)
+                                        processed++
+                                        spotifyIndexingProgress = "Подготовлено: $processed из ${collection.size}"
+                                        continue
                                     }
-                                } catch (error: Throwable) {
-                                    Log.w("MusicHubSpotify", "Background stream resolve failed: ${match.title}", error)
-                                    processed++
-                                    spotifyIndexingProgress = "Подготовлено: $processed из ${collection.size}"
-                                    continue
                                 }
 
                                 stream.videoUrl?.takeIf { it.isNotBlank() }?.let {
