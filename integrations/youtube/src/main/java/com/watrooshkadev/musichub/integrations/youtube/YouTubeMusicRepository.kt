@@ -33,6 +33,134 @@ data class ResolvedAudioStream(
 
 class YouTubeMusicRepository {
 
+    suspend fun getMoodAndGenreCategories(): List<YouTubeMusicCategory> = withContext(Dispatchers.IO) {
+        val response = browsePublic("FEmusic_explore")
+        val shelves = findObjects(response, "musicCarouselShelfRenderer")
+        val preferred = shelves.firstOrNull { shelf ->
+            val header = shelf.optJSONObject("header")?.toString()?.lowercase().orEmpty()
+            header.contains("mood") || header.contains("genre") ||
+                shelf.toString().lowercase().contains("moods & genres")
+        }
+        val candidates = (preferred?.let(::listOf) ?: shelves).flatMap { shelf ->
+            findObjects(shelf, "musicNavigationButtonRenderer")
+        }
+        candidates.mapNotNull { renderer ->
+            val title = rendererText(renderer.opt("buttonText"))
+            val command = renderer.optJSONObject("clickCommand")
+                ?: renderer.optJSONObject("navigationEndpoint")
+            val endpoint = command?.optJSONObject("browseEndpoint")
+            val params = endpoint?.optString("params").orEmpty()
+            if (title.isBlank() || params.isBlank()) null else YouTubeMusicCategory(title, params)
+        }.distinctBy { it.params }.take(40)
+    }
+
+    suspend fun getCategoryPlaylists(category: YouTubeMusicCategory): List<YouTubeMusicCategoryPlaylist> =
+        withContext(Dispatchers.IO) {
+            val response = browsePublic("FEmusic_moods_and_genres_category", category.params)
+            findObjects(response, "musicTwoRowItemRenderer").mapNotNull { renderer ->
+                val title = rendererText(renderer.opt("title"))
+                val subtitle = rendererText(renderer.opt("subtitle"))
+                val endpoint = findObjects(renderer, "browseEndpoint").firstOrNull()
+                val browseId = endpoint?.optString("browseId").orEmpty()
+                if (title.isBlank() || browseId.isBlank()) return@mapNotNull null
+                val thumbnail = findObjects(renderer, "thumbnail").firstOrNull()
+                    ?.let { findObjects(it, "thumbnails").firstOrNull() }
+                    ?.optJSONArray("thumbnails")
+                    ?.let { array -> (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+                        .lastOrNull()?.optString("url") }
+                YouTubeMusicCategoryPlaylist(
+                    id = browseId,
+                    title = title,
+                    subtitle = subtitle,
+                    thumbnailUrl = thumbnail?.let(::upgradeThumbnailUrl),
+                    browseId = browseId
+                )
+            }.distinctBy { it.browseId }.take(30)
+        }
+
+    suspend fun getPublicPlaylistTracks(browseId: String): List<YouTubeTrack> = withContext(Dispatchers.IO) {
+        val normalized = if (browseId.startsWith("VL")) browseId else "VL$browseId"
+        val response = browsePublic(normalized)
+        findObjects(response, "musicResponsiveListItemRenderer").mapNotNull { renderer ->
+            val endpoint = findObjects(renderer, "watchEndpoint").firstOrNull()
+            val videoId = endpoint?.optString("videoId").orEmpty()
+            if (videoId.isBlank()) return@mapNotNull null
+            val columns = renderer.optJSONArray("flexColumns")
+            val title = columns?.optJSONObject(0)
+                ?.let { findObjects(it, "text").firstOrNull() }
+                ?.let(::rendererText).orEmpty()
+            val artist = columns?.optJSONObject(1)
+                ?.let { findObjects(it, "text").firstOrNull() }
+                ?.let(::rendererText).orEmpty().ifBlank { "YouTube Music" }
+            val thumbnail = findObjects(renderer, "thumbnail").firstOrNull()
+                ?.let { findObjects(it, "thumbnails").firstOrNull() }
+                ?.optJSONArray("thumbnails")
+                ?.let { array -> (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+                    .lastOrNull()?.optString("url") }
+            if (title.isBlank()) return@mapNotNull null
+            YouTubeTrack(
+                id = videoId,
+                title = title,
+                artist = artist,
+                durationSeconds = 0L,
+                thumbnailUrl = thumbnail?.let(::upgradeThumbnailUrl),
+                pageUrl = "https://music.youtube.com/watch?v=$videoId"
+            )
+        }.distinctBy { it.id }.take(100)
+    }
+
+    private fun browsePublic(browseId: String, params: String? = null): JSONObject {
+        val clientVersion = "1.20261220.01.00"
+        val client = JSONObject()
+            .put("clientName", "WEB_REMIX")
+            .put("clientVersion", clientVersion)
+            .put("hl", "en")
+            .put("gl", "US")
+        val context = JSONObject().put("client", client)
+        val payload = JSONObject().put("context", context).put("browseId", browseId)
+        if (!params.isNullOrBlank()) payload.put("params", params)
+        val request = okhttp3.Request.Builder()
+            .url("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .header("Origin", "https://music.youtube.com")
+            .header("Referer", "https://music.youtube.com/")
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36")
+            .header("X-YouTube-Client-Name", "67")
+            .header("X-YouTube-Client-Version", clientVersion)
+            .build()
+        publicClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) error("YouTube Music вернул HTTP ${response.code}")
+            JSONObject(response.body?.string().orEmpty())
+        }
+    }
+
+    private fun findObjects(root: Any?, key: String): List<JSONObject> {
+        val found = mutableListOf<JSONObject>()
+        fun visit(value: Any?) {
+            when (value) {
+                is JSONObject -> {
+                    val child = value.opt(key)
+                    if (child is JSONObject) found += child
+                    val keys = value.keys()
+                    while (keys.hasNext()) visit(value.opt(keys.next()))
+                }
+                is JSONArray -> for (index in 0 until value.length()) visit(value.opt(index))
+            }
+        }
+        visit(root)
+        return found
+    }
+
+    private fun rendererText(value: Any?): String {
+        if (value is String) return value
+        if (value !is JSONObject) return ""
+        value.optString("simpleText").takeIf { it.isNotBlank() }?.let { return it }
+        val runs = value.optJSONArray("runs") ?: return ""
+        return (0 until runs.length()).mapNotNull { runs.optJSONObject(it)?.optString("text") }
+            .joinToString("").trim()
+    }
+
+
     suspend fun searchSongs(query: String): List<YouTubeTrack> = withContext(Dispatchers.IO) {
         require(query.trim().length >= 2) { "Введите минимум два символа" }
         initializeExtractor()
