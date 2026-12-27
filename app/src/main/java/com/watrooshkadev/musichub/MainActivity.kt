@@ -177,6 +177,58 @@ private val LocalHubAppearance = androidx.compose.runtime.compositionLocalOf { H
 private fun appearanceInk() = if (LocalHubAppearance.current == HubAppearance.PEARL) Color(0xFF151515) else Color.White
 @androidx.compose.runtime.Composable
 private fun appearanceAccent() = if (LocalHubAppearance.current == HubAppearance.GLASS) com.watrooshkadev.musichub.ui.theme.HubAccent else MaterialTheme.colorScheme.primary
+private fun offlineFile(context: android.content.Context, id: String, extension: String = "audio"): java.io.File {
+    val safeId = java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
+    return java.io.File(java.io.File(context.filesDir, "offline_cache").apply { mkdirs() }, "$safeId.$extension")
+}
+private fun readOfflineTracks(context: android.content.Context): List<YouTubeTrack> = runCatching {
+    val raw = context.getSharedPreferences("offline_library", 0).getString("tracks", "[]") ?: "[]"
+    val array = JSONArray(raw)
+    buildList {
+        for (i in 0 until array.length()) {
+            val item = array.getJSONObject(i)
+            val id = item.getString("id")
+            if (!offlineFile(context, id).isFile) continue
+            val cover = offlineFile(context, id, "cover")
+            add(YouTubeTrack(id, item.optString("title"), item.optString("artist"), item.optLong("durationSeconds"),
+                if (cover.isFile) android.net.Uri.fromFile(cover).toString() else null, item.getString("pageUrl")))
+        }
+    }
+}.getOrDefault(emptyList())
+private fun writeOfflineTracks(context: android.content.Context, tracks: List<YouTubeTrack>) {
+    val array = JSONArray()
+    tracks.forEach { track ->
+        array.put(JSONObject().put("id", track.id).put("title", track.title).put("artist", track.artist)
+            .put("durationSeconds", track.durationSeconds).put("pageUrl", track.pageUrl))
+    }
+    context.getSharedPreferences("offline_library", 0).edit().putString("tracks", array.toString()).apply()
+}
+private fun offlineMediaItem(context: android.content.Context, track: YouTubeTrack): MediaItem? {
+    val file = offlineFile(context, track.id)
+    if (!file.isFile || file.length() == 0L) return null
+    val cover = offlineFile(context, track.id, "cover")
+    return MediaItem.Builder().setMediaId(track.id).setUri(android.net.Uri.fromFile(file))
+        .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist)
+            .setArtworkUri(if (cover.isFile) android.net.Uri.fromFile(cover) else null).build()).build()
+}
+private fun downloadPrivateResource(url: String, target: java.io.File) {
+    val temp = java.io.File(target.parentFile, target.name + ".part")
+    val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+    try {
+        connection.connectTimeout = 15000
+        connection.readTimeout = 90000
+        connection.setRequestProperty("User-Agent", "Music HUB/0.3.2 (Android)")
+        if (connection.responseCode != 200) error("HTTP " + connection.responseCode)
+        if (connection.contentType?.contains("text/html", ignoreCase = true) == true) error("Сервер вернул HTML вместо файла")
+        val expected = connection.contentLengthLong
+        connection.inputStream.use { input -> temp.outputStream().use { output -> input.copyTo(output) } }
+        if (temp.length() <= 0 || (expected > 0 && temp.length() != expected)) error("Неполная загрузка")
+        if (!temp.renameTo(target)) error("Не удалось сохранить файл")
+    } finally {
+        connection.disconnect()
+        temp.delete()
+    }
+}
 private data class PlaybackSnapshot(val queue: List<YouTubeTrack>, val queueIndex: Int, val positionMs: Long, val playWhenReady: Boolean)
 
 private fun loadPlaybackSnapshot(prefs: android.content.SharedPreferences): PlaybackSnapshot? = runCatching {
@@ -287,6 +339,8 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     var suppressedSuggestionQuery by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf(0) }
+    var offlineTracks by remember { mutableStateOf(readOfflineTracks(context)) }
+    val downloadingTracks = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
     var favoriteTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var accountCookie by remember { mutableStateOf("") }
     var accountVisitorData by remember { mutableStateOf("") }
@@ -637,6 +691,33 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
         return fallbacks
     }
 
+    fun downloadTrack(track: YouTubeTrack) {
+        if (downloadingTracks[track.id] == true || offlineTracks.any { it.id == track.id }) return
+        downloadingTracks[track.id] = true
+        scope.launch {
+            try {
+                val stream = repository.resolveAudioStream(track.pageUrl)
+                val url = stream.fallbackUrl ?: stream.url.takeIf { stream.manifestMimeType == null }
+                    ?: error("Для этого трека нет доступного аудиофайла")
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    downloadPrivateResource(url, offlineFile(context, track.id))
+                    track.thumbnailUrl?.takeIf { it.startsWith("http") }?.let { cover ->
+                        runCatching { downloadPrivateResource(cover, offlineFile(context, track.id, "cover")) }
+                    }
+                }
+                val cover = offlineFile(context, track.id, "cover")
+                val saved = YouTubeTrack(track.id, track.title, track.artist, track.durationSeconds,
+                    if (cover.isFile) android.net.Uri.fromFile(cover).toString() else null, track.pageUrl)
+                offlineTracks = listOf(saved) + offlineTracks.filterNot { it.id == track.id }
+                writeOfflineTracks(context, offlineTracks)
+                Toast.makeText(context, "Трек загружен", Toast.LENGTH_SHORT).show()
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                Toast.makeText(context, error.message ?: "Не удалось скачать трек", Toast.LENGTH_LONG).show()
+            } finally { downloadingTracks.remove(track.id) }
+        }
+    }
+
     fun startTrack(track: YouTubeTrack, queue: List<YouTubeTrack>, index: Int, shouldPlay: Boolean = true, resumePositionMs: Long = 0L, spotifyCollectionKey: String? = null) {
         scope.launch {
             activeSpotifyCollectionKey = spotifyCollectionKey
@@ -645,6 +726,21 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
             fallbackTrackId = ""
             status = "Получаем аудиопоток: ${track.title}"
             try {
+                val localItem = offlineMediaItem(context, track)
+                if (localItem != null) {
+                    val activeController = controller ?: error("Плеер ещё подключается.")
+                    currentVideoUrl = null
+                    videoUrlsByTrack.remove(track.id)
+                    fallbackItemsByTrack.remove(track.id)
+                    playbackQueue = queue
+                    queueIndex = index
+                    activeController.setMediaItem(localItem, resumePositionMs.coerceAtLeast(0L))
+                    activeController.prepare()
+                    if (shouldPlay) activeController.play() else activeController.pause()
+                    savePlaybackSnapshot(playbackPrefs, queue, index, resumePositionMs, shouldPlay)
+                    status = "Воспроизведение из загрузок"
+                    return@launch
+                }
                 val audioStream = resolvedStreamsByTrack[track.id]
                     ?: repository.resolveAudioStream(track.pageUrl).also { resolvedStreamsByTrack[track.id] = it }
                 currentVideoUrl = audioStream.videoUrl
@@ -920,6 +1016,12 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                         mediaController.mediaItemCount <= mediaController.currentMediaItemIndex + 1
                     ) {
                         scope.launch {
+                            val localNext = offlineMediaItem(context, nextTrack)
+                            if (localNext != null) {
+                                if (mediaController.mediaItemCount <= mediaController.currentMediaItemIndex + 1 &&
+                                    playbackQueue.getOrNull(queueIndex + 1)?.id == nextTrack.id) mediaController.addMediaItem(localNext)
+                                return@launch
+                            }
                             runCatching { repository.resolveAudioStream(nextTrack.pageUrl) }
                                 .onSuccess { nextStream ->
                                     nextStream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[nextTrack.id] = it }
@@ -1010,6 +1112,13 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
         }
         val nextTrack = playbackQueue.getOrNull(queueIndex + 1) ?: return
         scope.launch {
+            val localNext = offlineMediaItem(context, nextTrack)
+            if (localNext != null) {
+                if (activeController.currentMediaItemIndex == currentIndex &&
+                    playbackQueue.getOrNull(queueIndex + 1)?.id == nextTrack.id &&
+                    activeController.mediaItemCount <= currentIndex + 1) activeController.addMediaItem(localNext)
+                return@launch
+            }
             runCatching { repository.resolveAudioStream(nextTrack.pageUrl) }
                 .onSuccess { stream ->
                     stream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[nextTrack.id] = it }
@@ -1140,7 +1249,8 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
             Icons.Rounded.Home to "Главная",
             Icons.Rounded.LibraryMusic to "Библиотека",
             Icons.Rounded.Favorite to "Избранное",
-            Icons.Rounded.Settings to "Настройки"
+            Icons.Rounded.Settings to "Настройки",
+            Icons.Rounded.MusicNote to "Загруженные"
         )
     }
 
@@ -1942,6 +2052,38 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                     }
                     }
                     }
+            } else if (selectedTab == 4) {
+                Spacer(Modifier.size(if (classic) 10.dp else 24.dp))
+                Text("Загруженные", color = ink, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("${offlineTracks.size} треков · доступны без интернета", color = ink.copy(alpha = 0.7f),
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
+                if (offlineTracks.isEmpty()) Text("Скачайте композицию из полноэкранного плеера.", color = ink.copy(alpha = 0.7f))
+                else LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    itemsIndexed(offlineTracks, key = { _, track -> track.id }) { index, track ->
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(ink.copy(alpha = 0.07f))
+                            .clickable { startTrack(track, offlineTracks, index) }.padding(6.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            AsyncImage(model = track.thumbnailUrl, contentDescription = null,
+                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)),
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                                Text(track.title, color = ink, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(track.artist, color = ink.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                            }
+                            IconButton(onClick = {
+                                if (controller?.currentMediaItem?.mediaId == track.id || playbackQueue.any { it.id == track.id }) {
+                                    Toast.makeText(context, "Сначала уберите трек из очереди", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    offlineFile(context, track.id).delete()
+                                    offlineFile(context, track.id, "cover").delete()
+                                    offlineTracks = offlineTracks.filterNot { it.id == track.id }
+                                    writeOfflineTracks(context, offlineTracks)
+                                }
+                            }) { Icon(Icons.Rounded.Delete, "Удалить загрузку", tint = ink) }
+                        }
+                    }
+                }
             } else if (selectedTab == 3) {
                 SettingsContent(
                     appearance = appearance,
@@ -3046,6 +3188,14 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                                 Text(currentArtist, color = ink.copy(alpha = 0.7f))
                             } else AnimatedTrackInfo(currentTitle, currentArtist, Modifier.weight(1f))
                             val activeTrack = playbackQueue.getOrNull(queueIndex)
+                            if (activeTrack != null) {
+                                val downloaded = offlineTracks.any { it.id == activeTrack.id }
+                                val downloading = downloadingTracks[activeTrack.id] == true
+                                TextButton(onClick = { downloadTrack(activeTrack) }, enabled = !downloaded && !downloading) {
+                                    if (downloading) CircularProgressIndicator(Modifier.size(18.dp), color = accent, strokeWidth = 2.dp)
+                                    else Text(if (downloaded) "✓" else "Скачать", color = accent, maxLines = 1)
+                                }
+                            }
                             val activeIsLiked = activeTrack != null && favoriteTracks.any { it.id == activeTrack.id }
                             LikeButton(liked = activeIsLiked, onClick = {
                             val active = activeTrack ?: return@LikeButton
