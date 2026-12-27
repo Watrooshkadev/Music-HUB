@@ -613,17 +613,27 @@ private fun MusicHubApp() {
 
     fun playSpotifyTrack(track: SpotifyTrack) {
         if (resolvingTrackId != null) return
+        val savedTracks = spotifySavedTracks.toList()
+        val selectedIndex = savedTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         scope.launch {
-            resolvingTrackId = "spotify:${track.id}"
-            status = "Ищем «${track.name}» на YouTube Music…"
+            resolvingTrackId = "spotify_saved:${track.id}"
+            status = "Подготавливаем очередь сохранённых треков Spotify…"
             try {
-                val artist = track.artists.joinToString(" ") { it.name }
-                val matches = repository.searchSongs("${track.name} $artist".trim())
-                val match = matches.firstOrNull()
-                    ?: throw IllegalStateException("Не удалось найти «${track.name}» на YouTube Music.")
-                startTrack(match, listOf(match), 0)
+                val orderedTracks = savedTracks.drop(selectedIndex) + savedTracks.take(selectedIndex)
+                val matchedTracks = mutableListOf<YouTubeTrack>()
+                orderedTracks.forEach { spotifyTrack ->
+                    val artist = spotifyTrack.artists.joinToString(" ") { it.name }
+                    val matches = repository.searchSongs("${spotifyTrack.name} $artist".trim())
+                    matches.firstOrNull()?.let { match ->
+                        if (matchedTracks.none { it.id == match.id }) matchedTracks += match
+                    }
+                }
+                if (matchedTracks.isEmpty()) {
+                    throw IllegalStateException("Не удалось найти сохранённые треки Spotify на YouTube Music.")
+                }
+                startTrack(matchedTracks.first(), matchedTracks, 0)
             } catch (error: Throwable) {
-                status = error.message ?: "Не удалось найти композицию на YouTube Music."
+                status = error.message ?: "Не удалось подготовить очередь Spotify."
             } finally {
                 resolvingTrackId = null
             }
