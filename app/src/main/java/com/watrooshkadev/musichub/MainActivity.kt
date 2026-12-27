@@ -166,6 +166,14 @@ import com.watrooshkadev.musichub.ui.theme.MusicHubTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+private enum class HubAppearance(val label: String) {
+    GLASS("Glass — Стеклянная"), OBSIDIAN("Obsidian — Тёмная"), PEARL("Pearl — Светлая")
+}
+private val LocalHubAppearance = androidx.compose.runtime.compositionLocalOf { HubAppearance.GLASS }
+@androidx.compose.runtime.Composable
+private fun appearanceInk() = if (LocalHubAppearance.current == HubAppearance.PEARL) Color(0xFF151515) else Color.White
+@androidx.compose.runtime.Composable
+private fun appearanceAccent() = if (LocalHubAppearance.current == HubAppearance.GLASS) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0xFFE50914)
 private data class PlaybackSnapshot(val queue: List<YouTubeTrack>, val queueIndex: Int, val positionMs: Long, val playWhenReady: Boolean)
 
 private fun loadPlaybackSnapshot(prefs: android.content.SharedPreferences): PlaybackSnapshot? = runCatching {
@@ -212,10 +220,31 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightNavigationBars = false
         }
         setContent {
+            val prefs = remember { getSharedPreferences("music_hub_settings", 0) }
+            var appearance by remember { mutableStateOf(HubAppearance.entries.firstOrNull { it.name == prefs.getString("appearance", "GLASS") } ?: HubAppearance.GLASS) }
+            val light = appearance == HubAppearance.PEARL
+            androidx.compose.runtime.SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = light
+                    isAppearanceLightNavigationBars = light
+                }
+            }
             MusicHubTheme {
-                Box(Modifier.fillMaxSize()) {
-                    AmbientMusicBackground()
-                    MusicHubApp()
+                val original = MaterialTheme.colorScheme
+                val palette = if (appearance == HubAppearance.GLASS) original else if (light)
+                    androidx.compose.material3.lightColorScheme(primary = Color(0xFFE50914), onPrimary = Color.White, background = Color(0xFFFAFAFA), surface = Color.White, onSurface = Color(0xFF151515), surfaceVariant = Color(0xFFF2EEEE), onSurfaceVariant = Color(0xFF555555), secondary = Color(0xFFE50914))
+                else androidx.compose.material3.darkColorScheme(primary = Color(0xFFE50914), onPrimary = Color.White, background = Color.Black, surface = Color(0xFF111111), onSurface = Color.White, surfaceVariant = Color(0xFF222222), onSurfaceVariant = Color(0xFFBBBBBB), secondary = Color(0xFFE50914))
+                androidx.compose.runtime.CompositionLocalProvider(LocalHubAppearance provides appearance) {
+                    MaterialTheme(colorScheme = palette, typography = MaterialTheme.typography) {
+                        Box(Modifier.fillMaxSize()) {
+                            if (appearance == HubAppearance.GLASS) AmbientMusicBackground()
+                            else Box(Modifier.fillMaxSize().background(palette.background))
+                            MusicHubApp(appearance) { next ->
+                                appearance = next
+                                prefs.edit().putString("appearance", next.name).apply()
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -224,11 +253,16 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @androidx.compose.runtime.Composable
-private fun MusicHubApp() {
+private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppearance) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val libraryDisplayPrefs = remember(context) { context.getSharedPreferences("music_hub_settings", 0) }
-    var libraryListView by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("library_list_view", false)) }
+    var glassListView by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("library_list_view", false)) }
+    val libraryListView = appearance != HubAppearance.GLASS || glassListView
+    val ink = appearanceInk()
+    val accent = appearanceAccent()
+    val panel = MaterialTheme.colorScheme.surface
+    val classic = appearance != HubAppearance.GLASS
     val repository = remember { YouTubeMusicRepository() }
     val accountRepository = remember { YouTubeMusicAccountRepository() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -1143,16 +1177,16 @@ private fun MusicHubApp() {
                             }
                             .pressClickable(pressedScale = 0.98f, ripple = false) { showFullPlayer = true }
                             .clip(RoundedCornerShape(26.dp))
-                            .background(Color(0xE6141722))
+                            .background(if (classic) panel else Color(0xE6141722))
                             .border(
                                 1.dp,
                                 Brush.linearGradient(
-                                    listOf(Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.10f))
+                                    listOf(ink.copy(alpha = 0.35f), ink.copy(alpha = 0.10f))
                                 ),
                                 RoundedCornerShape(26.dp)
                             )
                     ) {
-                        Crossfade(targetState = currentArtwork, animationSpec = tween(600), label = "mini-backdrop") { art ->
+                        if (!classic) Crossfade(targetState = currentArtwork, animationSpec = tween(600), label = "mini-backdrop") { art ->
                             AsyncImage(
                                 model = art,
                                 contentDescription = null,
@@ -1161,7 +1195,7 @@ private fun MusicHubApp() {
                                 alpha = 0.55f
                             )
                         }
-                        Box(
+                        if (!classic) Box(
                             Modifier.fillMaxSize().background(
                                 Brush.verticalGradient(
                                     listOf(
@@ -1177,10 +1211,10 @@ private fun MusicHubApp() {
                                     Modifier
                                         .size(48.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(Color.White.copy(alpha = 0.10f))
+                                        .background(ink.copy(alpha = 0.10f))
                                         .border(
                                             1.dp,
-                                            Color.White.copy(alpha = 0.25f),
+                                            ink.copy(alpha = 0.25f),
                                             RoundedCornerShape(12.dp)
                                         )
                                 ) {
@@ -1189,7 +1223,10 @@ private fun MusicHubApp() {
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                                     }
                                 }
-                                AnimatedMiniTrackInfo(currentTitle, currentArtist.ifBlank { "YouTube Music" },
+                                if (classic) Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                    Text(currentTitle, color = ink, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(currentArtist.ifBlank { "YouTube Music" }, color = ink.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                } else AnimatedMiniTrackInfo(currentTitle, currentArtist.ifBlank { "YouTube Music" },
                                     Modifier.weight(1f).padding(start = 12.dp))
                                 IconButton(
                                     onClick = { playQueueOffset(-1) },
@@ -1197,13 +1234,13 @@ private fun MusicHubApp() {
                                     modifier = Modifier.size(40.dp)
                                 ) {
                                     Icon(Icons.Rounded.SkipPrevious, contentDescription = "Предыдущий трек",
-                                        tint = Color.White, modifier = Modifier.size(22.dp))
+                                        tint = ink, modifier = Modifier.size(22.dp))
                                 }
                                 IconButton(
                                     onClick = { if (controller?.isPlaying == true) controller?.pause() else controller?.play() },
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(44.dp).then(if (classic) Modifier.background(accent, CircleShape) else Modifier)
                                 ) {
-                                    AnimatedPlayPauseIcon(isPlaying, Color.White, 28.dp)
+                                    AnimatedPlayPauseIcon(isPlaying, if (classic) Color.White else ink, 28.dp)
                                 }
                                 IconButton(
                                     onClick = { playQueueOffset(1) },
@@ -1211,14 +1248,14 @@ private fun MusicHubApp() {
                                     modifier = Modifier.size(40.dp)
                                 ) {
                                     Icon(Icons.Rounded.SkipNext, contentDescription = "Следующий трек",
-                                        tint = Color.White, modifier = Modifier.size(22.dp))
+                                        tint = ink, modifier = Modifier.size(22.dp))
                                 }
                             }
                             Spacer(Modifier.height(4.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(formatDuration(currentPosition / 1000),
                                     modifier = Modifier.width(38.dp),
-                                    color = Color.White.copy(alpha = 0.75f),
+                                    color = ink.copy(alpha = 0.75f),
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1)
                                 PlaybackProgressBar(
@@ -1238,14 +1275,32 @@ private fun MusicHubApp() {
                                 )
                                 Text(formatDuration((duration - currentPosition).coerceAtLeast(0L) / 1000),
                                     modifier = Modifier.width(38.dp),
-                                    color = Color.White.copy(alpha = 0.75f),
+                                    color = ink.copy(alpha = 0.75f),
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1)
                             }
                         }
                     }
                 }
-                    FloatingGlassNavigationBar(
+                    if (classic) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            color = panel, shape = RoundedCornerShape(28.dp),
+                            border = BorderStroke(1.dp, ink.copy(alpha = 0.15f)),
+                            shadowElevation = if (appearance == HubAppearance.PEARL) 6.dp else 0.dp
+                        ) {
+                            NavigationBar(containerColor = Color.Transparent) {
+                                navItems.forEachIndexed { index, item ->
+                                    NavigationBarItem(selected = selectedTab == index, onClick = { selectedTab = index },
+                                        icon = { Icon(item.first, null) }, label = { Text(item.second, maxLines = 1) },
+                                        colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                                            selectedIconColor = accent, selectedTextColor = accent,
+                                            indicatorColor = accent.copy(alpha = 0.13f),
+                                            unselectedIconColor = ink, unselectedTextColor = ink.copy(alpha = 0.75f)))
+                                }
+                            }
+                        }
+                    } else FloatingGlassNavigationBar(
                         selectedTab = selectedTab,
                         onTabSelected = { selectedTab = it },
                         items = navItems
@@ -1308,9 +1363,9 @@ private fun MusicHubApp() {
                 .then(if (selectedTab == 0) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
                 if (selectedTab == 0) {
                     Spacer(Modifier.size(24.dp))
-                    Text("MUSIC HUB", color = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                    Text("MUSIC HUB", color = accent,
                         style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                    Text("Музыка без границ", color = Color.White,
+                    Text("Музыка без границ", color = ink,
                         style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
                     OutlinedTextField(
@@ -1320,17 +1375,17 @@ private fun MusicHubApp() {
                         singleLine = true,
                         shape = RoundedCornerShape(18.dp),
                         colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = Color(0x2EFFFFFF),
-                            unfocusedContainerColor = Color(0x1FFFFFFF),
-                            focusedBorderColor = com.watrooshkadev.musichub.ui.theme.HubAccent,
-                            unfocusedBorderColor = Color(0x33FFFFFF),
-                            focusedLabelColor = com.watrooshkadev.musichub.ui.theme.HubAccent,
-                            unfocusedLabelColor = Color.White.copy(alpha = 0.65f),
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
+                            focusedContainerColor = ink.copy(alpha = 0.1803921568627451f),
+                            unfocusedContainerColor = ink.copy(alpha = 0.12156862745098039f),
+                            focusedBorderColor = accent,
+                            unfocusedBorderColor = ink.copy(alpha = 0.2f),
+                            focusedLabelColor = accent,
+                            unfocusedLabelColor = ink.copy(alpha = 0.65f),
+                            focusedTextColor = ink,
+                            unfocusedTextColor = ink
                         ),
                         label = { Text("Трек, исполнитель или альбом") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = com.watrooshkadev.musichub.ui.theme.HubAccent) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = accent) },
                         trailingIcon = {
                             if (query.isNotEmpty()) {
                                 IconButton(onClick = {
@@ -1341,7 +1396,7 @@ private fun MusicHubApp() {
                                     keyboard?.hide()
                                     focusManager.clearFocus()
                                 }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Очистить поиск", tint = Color.White)
+                                    Icon(Icons.Rounded.Close, contentDescription = "Очистить поиск", tint = ink)
                                 }
                             }
                         },
@@ -1357,7 +1412,7 @@ private fun MusicHubApp() {
                             Modifier.fillMaxWidth().padding(top = 6.dp),
                             shape = RoundedCornerShape(16.dp),
                             backgroundColor = Color(0xF21C202C),
-                            borderColor = Color(0x44FFFFFF)
+                            borderColor = ink.copy(alpha = 0.26666666666666666f)
                         ) {
                             Column(Modifier.padding(vertical = 4.dp)) {
                                 suggestions.forEach { suggestion ->
@@ -1367,7 +1422,7 @@ private fun MusicHubApp() {
                                         suggestions = emptyList()
                                         keyboard?.hide()
                                         focusManager.clearFocus()
-                                    }.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                                    }.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium, color = ink)
                                 }
                             }
                         }
@@ -1381,20 +1436,20 @@ private fun MusicHubApp() {
                             .background(
                                 if (query.trim().length >= 2 && !isSearching)
                                     Brush.horizontalGradient(listOf(Color(0xFFFF2D55), Color(0xFFFF5277)))
-                                else Brush.horizontalGradient(listOf(Color(0x33FFFFFF), Color(0x22FFFFFF)))
+                                else Brush.horizontalGradient(listOf(ink.copy(alpha = 0.2f), ink.copy(alpha = 0.13333333333333333f)))
                             )
                             .pressClickable(enabled = query.trim().length >= 2 && !isSearching) { performSearch() },
                         contentAlignment = Alignment.Center
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (isSearching) {
-                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = ink)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Поиск…", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text("Поиск…", color = ink, fontWeight = FontWeight.SemiBold)
                             } else {
-                                Icon(Icons.Rounded.Search, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Rounded.Search, contentDescription = null, tint = ink, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Найти музыку", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text("Найти музыку", color = ink, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -1405,18 +1460,18 @@ private fun MusicHubApp() {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 TextButton(onClick = { showAllMusicCategories = false }) {
-                                    Text("Назад", color = com.watrooshkadev.musichub.ui.theme.HubAccent)
+                                    Text("Назад", color = accent)
                                 }
-                                Text("Все категории", color = Color.White,
+                                Text("Все категории", color = ink,
                                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             }
                             if (categoryLoading && musicCategories.isEmpty()) {
                                 Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(color = Color.White)
+                                    CircularProgressIndicator(color = ink)
                                 }
                             } else if (musicCategories.isEmpty()) {
                                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                                    Text("Категории пока недоступны", color = Color.White.copy(alpha = 0.7f))
+                                    Text("Категории пока недоступны", color = ink.copy(alpha = 0.7f))
                                 }
                             } else {
                                 Column(
@@ -1432,8 +1487,8 @@ private fun MusicHubApp() {
                                                 GlassCard(
                                                     modifier = Modifier.weight(1f),
                                                     shape = RoundedCornerShape(18.dp),
-                                                    backgroundColor = Color(0x24FFFFFF),
-                                                    borderColor = Color(0x33FFFFFF),
+                                                    backgroundColor = ink.copy(alpha = 0.1411764705882353f),
+                                                    borderColor = ink.copy(alpha = 0.2f),
                                                     onClick = {
                                                         showAllMusicCategories = false
                                                         selectedMusicCategory = category
@@ -1455,7 +1510,7 @@ private fun MusicHubApp() {
                                                 ) {
                                                     Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 18.dp),
                                                         contentAlignment = Alignment.Center) {
-                                                        Text(category.title, color = Color.White,
+                                                        Text(category.title, color = ink,
                                                             style = MaterialTheme.typography.titleSmall,
                                                             fontWeight = FontWeight.SemiBold,
                                                             textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -1470,7 +1525,7 @@ private fun MusicHubApp() {
                         } else {
                         Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("Настроения и жанры", color = Color.White,
+                                Text("Настроения и жанры", color = ink,
                                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                                     modifier = Modifier.weight(1f))
                                 TextButton(onClick = {
@@ -1478,19 +1533,19 @@ private fun MusicHubApp() {
                                     categoryPlaylists = emptyList()
                                     categoryTracks = emptyList()
                                     showAllMusicCategories = true
-                                }) { Text("Все категории", color = com.watrooshkadev.musichub.ui.theme.HubAccent) }
+                                }) { Text("Все категории", color = accent) }
                             }
                             when {
                                 categoryLoading && musicCategories.isEmpty() -> {
                                     Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = ink)
                                         Spacer(Modifier.width(8.dp))
                                         Text("Загружаем категории YouTube Music…",
-                                            color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall)
+                                            color = ink.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
                                 musicCategories.isEmpty() -> Text("Категории пока недоступны",
-                                    color = Color.White.copy(alpha = 0.58f),
+                                    color = ink.copy(alpha = 0.58f),
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.padding(top = 8.dp))
                                 else -> Row(
@@ -1501,8 +1556,8 @@ private fun MusicHubApp() {
                                         val active = selectedMusicCategory?.params == category.params
                                         Box(
                                             Modifier.clip(RoundedCornerShape(18.dp))
-                                                .background(if (active) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0x2EFFFFFF))
-                                                .border(1.dp, if (active) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0x33FFFFFF), RoundedCornerShape(18.dp))
+                                                .background(if (active) accent else ink.copy(alpha = 0.1803921568627451f))
+                                                .border(1.dp, if (active) accent else ink.copy(alpha = 0.2f), RoundedCornerShape(18.dp))
                                                 .clickable {
                                                     selectedMusicCategory = category
                                                     categoryFolderStack = emptyList()
@@ -1520,7 +1575,7 @@ private fun MusicHubApp() {
                                                     }
                                                 }.padding(horizontal = 14.dp, vertical = 9.dp)
                                         ) {
-                                            Text(category.title, color = Color.White,
+                                            Text(category.title, color = ink,
                                                 style = MaterialTheme.typography.labelLarge, maxLines = 1)
                                         }
                                     }
@@ -1529,14 +1584,14 @@ private fun MusicHubApp() {
                             selectedMusicCategory?.let { category ->
                                 Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(categoryFolderStack.lastOrNull()?.title ?: category.title,
-                                        color = Color.White, fontWeight = FontWeight.Bold,
+                                        color = ink, fontWeight = FontWeight.Bold,
                                         style = MaterialTheme.typography.titleSmall)
                                 }
                                 if (categoryLoading) {
                                     CircularProgressIndicator(Modifier.size(20.dp).padding(top = 4.dp),
-                                        strokeWidth = 2.dp, color = Color.White)
+                                        strokeWidth = 2.dp, color = ink)
                                 } else if (categoryPlaylists.isEmpty()) {
-                                    Text("Подборки не найдены", color = Color.White.copy(alpha = 0.62f),
+                                    Text("Подборки не найдены", color = ink.copy(alpha = 0.62f),
                                         style = MaterialTheme.typography.bodySmall)
                                 } else {
                                     Row(
@@ -1546,7 +1601,7 @@ private fun MusicHubApp() {
                                         categoryPlaylists.forEach { playlist ->
                                             Column(
                                                 Modifier.width(138.dp).clip(RoundedCornerShape(16.dp))
-                                                    .background(Color(0x22FFFFFF))
+                                                    .background(ink.copy(alpha = 0.13333333333333333f))
                                                     .clickable {
                                                         categoryLoading = true
                                                         scope.launch {
@@ -1589,12 +1644,12 @@ private fun MusicHubApp() {
                                                     modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)),
                                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop
                                                 )
-                                                Text(playlist.title, color = Color.White, maxLines = 2,
+                                                Text(playlist.title, color = ink, maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis,
                                                     style = MaterialTheme.typography.labelLarge,
                                                     modifier = Modifier.padding(top = 7.dp))
                                                 if (playlist.subtitle.isNotBlank()) Text(playlist.subtitle,
-                                                    color = Color.White.copy(alpha = 0.62f), maxLines = 1,
+                                                    color = ink.copy(alpha = 0.62f), maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                     style = MaterialTheme.typography.labelSmall)
                                             }
@@ -1613,7 +1668,7 @@ private fun MusicHubApp() {
                         label = "status"
                     ) { statusText ->
                         Text(statusText, style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.70f))
+                            color = ink.copy(alpha = 0.70f))
                     }
                     val tracksSectionTitle = when {
                         query.trim().length >= 2 -> "Результаты поиска"
@@ -1626,7 +1681,7 @@ private fun MusicHubApp() {
                         transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
                         label = "heading"
                     ) { heading ->
-                        Text(heading, color = Color.White,
+                        Text(heading, color = ink,
                             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     }
                     AnimatedVisibility(
@@ -1640,17 +1695,17 @@ private fun MusicHubApp() {
                                     .weight(1f)
                                     .height(44.dp)
                                     .clip(RoundedCornerShape(22.dp))
-                                    .background(Color(0x33FFFFFF))
-                                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(22.dp))
+                                    .background(if (classic) accent else ink.copy(alpha = 0.2f))
+                                    .border(1.dp, if (classic) accent else ink.copy(alpha = 0.2f), RoundedCornerShape(22.dp))
                                     .pressClickable(enabled = resolvingTrackId == null) {
                                         startTrack(displayedTracks.first(), displayedTracks, 0)
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = com.watrooshkadev.musichub.ui.theme.HubAccent)
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = if (classic) Color.White else accent)
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Слушать всё", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+                                    Text("Слушать всё", color = if (classic) Color.White else ink, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
                                 }
                             }
                             Box(
@@ -1658,8 +1713,8 @@ private fun MusicHubApp() {
                                     .weight(1f)
                                     .height(44.dp)
                                     .clip(RoundedCornerShape(22.dp))
-                                    .background(Color(0x33FFFFFF))
-                                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(22.dp))
+                                    .background(ink.copy(alpha = 0.2f))
+                                    .border(1.dp, ink.copy(alpha = 0.2f), RoundedCornerShape(22.dp))
                                     .pressClickable(enabled = resolvingTrackId == null) {
                                         val shuffled = displayedTracks.shuffled()
                                         startTrack(shuffled.first(), shuffled, 0)
@@ -1667,9 +1722,9 @@ private fun MusicHubApp() {
                                 contentAlignment = Alignment.Center
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.Shuffle, contentDescription = null, tint = com.watrooshkadev.musichub.ui.theme.HubAccent)
+                                    Icon(Icons.Rounded.Shuffle, contentDescription = null, tint = accent)
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Перемешать", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+                                    Text("Перемешать", color = ink, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
                                 }
                             }
                         }
@@ -1683,8 +1738,8 @@ private fun MusicHubApp() {
                                 GlassCard(
                                     modifier = Modifier.fillMaxWidth().fadeInOnAppear(index),
                                     shape = RoundedCornerShape(16.dp),
-                                    backgroundColor = Color(0x1FFFFFFF),
-                                    borderColor = Color(0x26FFFFFF),
+                                    backgroundColor = ink.copy(alpha = 0.12156862745098039f),
+                                    borderColor = ink.copy(alpha = 0.14901960784313725f),
                                     onClick = {
                                         if (resolvingTrackId == null) {
                                             suggestions = emptyList()
@@ -1706,11 +1761,11 @@ private fun MusicHubApp() {
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop
                                         )
                                         Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                            Text(track.title, color = Color.White, fontWeight = FontWeight.Bold,
+                                            Text(track.title, color = ink, fontWeight = FontWeight.Bold,
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                                                 style = MaterialTheme.typography.titleSmall)
                                             Text(track.artist, modifier = Modifier.padding(top = 3.dp),
-                                                color = Color.White.copy(alpha = 0.72f), maxLines = 1,
+                                                color = ink.copy(alpha = 0.72f), maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 style = MaterialTheme.typography.bodySmall)
                                             val alreadyQueued = playbackQueue.any { it.id == track.id }
@@ -1721,13 +1776,13 @@ private fun MusicHubApp() {
                                             ) {
                                                 if (alreadyQueued) {
                                                     Icon(Icons.Rounded.Check, contentDescription = null,
-                                                        tint = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                                                        tint = accent,
                                                         modifier = Modifier.size(16.dp))
                                                     Spacer(Modifier.width(4.dp))
-                                                    Text("В очереди", color = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                                                    Text("В очереди", color = accent,
                                                         style = MaterialTheme.typography.labelMedium)
                                                 } else {
-                                                    Text("＋ В очередь", color = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                                                    Text("＋ В очередь", color = accent,
                                                         style = MaterialTheme.typography.labelMedium)
                                                 }
                                             }
@@ -1751,8 +1806,8 @@ private fun MusicHubApp() {
                                     GlassCard(
                                         modifier = Modifier.weight(1f).fadeInOnAppear(index),
                                         shape = RoundedCornerShape(20.dp),
-                                        backgroundColor = Color(0x1FFFFFFF),
-                                        borderColor = Color(0x26FFFFFF),
+                                        backgroundColor = ink.copy(alpha = 0.12156862745098039f),
+                                        borderColor = ink.copy(alpha = 0.14901960784313725f),
                                         onClick = {
                                             if (resolvingTrackId == null) {
                                                 suggestions = emptyList()
@@ -1772,7 +1827,7 @@ private fun MusicHubApp() {
                                                 )
                                             }
                                             Text(
-                                                track.title, modifier = Modifier.padding(top = 10.dp), color = Color.White,
+                                                track.title, modifier = Modifier.padding(top = 10.dp), color = ink,
                                                 fontWeight = FontWeight.Bold, maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 style = MaterialTheme.typography.titleSmall
@@ -1780,7 +1835,7 @@ private fun MusicHubApp() {
                                             Text(
                                                 track.artist, modifier = Modifier.padding(top = 2.dp),
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = Color.White.copy(alpha = 0.72f), maxLines = 1,
+                                                color = ink.copy(alpha = 0.72f), maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             val alreadyQueued = playbackQueue.any { it.id == track.id }
@@ -1790,11 +1845,11 @@ private fun MusicHubApp() {
                                                 modifier = Modifier.padding(top = 2.dp)
                                             ) {
                                                 if (alreadyQueued) {
-                                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = com.watrooshkadev.musichub.ui.theme.HubAccent, modifier = Modifier.size(16.dp))
+                                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
                                                     Spacer(Modifier.width(4.dp))
-                                                    Text("В очереди", color = com.watrooshkadev.musichub.ui.theme.HubAccent, style = MaterialTheme.typography.labelMedium)
+                                                    Text("В очереди", color = accent, style = MaterialTheme.typography.labelMedium)
                                                 } else {
-                                                    Text("＋ В очередь", color = com.watrooshkadev.musichub.ui.theme.HubAccent, style = MaterialTheme.typography.labelMedium)
+                                                    Text("＋ В очередь", color = accent, style = MaterialTheme.typography.labelMedium)
                                                 }
                                             }
                                         }
@@ -1808,9 +1863,11 @@ private fun MusicHubApp() {
                     }
             } else if (selectedTab == 3) {
                 SettingsContent(
+                    appearance = appearance,
+                    onAppearanceChange = onAppearanceChange,
                     libraryListView = libraryListView,
                     onLibraryListViewChange = { enabled ->
-                        libraryListView = enabled
+                        glassListView = enabled
                         libraryDisplayPrefs.edit().putBoolean("library_list_view", enabled).apply()
                     },
                     youtubeMusicConnected = accountCookie.isNotBlank(),
@@ -1952,16 +2009,16 @@ private fun MusicHubApp() {
             } else {
                 Spacer(Modifier.size(24.dp))
                 Text(if (selectedTab == 1) "МОЯ МУЗЫКА" else "КОЛЛЕКЦИЯ",
-                    color = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                    color = accent,
                     style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 Text(if (selectedTab == 1) "Библиотека" else "Избранное",
-                    color = Color.White, style = MaterialTheme.typography.headlineMedium,
+                    color = ink, style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
                 if (selectedTab != 1) {
                     Text(
                         "${favoriteTracks.size} сохранённых композиций",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.70f),
+                        color = ink.copy(alpha = 0.70f),
                         modifier = Modifier.padding(bottom = 16.dp)
                     )
                 }
@@ -1977,14 +2034,14 @@ private fun MusicHubApp() {
                                 .pressClickable { showGoogleLogin = true },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("Войти через Google и загрузить библиотеку", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("Войти через Google и загрузить библиотеку", color = ink, fontWeight = FontWeight.SemiBold)
                         }
                     }
                     if (accountLoading) {
                         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = ink)
                             Spacer(Modifier.width(8.dp))
-                            Text("Синхронизация библиотеки…", style = MaterialTheme.typography.bodySmall, color = Color.White)
+                            Text("Синхронизация библиотеки…", style = MaterialTheme.typography.bodySmall, color = ink)
                         }
                     }
                     accountError?.let {
@@ -2001,17 +2058,17 @@ private fun MusicHubApp() {
                                 .weight(1f)
                                 .height(44.dp)
                                 .clip(RoundedCornerShape(22.dp))
-                                .background(Color(0x33FFFFFF))
-                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(22.dp))
+                                .background(ink.copy(alpha = 0.2f))
+                                .border(1.dp, ink.copy(alpha = 0.2f), RoundedCornerShape(22.dp))
                                 .pressClickable(enabled = resolvingTrackId == null) {
                                     startTrack(displayedTracks.first(), displayedTracks, 0)
                                 },
                             contentAlignment = Alignment.Center
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = com.watrooshkadev.musichub.ui.theme.HubAccent)
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = accent)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Воспроизвести", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+                                Text("Воспроизвести", color = ink, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
                             }
                         }
                         Box(
@@ -2019,8 +2076,8 @@ private fun MusicHubApp() {
                                 .weight(1f)
                                 .height(44.dp)
                                 .clip(RoundedCornerShape(22.dp))
-                                .background(Color(0x33FFFFFF))
-                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(22.dp))
+                                .background(ink.copy(alpha = 0.2f))
+                                .border(1.dp, ink.copy(alpha = 0.2f), RoundedCornerShape(22.dp))
                                 .pressClickable(enabled = resolvingTrackId == null) {
                                     val shuffled = displayedTracks.shuffled()
                                     startTrack(shuffled.first(), shuffled, 0)
@@ -2028,9 +2085,9 @@ private fun MusicHubApp() {
                             contentAlignment = Alignment.Center
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Shuffle, contentDescription = null, tint = com.watrooshkadev.musichub.ui.theme.HubAccent)
+                                Icon(Icons.Rounded.Shuffle, contentDescription = null, tint = accent)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Перемешать", color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+                                Text("Перемешать", color = ink, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
                             }
                         }
                     }
@@ -2041,7 +2098,7 @@ private fun MusicHubApp() {
                             if (selectedTab == 1 && accountCookie.isBlank()) "Войдите в YouTube Music, чтобы загрузить свои плейлисты."
                             else if (selectedTab == 1) "В подключённых аккаунтах пока нет плейлистов, альбомов или сохранённых треков."
                             else "Здесь появятся треки, добавленные в избранное.",
-                            color = Color.White.copy(alpha = 0.70f)
+                            color = ink.copy(alpha = 0.70f)
                         )
                     }
                 } else {
@@ -2057,8 +2114,8 @@ private fun MusicHubApp() {
                                 GlassCard(
                                     modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(index),
                                     shape = RoundedCornerShape(18.dp),
-                                    backgroundColor = if (isCurrentTrack) Color(0x3DFF2D55) else Color(0x24FFFFFF),
-                                    borderColor = if (isCurrentTrack) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0x33FFFFFF),
+                                    backgroundColor = if (isCurrentTrack) Color(0x3DFF2D55) else ink.copy(alpha = 0.1411764705882353f),
+                                    borderColor = if (isCurrentTrack) accent else ink.copy(alpha = 0.2f),
                                     onClick = {
                                         if (resolvingTrackId == null && !isCurrentTrack) {
                                             startTrack(track, displayedTracks, index)
@@ -2073,7 +2130,7 @@ private fun MusicHubApp() {
                                     ) {
                                         Box(
                                             Modifier.size(58.dp).clip(RoundedCornerShape(12.dp))
-                                                .background(Color.White.copy(alpha = 0.08f))
+                                                .background(ink.copy(alpha = 0.08f))
                                         ) {
                                             AsyncImage(
                                                 model = track.thumbnailUrl,
@@ -2086,14 +2143,14 @@ private fun MusicHubApp() {
                                                     Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)),
                                                     contentAlignment = Alignment.Center
                                                 ) {
-                                                    AnimatedPlayPauseIcon(isPlaying, Color.White, 26.dp)
+                                                    AnimatedPlayPauseIcon(isPlaying, ink, 26.dp)
                                                 }
                                             }
                                         }
                                         Column(Modifier.weight(1f).padding(start = 12.dp)) {
                                             Text(
                                                 track.title,
-                                                color = Color.White,
+                                                color = ink,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
@@ -2101,7 +2158,7 @@ private fun MusicHubApp() {
                                             )
                                             Text(
                                                 track.artist,
-                                                color = Color.White.copy(alpha = 0.70f),
+                                                color = ink.copy(alpha = 0.70f),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 style = MaterialTheme.typography.bodySmall,
@@ -2110,7 +2167,7 @@ private fun MusicHubApp() {
                                             if (isCurrentTrack) {
                                                 Text(
                                                     if (isPlaying) "Сейчас играет" else "Сейчас выбрано",
-                                                    color = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                                                    color = accent,
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.SemiBold,
                                                     modifier = Modifier.padding(top = 3.dp)
@@ -2124,7 +2181,7 @@ private fun MusicHubApp() {
                                             Icon(
                                                 if (alreadyQueued) Icons.Rounded.Check else Icons.Rounded.QueueMusic,
                                                 contentDescription = if (alreadyQueued) "Уже в очереди" else "Добавить в очередь",
-                                                tint = if (alreadyQueued) com.watrooshkadev.musichub.ui.theme.HubAccent else Color.White
+                                                tint = if (alreadyQueued) accent else ink
                                             )
                                         }
                                     }
@@ -2141,27 +2198,27 @@ private fun MusicHubApp() {
                     ) {
                         if (selectedTab == 1 && selectedLibraryPlaylist == null && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && !selectedSpotifySavedTracks) {
                             item(key = "youtube_library_header", span = { GridItemSpan(maxLineSpan) }) {
-                                Text("YOUTUBE MUSIC", color = Color.White, fontWeight = FontWeight.Bold,
+                                Text("YOUTUBE MUSIC", color = ink, fontWeight = FontWeight.Bold,
                                     style = MaterialTheme.typography.titleMedium,
                                     modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
                             }
                             if (accountCookie.isBlank()) {
                                 item(key = "youtube_connect_hint", span = { GridItemSpan(maxLineSpan) }) {
                                     Text("Подключите YouTube Music, чтобы увидеть плейлисты и альбомы.",
-                                        color = Color.White.copy(alpha = 0.65f),
+                                        color = ink.copy(alpha = 0.65f),
                                         style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                             item(key = "youtube_playlists_label", span = { GridItemSpan(maxLineSpan) }) {
-                                Text("ПЛЕЙЛИСТЫ", color = Color.White.copy(alpha = 0.78f), fontWeight = FontWeight.SemiBold,
+                                Text("ПЛЕЙЛИСТЫ", color = ink.copy(alpha = 0.78f), fontWeight = FontWeight.SemiBold,
                                     style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
                             }
                             items(accountPlaylists, key = { "account_playlist_${it.id}" }) { item ->
                                 GlassCard(
                                     modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
                                     shape = RoundedCornerShape(20.dp),
-                                    backgroundColor = if (selectedLibraryPlaylist?.id == item.id) Color(0x3DFF2D55) else Color(0x1FFFFFFF),
-                                    borderColor = if (selectedLibraryPlaylist?.id == item.id) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0x26FFFFFF),
+                                    backgroundColor = if (selectedLibraryPlaylist?.id == item.id) Color(0x3DFF2D55) else ink.copy(alpha = 0.12156862745098039f),
+                                    borderColor = if (selectedLibraryPlaylist?.id == item.id) accent else ink.copy(alpha = 0.14901960784313725f),
                                     onClick = {
                                         if (!libraryPlaylistLoading) {
                                             selectedLibraryPlaylist = item
@@ -2186,13 +2243,13 @@ private fun MusicHubApp() {
                                 }
                             }
                             if (accountAlbums.isNotEmpty()) item(key = "youtube_albums_label", span = { GridItemSpan(maxLineSpan) }) {
-                                Text("АЛЬБОМЫ", color = Color.White.copy(alpha = 0.78f), fontWeight = FontWeight.SemiBold,
+                                Text("АЛЬБОМЫ", color = ink.copy(alpha = 0.78f), fontWeight = FontWeight.SemiBold,
                                     style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 10.dp))
                             }
                             items(accountAlbums, key = { "account_album_${it.id}" }) { item ->
                                 GlassCard(modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
-                                    shape = RoundedCornerShape(20.dp), backgroundColor = Color(0x1FFFFFFF),
-                                    borderColor = Color(0x26FFFFFF),
+                                    shape = RoundedCornerShape(20.dp), backgroundColor = ink.copy(alpha = 0.12156862745098039f),
+                                    borderColor = ink.copy(alpha = 0.14901960784313725f),
                                     onClick = {
                                         if (!libraryPlaylistLoading && accountCookie.isNotBlank()) {
                                             selectedLibraryPlaylist = item
@@ -2216,18 +2273,18 @@ private fun MusicHubApp() {
                                 }
                             }
                             item(key = "spotify_library_header", span = { GridItemSpan(maxLineSpan) }) {
-                                Text("SPOTIFY", color = Color.White, fontWeight = FontWeight.Bold,
+                                Text("SPOTIFY", color = ink, fontWeight = FontWeight.Bold,
                                     style = MaterialTheme.typography.titleMedium,
                                     modifier = Modifier.padding(top = 18.dp, bottom = 2.dp))
                             }
                             if (spotifyAccountName.isBlank()) {
                                 item(key = "spotify_connect_hint", span = { GridItemSpan(maxLineSpan) }) {
                                     Text("Подключите Spotify, чтобы увидеть плейлисты и альбомы.",
-                                        color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodySmall)
+                                        color = ink.copy(alpha = 0.65f), style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                             item(key = "spotify_playlists_label", span = { GridItemSpan(maxLineSpan) }) {
-                                Text("ПЛЕЙЛИСТЫ", color = Color.White.copy(alpha = 0.78f), fontWeight = FontWeight.SemiBold,
+                                Text("ПЛЕЙЛИСТЫ", color = ink.copy(alpha = 0.78f), fontWeight = FontWeight.SemiBold,
                                     style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
                             }
                             if (spotifySavedTracks.isNotEmpty()) {
@@ -2235,8 +2292,8 @@ private fun MusicHubApp() {
                                     GlassCard(
                                         modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
                                         shape = RoundedCornerShape(20.dp),
-                                        backgroundColor = Color(0x1FFFFFFF),
-                                        borderColor = Color(0x26FFFFFF),
+                                        backgroundColor = ink.copy(alpha = 0.12156862745098039f),
+                                        borderColor = ink.copy(alpha = 0.14901960784313725f),
                                         onClick = {
                                             selectedSpotifyPlaylist = null
                                             selectedSpotifyAlbum = null
@@ -2250,8 +2307,8 @@ private fun MusicHubApp() {
                             }
                             items(spotifyPlaylists.distinctBy { it.id }, key = { "spotify_playlist_${it.id}" }) { playlist ->
                                 GlassCard(modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
-                                    shape = RoundedCornerShape(20.dp), backgroundColor = Color(0x1FFFFFFF),
-                                    borderColor = Color(0x26FFFFFF),
+                                    shape = RoundedCornerShape(20.dp), backgroundColor = ink.copy(alpha = 0.12156862745098039f),
+                                    borderColor = ink.copy(alpha = 0.14901960784313725f),
                                     onClick = {
                                         if (!spotifyPlaylistLoading) {
                                             selectedSpotifyPlaylist = playlist
@@ -2274,7 +2331,7 @@ private fun MusicHubApp() {
                         }
                         if (selectedTab == 1 && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && !selectedSpotifySavedTracks && spotifyAlbums.isNotEmpty()) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
-                                Text("АЛЬБОМЫ SPOTIFY", color = Color.White,
+                                Text("АЛЬБОМЫ SPOTIFY", color = ink,
                                     fontWeight = FontWeight.Bold,
                                     style = MaterialTheme.typography.labelLarge,
                                     modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
@@ -2283,8 +2340,8 @@ private fun MusicHubApp() {
                                 GlassCard(
                                     modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
                                     shape = RoundedCornerShape(20.dp),
-                                    backgroundColor = if (selectedSpotifyAlbum?.id == album.id) Color(0x3DFF2D55) else Color(0x1FFFFFFF),
-                                    borderColor = if (selectedSpotifyAlbum?.id == album.id) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0x26FFFFFF),
+                                    backgroundColor = if (selectedSpotifyAlbum?.id == album.id) Color(0x3DFF2D55) else ink.copy(alpha = 0.12156862745098039f),
+                                    borderColor = if (selectedSpotifyAlbum?.id == album.id) accent else ink.copy(alpha = 0.14901960784313725f),
                                     onClick = {
                                         if (!spotifyAlbumLoading) {
                                             selectedSpotifyAlbum = album
@@ -2310,30 +2367,30 @@ private fun MusicHubApp() {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
-                                    Text(selectedLibraryPlaylist?.title.orEmpty(), color = Color.White,
+                                    Text(selectedLibraryPlaylist?.title.orEmpty(), color = ink,
                                         fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall,
                                         modifier = Modifier.weight(1f))
                                     TextButton(onClick = {
                                         selectedLibraryPlaylist = null
                                         libraryPlaylistTracks = emptyList()
                                         accountError = null
-                                    }) { Text("Закрыть", color = Color.White) }
+                                    }) { Text("Закрыть", color = ink) }
                                 }
                             }
                             if (libraryPlaylistLoading) item(span = { GridItemSpan(maxLineSpan) }) {
-                                CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                                CircularProgressIndicator(Modifier.size(20.dp), color = ink, strokeWidth = 2.dp)
                             }
                             if (!libraryPlaylistLoading && libraryPlaylistTracks.isEmpty()) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
                                     Text(accountError ?: "В этом разделе пока нет треков.",
-                                        color = Color.White.copy(alpha = 0.72f),
+                                        color = ink.copy(alpha = 0.72f),
                                         modifier = Modifier.padding(vertical = 12.dp))
                                 }
                             }
                             items(libraryPlaylistTracks, key = { "youtube_library_track_${it.id}" },
                                 span = { GridItemSpan(maxLineSpan) }) { track ->
                                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                    .background(Color(0x22FFFFFF))
+                                    .background(ink.copy(alpha = 0.13333333333333333f))
                                     .clickable { startTrack(track, libraryPlaylistTracks, libraryPlaylistTracks.indexOf(track)) }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
@@ -2341,14 +2398,14 @@ private fun MusicHubApp() {
                                         modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
                                         contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                                     Column(Modifier.weight(1f).padding(start = 11.dp)) {
-                                        Text(track.title, color = Color.White, fontWeight = FontWeight.SemiBold,
+                                        Text(track.title, color = ink, fontWeight = FontWeight.SemiBold,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(track.artist, color = Color.White.copy(alpha = 0.68f),
+                                        Text(track.artist, color = ink.copy(alpha = 0.68f),
                                             style = MaterialTheme.typography.bodySmall,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Icon(Icons.Rounded.PlayArrow, contentDescription = "Воспроизвести",
-                                        tint = com.watrooshkadev.musichub.ui.theme.HubAccent)
+                                        tint = accent)
                                 }
                             }
                         }
@@ -2357,10 +2414,10 @@ private fun MusicHubApp() {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
                                     Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
-                                        Text("Сохранённые треки", color = Color.White, fontWeight = FontWeight.Bold,
+                                        Text("Сохранённые треки", color = ink, fontWeight = FontWeight.Bold,
                                             style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                                         TextButton(onClick = { selectedSpotifySavedTracks = false }) {
-                                            Text("Закрыть", color = Color.White)
+                                            Text("Закрыть", color = ink)
                                         }
                                     }
                                 }
@@ -2368,7 +2425,7 @@ private fun MusicHubApp() {
                                     span = { GridItemSpan(maxLineSpan) }) { track ->
                                     val trackPlaying = isPlaying && currentTitle.equals(track.name, ignoreCase = true)
                                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                        .background(if (trackPlaying) Color(0x35FF2D55) else Color(0x22FFFFFF))
+                                        .background(if (trackPlaying) Color(0x35FF2D55) else ink.copy(alpha = 0.13333333333333333f))
                                         .clickable { playSpotifyTrack(track) }
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
@@ -2379,35 +2436,35 @@ private fun MusicHubApp() {
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop
                                         )
                                         Column(Modifier.weight(1f).padding(start = 11.dp)) {
-                                            Text(track.name, color = if (trackPlaying) com.watrooshkadev.musichub.ui.theme.HubAccent else Color.White,
+                                            Text(track.name, color = if (trackPlaying) accent else ink,
                                                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(if (trackPlaying) "СЕЙЧАС ИГРАЕТ · " + track.artists.joinToString(", ") { it.name }
                                                 else track.artists.joinToString(", ") { it.name },
-                                                color = Color.White.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall,
+                                                color = ink.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall,
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         Icon(if (trackPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                             contentDescription = if (trackPlaying) "Сейчас играет" else "Найти на YouTube Music",
-                                            tint = com.watrooshkadev.musichub.ui.theme.HubAccent)
+                                            tint = accent)
                                     }
                                 }
                             } else if (selectedSpotifyPlaylist != null) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
                                     Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(selectedSpotifyPlaylist?.name.orEmpty(), color = Color.White, fontWeight = FontWeight.Bold,
+                                        Text(selectedSpotifyPlaylist?.name.orEmpty(), color = ink, fontWeight = FontWeight.Bold,
                                             style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                                         TextButton(onClick = { selectedSpotifyPlaylist = null; spotifyPlaylistTracks = emptyList() }) {
-                                            Text("Закрыть", color = Color.White)
+                                            Text("Закрыть", color = ink)
                                         }
                                     }
                                 }
                                 if (spotifyPlaylistLoading) item(span = { GridItemSpan(maxLineSpan) }) {
-                                    CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                                    CircularProgressIndicator(Modifier.size(20.dp), color = ink, strokeWidth = 2.dp)
                                 }
                                 items(spotifyPlaylistTracks, key = { "spotify_playlist_track_${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { track ->
                                     val trackPlaying = isPlaying && currentTitle.equals(track.name, ignoreCase = true)
                                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                        .background(if (trackPlaying) Color(0x35FF2D55) else Color(0x22FFFFFF))
+                                        .background(if (trackPlaying) Color(0x35FF2D55) else ink.copy(alpha = 0.13333333333333333f))
                                         .clickable { playSpotifyPlaylistTrack(track) }.padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
                                         AsyncImage(
@@ -2417,35 +2474,35 @@ private fun MusicHubApp() {
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop
                                         )
                                         Column(Modifier.weight(1f).padding(start = 11.dp)) {
-                                            Text(track.name, color = if (trackPlaying) com.watrooshkadev.musichub.ui.theme.HubAccent else Color.White,
+                                            Text(track.name, color = if (trackPlaying) accent else ink,
                                                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(if (trackPlaying) "СЕЙЧАС ИГРАЕТ · " + track.artists.joinToString(", ") { it.name }
                                                 else track.artists.joinToString(", ") { it.name },
-                                                color = Color.White.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall,
+                                                color = ink.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall,
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         Icon(if (trackPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                             contentDescription = if (trackPlaying) "Сейчас играет" else "Найти на YouTube Music",
-                                            tint = com.watrooshkadev.musichub.ui.theme.HubAccent)
+                                            tint = accent)
                                     }
                                 }
                             } else if (selectedSpotifyAlbum != null) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
                                     Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
-                                        Text(selectedSpotifyAlbum?.name.orEmpty(), color = Color.White,
+                                        Text(selectedSpotifyAlbum?.name.orEmpty(), color = ink,
                                             fontWeight = FontWeight.Bold,
                                             style = MaterialTheme.typography.titleSmall,
                                             modifier = Modifier.weight(1f))
                                         TextButton(onClick = {
                                             selectedSpotifyAlbum = null
                                             spotifyAlbumTracks = emptyList()
-                                        }) { Text("Закрыть", color = Color.White) }
+                                        }) { Text("Закрыть", color = ink) }
                                     }
                                 }
                                 if (spotifyAlbumLoading) {
                                     item(span = { GridItemSpan(maxLineSpan) }) {
-                                        CircularProgressIndicator(Modifier.size(20.dp), color = Color.White,
+                                        CircularProgressIndicator(Modifier.size(20.dp), color = ink,
                                             strokeWidth = 2.dp)
                                     }
                                 }
@@ -2454,7 +2511,7 @@ private fun MusicHubApp() {
                                     val trackPlaying = isPlaying && currentTitle.equals(track.name, ignoreCase = true)
                                     Row(
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                            .background(if (trackPlaying) Color(0x35FF2D55) else Color(0x22FFFFFF))
+                                            .background(if (trackPlaying) Color(0x35FF2D55) else ink.copy(alpha = 0.13333333333333333f))
                                             .clickable { playSpotifyAlbumTrack(track) }
                                             .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
@@ -2466,23 +2523,23 @@ private fun MusicHubApp() {
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop
                                         )
                                         Column(Modifier.weight(1f).padding(start = 11.dp)) {
-                                            Text(track.name, color = if (trackPlaying) com.watrooshkadev.musichub.ui.theme.HubAccent else Color.White,
+                                            Text(track.name, color = if (trackPlaying) accent else ink,
                                                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(if (trackPlaying) "СЕЙЧАС ИГРАЕТ · " + track.artists.joinToString(", ") { it.name }
                                                 else track.artists.joinToString(", ") { it.name },
-                                                color = Color.White.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall,
+                                                color = ink.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall,
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         Icon(if (trackPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                             contentDescription = if (trackPlaying) "Сейчас играет" else "Найти на YouTube Music",
-                                            tint = com.watrooshkadev.musichub.ui.theme.HubAccent)
+                                            tint = accent)
                                     }
                                 }
                             }
                             if (false) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
                                     Text("СОХРАНЁННЫЕ ТРЕКИ SPOTIFY",
-                                        color = Color.White, fontWeight = FontWeight.Bold,
+                                        color = ink, fontWeight = FontWeight.Bold,
                                         style = MaterialTheme.typography.labelLarge,
                                         modifier = Modifier.padding(top = 14.dp, bottom = 2.dp))
                                 }
@@ -2490,7 +2547,7 @@ private fun MusicHubApp() {
                                     span = { GridItemSpan(maxLineSpan) }) { track ->
                                     Row(
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                            .background(Color(0x22FFFFFF))
+                                            .background(ink.copy(alpha = 0.13333333333333333f))
                                             .clickable { playSpotifyTrack(track) }
                                             .padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
@@ -2502,16 +2559,16 @@ private fun MusicHubApp() {
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop
                                         )
                                         Column(Modifier.weight(1f).padding(start = 11.dp)) {
-                                            Text(track.name, color = Color.White,
+                                            Text(track.name, color = ink,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(track.artists.joinToString(", ") { it.name },
-                                                color = Color.White.copy(alpha = 0.68f),
+                                                color = ink.copy(alpha = 0.68f),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         Icon(Icons.Rounded.PlayArrow, contentDescription = "Найти на YouTube Music",
-                                            tint = com.watrooshkadev.musichub.ui.theme.HubAccent)
+                                            tint = accent)
                                     }
                                 }
                             }
@@ -2522,8 +2579,8 @@ private fun MusicHubApp() {
                                     GlassCard(
                                         modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
                                         shape = RoundedCornerShape(20.dp),
-                                        backgroundColor = if (selectedLibraryPlaylist?.id == item.id) Color(0x3DFF2D55) else Color(0x1FFFFFFF),
-                                        borderColor = if (selectedLibraryPlaylist?.id == item.id) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0x26FFFFFF),
+                                        backgroundColor = if (selectedLibraryPlaylist?.id == item.id) Color(0x3DFF2D55) else ink.copy(alpha = 0.12156862745098039f),
+                                        borderColor = if (selectedLibraryPlaylist?.id == item.id) accent else ink.copy(alpha = 0.14901960784313725f),
                                         onClick = {
                                             if (!libraryPlaylistLoading) {
                                                 selectedLibraryPlaylist = item
@@ -2552,8 +2609,8 @@ private fun MusicHubApp() {
                                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop
                                                 )
                                             }
-                                            Text(item.title, maxLines = 1, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp), overflow = TextOverflow.Ellipsis)
-                                            Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.72f), modifier = Modifier.padding(top = 2.dp), overflow = TextOverflow.Ellipsis)
+                                            Text(item.title, maxLines = 1, color = ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp), overflow = TextOverflow.Ellipsis)
+                                            Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.72f), modifier = Modifier.padding(top = 2.dp), overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
@@ -2563,8 +2620,8 @@ private fun MusicHubApp() {
                                     GlassCard(
                                         modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
                                         shape = RoundedCornerShape(20.dp),
-                                        backgroundColor = Color(0x1FFFFFFF),
-                                        borderColor = Color(0x26FFFFFF)
+                                        backgroundColor = ink.copy(alpha = 0.12156862745098039f),
+                                        borderColor = ink.copy(alpha = 0.14901960784313725f)
                                     ) {
                                         Column(Modifier.fillMaxWidth().padding(10.dp)) {
                                             Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
@@ -2574,8 +2631,8 @@ private fun MusicHubApp() {
                                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop
                                                 )
                                             }
-                                            Text(item.title, maxLines = 1, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp), overflow = TextOverflow.Ellipsis)
-                                            Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.72f), modifier = Modifier.padding(top = 2.dp), overflow = TextOverflow.Ellipsis)
+                                            Text(item.title, maxLines = 1, color = ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp), overflow = TextOverflow.Ellipsis)
+                                            Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.72f), modifier = Modifier.padding(top = 2.dp), overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
@@ -2585,8 +2642,8 @@ private fun MusicHubApp() {
                             GlassCard(
                                 modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(index),
                                 shape = RoundedCornerShape(20.dp),
-                                backgroundColor = if (selectedTab == 2) Color(0x2AFFFFFF) else Color(0x1FFFFFFF),
-                                borderColor = if (selectedTab == 2) Color(0x40FFFFFF) else Color(0x26FFFFFF),
+                                backgroundColor = if (selectedTab == 2) ink.copy(alpha = 0.16470588235294117f) else ink.copy(alpha = 0.12156862745098039f),
+                                borderColor = if (selectedTab == 2) ink.copy(alpha = 0.25098039215686274f) else ink.copy(alpha = 0.14901960784313725f),
                                 onClick = {
                                     if (resolvingTrackId == null) {
                                         startTrack(track, displayedTracks, index)
@@ -2602,7 +2659,7 @@ private fun MusicHubApp() {
                                         )
                                     }
                                     Text(
-                                        track.title, modifier = Modifier.padding(top = 10.dp), color = Color.White,
+                                        track.title, modifier = Modifier.padding(top = 10.dp), color = ink,
                                         fontWeight = FontWeight.Bold, maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         style = MaterialTheme.typography.titleSmall
@@ -2610,7 +2667,7 @@ private fun MusicHubApp() {
                                     Text(
                                         track.artist, modifier = Modifier.padding(top = 2.dp),
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color.White.copy(alpha = 0.72f), maxLines = 1,
+                                        color = ink.copy(alpha = 0.72f), maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     val alreadyQueued = playbackQueue.any { it.id == track.id }
@@ -2620,11 +2677,11 @@ private fun MusicHubApp() {
                                         modifier = Modifier.padding(top = 2.dp)
                                     ) {
                                         if (alreadyQueued) {
-                                            Icon(Icons.Rounded.Check, contentDescription = null, tint = com.watrooshkadev.musichub.ui.theme.HubAccent, modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Rounded.Check, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(4.dp))
-                                            Text("В очереди", color = com.watrooshkadev.musichub.ui.theme.HubAccent, style = MaterialTheme.typography.labelMedium)
+                                            Text("В очереди", color = accent, style = MaterialTheme.typography.labelMedium)
                                         } else {
-                                            Text("＋ В очередь", color = com.watrooshkadev.musichub.ui.theme.HubAccent, style = MaterialTheme.typography.labelMedium)
+                                            Text("＋ В очередь", color = accent, style = MaterialTheme.typography.labelMedium)
                                         }
                                     }
                                 }
@@ -2684,17 +2741,17 @@ private fun MusicHubApp() {
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 shape = RoundedCornerShape(20.dp),
-                color = Color(0xFF111318)
+                color = if (classic) panel else Color(0xFF111318)
             ) {
                 Column(Modifier.fillMaxSize()) {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Вход в Spotify", color = Color.White, fontWeight = FontWeight.SemiBold,
+                        Text("Вход в Spotify", color = ink, fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f))
                         TextButton(onClick = { showSpotifyLogin = false }) {
-                            Text("Закрыть", color = Color.White)
+                            Text("Закрыть", color = ink)
                         }
                     }
                     SpotifyLoginWebView(modifier = Modifier.weight(1f)) { spDc, spKey ->
@@ -2765,9 +2822,9 @@ private fun MusicHubApp() {
                                         modifier = Modifier.size(46.dp).clip(RoundedCornerShape(8.dp)),
                                         contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                                     Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                                        Text(track.title, maxLines = 1, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                        Text(track.title, maxLines = 1, color = ink, fontWeight = FontWeight.SemiBold)
                                         Text(track.artist, maxLines = 1, style = MaterialTheme.typography.bodySmall,
-                                            color = Color.White)
+                                            color = ink)
                                     }
                                     if (index == queueIndex) {
                                         Icon(Icons.Rounded.PlayArrow, contentDescription = "Сейчас играет")
@@ -2823,7 +2880,7 @@ private fun MusicHubApp() {
                                                 },
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Text("⠿", color = Color.White.copy(alpha = 0.75f),
+                                            Text("⠿", color = ink.copy(alpha = 0.75f),
                                                 style = MaterialTheme.typography.titleLarge)
                                         }
                                         IconButton(onClick = { removeQueueTrack(index) }) {
@@ -2847,7 +2904,7 @@ private fun MusicHubApp() {
         enter = fadeIn(tween(380)),
         exit = fadeOut(tween(320))
     ) {
-        PlayerBackdrop(currentArtwork, Modifier.fillMaxSize())
+        if (classic) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) else PlayerBackdrop(currentArtwork, Modifier.fillMaxSize())
     }
 
     if (showFullPlayer && currentTitle.isNotBlank()) {
@@ -2856,7 +2913,7 @@ private fun MusicHubApp() {
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = Color.Transparent,
             scrimColor = Color.Transparent,
-            dragHandle = { Box(modifier = Modifier.padding(vertical = 8.dp).size(width = 42.dp, height = 5.dp).background(Color.White.copy(alpha = 0.65f), RoundedCornerShape(50))) }
+            dragHandle = { Box(modifier = Modifier.padding(vertical = 8.dp).size(width = 42.dp, height = 5.dp).background(ink.copy(alpha = 0.65f), RoundedCornerShape(50))) }
         ) {
             Box(Modifier.fillMaxWidth().fillMaxHeight()) {
                 Column(Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 24.dp).padding(top = 30.dp, bottom = 10.dp),
@@ -2865,22 +2922,22 @@ private fun MusicHubApp() {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             PlayerIconButton(onClick = { showFullPlayer = false }, size = 44.dp) {
                                 Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Свернуть плеер",
-                                    tint = Color.White, modifier = Modifier.size(32.dp))
+                                    tint = ink, modifier = Modifier.size(32.dp))
                             }
                             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                                 Text("СЕЙЧАС ИГРАЕТ", style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White.copy(alpha = 0.78f), fontWeight = FontWeight.Bold)
+                                    color = ink.copy(alpha = 0.78f), fontWeight = FontWeight.Bold)
                             }
                             if (currentVideoUrl != null) {
                                 PlayerIconButton(onClick = { videoEnabled = !videoEnabled }, size = 44.dp) {
                                     Icon(if (videoEnabled) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
                                         contentDescription = if (videoEnabled) "Отключить клип" else "Включить клип",
-                                        tint = Color.White, modifier = Modifier.size(24.dp))
+                                        tint = ink, modifier = Modifier.size(24.dp))
                                 }
                             } else Spacer(Modifier.size(44.dp))
                             PlayerIconButton(onClick = { showQueueDialog = true }, size = 44.dp) {
                                 Icon(Icons.Rounded.QueueMusic, contentDescription = "Очередь воспроизведения",
-                                    tint = Color.White, modifier = Modifier.size(26.dp))
+                                    tint = ink, modifier = Modifier.size(26.dp))
                             }
                         }
                     }
@@ -2903,7 +2960,10 @@ private fun MusicHubApp() {
                     }
                     StaggerIn(2) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            AnimatedTrackInfo(currentTitle, currentArtist, Modifier.weight(1f))
+                            if (classic) Column(Modifier.weight(1f)) {
+                                Text(currentTitle, color = ink, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                                Text(currentArtist, color = ink.copy(alpha = 0.7f))
+                            } else AnimatedTrackInfo(currentTitle, currentArtist, Modifier.weight(1f))
                             val activeTrack = playbackQueue.getOrNull(queueIndex)
                             val activeIsLiked = activeTrack != null && favoriteTracks.any { it.id == activeTrack.id }
                             LikeButton(liked = activeIsLiked, onClick = {
@@ -2932,7 +2992,7 @@ private fun MusicHubApp() {
                     val playedFraction = if (duration > 0) (if (isSeeking) seekPosition.toLong() else currentPosition).coerceIn(0L, duration).toFloat() / duration else 0f
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(formatDuration((if (isSeeking) seekPosition.toLong() else currentPosition) / 1000),
-                            style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
+                            style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = 0.78f))
                         PlaybackProgressBar(
                             progress = playedFraction,
                             buffered = if (cacheProgressTrackId == controller?.currentMediaItem?.mediaId && cacheProgress >= 1f) 1f else if (duration > 0L) (bufferedPosition.toFloat() / duration).coerceIn(0f, 1f) else playedFraction,
@@ -2950,7 +3010,7 @@ private fun MusicHubApp() {
                             }
                         )
                         Text(formatDuration((duration - (if (isSeeking) seekPosition.toLong() else currentPosition)).coerceAtLeast(0L) / 1000),
-                            style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.78f))
+                            style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = 0.78f))
                     }
                         }
                     }
@@ -2964,7 +3024,7 @@ private fun MusicHubApp() {
                                 size = 64.dp
                             ) {
                                 Icon(Icons.Rounded.SkipPrevious, contentDescription = "Предыдущий трек",
-                                    tint = Color.White, modifier = Modifier.size(38.dp))
+                                    tint = ink, modifier = Modifier.size(38.dp))
                             }
                             PlayPauseButton(
                                 isPlaying = isPlaying,
@@ -2976,7 +3036,7 @@ private fun MusicHubApp() {
                                 size = 64.dp
                             ) {
                                 Icon(Icons.Rounded.SkipNext, contentDescription = "Следующий трек",
-                                    tint = Color.White, modifier = Modifier.size(38.dp))
+                                    tint = ink, modifier = Modifier.size(38.dp))
                             }
                         }
                     }
@@ -2985,7 +3045,7 @@ private fun MusicHubApp() {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Text("В очереди · ${if (queueIndex >= 0) queueIndex + 1 else 0} / ${playbackQueue.size}",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = Color.White.copy(alpha = 0.72f))
+                                color = ink.copy(alpha = 0.72f))
                         }
                     }
                     Spacer(Modifier.height(18.dp))
@@ -3000,14 +3060,16 @@ private fun MusicHubApp() {
 
 @androidx.compose.runtime.Composable
 private fun LibraryCollectionContent(imageUrl: String?, title: String, subtitle: String, typeLabel: String, listMode: Boolean) {
+    val ink = appearanceInk()
+    val accent = appearanceAccent()
     if (listMode) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
             AsyncImage(model = imageUrl, contentDescription = null, modifier = Modifier.size(64.dp).clip(RoundedCornerShape(11.dp)),
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop)
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Text(title, maxLines = 1, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, overflow = TextOverflow.Ellipsis)
-                Text(typeLabel, color = com.watrooshkadev.musichub.ui.theme.HubAccent, style = MaterialTheme.typography.labelSmall)
-                Text(subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.72f), overflow = TextOverflow.Ellipsis)
+                Text(title, maxLines = 1, color = ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, overflow = TextOverflow.Ellipsis)
+                Text(typeLabel, color = accent, style = MaterialTheme.typography.labelSmall)
+                Text(subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.72f), overflow = TextOverflow.Ellipsis)
             }
         }
     } else {
@@ -3015,9 +3077,9 @@ private fun LibraryCollectionContent(imageUrl: String?, title: String, subtitle:
             Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
                 AsyncImage(model = imageUrl, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
             }
-            Text(title, maxLines = 1, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall,
+            Text(title, maxLines = 1, color = ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.padding(top = 10.dp), overflow = TextOverflow.Ellipsis)
-            Text(subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.72f),
+            Text(subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.72f),
                 modifier = Modifier.padding(top = 2.dp), overflow = TextOverflow.Ellipsis)
         }
     }
@@ -3025,6 +3087,8 @@ private fun LibraryCollectionContent(imageUrl: String?, title: String, subtitle:
 
 @androidx.compose.runtime.Composable
 private fun SettingsContent(
+    appearance: HubAppearance,
+    onAppearanceChange: (HubAppearance) -> Unit,
     libraryListView: Boolean,
     onLibraryListViewChange: (Boolean) -> Unit,
     youtubeMusicConnected: Boolean,
@@ -3055,6 +3119,8 @@ private fun SettingsContent(
     onClearCache: () -> Unit
 ) {
     val context = LocalContext.current
+    val ink = appearanceInk()
+    val accent = appearanceAccent()
     val services = listOf(
         "Яндекс Музыка" to "Музыка, Моя волна и коллекция",
         "VK Музыка" to "Треки и плейлисты",
@@ -3062,33 +3128,51 @@ private fun SettingsContent(
         "Deezer" to "Музыка и рекомендации",
         "SoundCloud" to "Независимая музыка и миксы"
     )
-    val glassBackground = Color(0x24FFFFFF)
-    val glassBorder = Color(0x33FFFFFF)
+    val glassBackground = ink.copy(alpha = 0.1411764705882353f)
+    val glassBorder = ink.copy(alpha = 0.2f)
 
     Column(Modifier.fillMaxSize().padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("НАСТРОЙКИ", color = MaterialTheme.colorScheme.primary,
             style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-        Text("Настройки приложения", color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text("Настройки приложения", color = ink, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
             item {
+                Text("ТЕМА ОФОРМЛЕНИЯ", style = MaterialTheme.typography.labelMedium, color = ink, fontWeight = FontWeight.Bold)
+                Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HubAppearance.entries.forEach { option ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().clickable { onAppearanceChange(option) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (appearance == HubAppearance.GLASS) ink.copy(alpha = 0.1411764705882353f) else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, if (appearance == option) accent else ink.copy(alpha = 0.15f))
+                        ) {
+                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(option.label, color = ink, modifier = Modifier.weight(1f))
+                                if (appearance == option) Icon(Icons.Rounded.Check, null, tint = accent)
+                            }
+                        }
+                    }
+                }
+            }
+            if (appearance == HubAppearance.GLASS) item {
                 Text("ВИД БИБЛИОТЕКИ", style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
+                    color = ink.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(bottom = 8.dp))
                 GlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
                     backgroundColor = glassBackground, borderColor = glassBorder) {
                     Column(Modifier.fillMaxWidth().padding(14.dp)) {
-                        Text("Отображение коллекций", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        Text("Выберите, как показывать плейлисты и альбомы", color = Color.White.copy(alpha = 0.66f),
+                        Text("Отображение коллекций", color = ink, fontWeight = FontWeight.SemiBold)
+                        Text("Выберите, как показывать плейлисты и альбомы", color = ink.copy(alpha = 0.66f),
                             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 3.dp, bottom = 10.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(false to "Плитки", true to "Список").forEach { (mode, label) ->
                                 Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                                    .background(if (libraryListView == mode) Color(0x33FFFFFF) else Color(0x14FFFFFF))
-                                    .border(1.dp, if (libraryListView == mode) com.watrooshkadev.musichub.ui.theme.HubAccent else glassBorder, RoundedCornerShape(12.dp))
+                                    .background(if (libraryListView == mode) ink.copy(alpha = 0.2f) else ink.copy(alpha = 0.0784313725490196f))
+                                    .border(1.dp, if (libraryListView == mode) accent else glassBorder, RoundedCornerShape(12.dp))
                                     .pressClickable { onLibraryListViewChange(mode) }.padding(vertical = 12.dp),
                                     contentAlignment = Alignment.Center) {
-                                    Text(label, color = Color.White, fontWeight = if (libraryListView == mode) FontWeight.Bold else FontWeight.Medium)
+                                    Text(label, color = ink, fontWeight = if (libraryListView == mode) FontWeight.Bold else FontWeight.Medium)
                                 }
                             }
                         }
@@ -3097,7 +3181,7 @@ private fun SettingsContent(
             }
             item {
                 Text("МУЗЫКАЛЬНЫЕ СЕРВИСЫ", style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
+                    color = ink.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(bottom = 8.dp))
                 GlassCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -3107,26 +3191,26 @@ private fun SettingsContent(
                 ) {
                     Column(Modifier.fillMaxWidth().padding(14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.MusicNote, null, tint = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                            Icon(Icons.Rounded.MusicNote, null, tint = accent,
                                 modifier = Modifier.size(28.dp))
                             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                Text("YouTube Music", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text("YouTube Music", color = ink, fontWeight = FontWeight.SemiBold)
                                 Text(
                                     if (youtubeMusicConnected) youtubeMusicAccountName.ifBlank { "Аккаунт подключён" }
                                     else "Подключить аккаунт Google",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.68f)
+                                    color = ink.copy(alpha = 0.68f)
                                 )
                             }
                             Text(if (youtubeMusicConnected) "Подключён" else "Не подключён",
-                                color = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                                color = accent,
                                 style = MaterialTheme.typography.labelMedium)
                         }
                         if (youtubeMusicConnected) {
                             Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TextButton(onClick = onRefreshYouTubeMusic, enabled = !accountLoading) {
                                     if (accountLoading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                    else Text("Обновить", color = Color.White)
+                                    else Text("Обновить", color = ink)
                                 }
                                 TextButton(onClick = onLogoutYouTubeMusic, enabled = !accountLoading) {
                                     Text("Выйти", color = MaterialTheme.colorScheme.error)
@@ -3136,12 +3220,12 @@ private fun SettingsContent(
                             Box(
                                 Modifier.fillMaxWidth().padding(top = 10.dp).height(42.dp)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(Color(0x26FFFFFF))
+                                    .background(ink.copy(alpha = 0.14901960784313725f))
                                     .border(1.dp, glassBorder, RoundedCornerShape(14.dp))
                                     .pressClickable(onClick = onConnectYouTubeMusic),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text("Подключить Google", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text("Подключить Google", color = ink, fontWeight = FontWeight.SemiBold)
                             }
                         }
                         accountError?.let {
@@ -3163,20 +3247,20 @@ private fun SettingsContent(
                             Icon(Icons.Rounded.MusicNote, null, tint = Color(0xFF1DB954),
                                 modifier = Modifier.size(28.dp))
                             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                Text("Spotify", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text("Spotify", color = ink, fontWeight = FontWeight.SemiBold)
                                 Text(
                                     if (spotifyConnected) spotifyAccountName else "Импорт плейлистов и любимых треков",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.68f)
+                                    color = ink.copy(alpha = 0.68f)
                                 )
                             }
                             Text(if (spotifyConnected) "Подключён" else "Не подключён",
-                                color = if (spotifyConnected) Color(0xFF1DB954) else Color.White.copy(alpha = 0.7f),
+                                color = if (spotifyConnected) Color(0xFF1DB954) else ink.copy(alpha = 0.7f),
                                 style = MaterialTheme.typography.labelMedium)
                         }
                         if (spotifyConnected) {
                             Text("Плейлистов: ${spotifyPlaylists.size} · Альбомов: ${spotifyAlbums.size} · Сохранённых треков: $spotifyLikedSongsCount",
-                                color = Color.White.copy(alpha = 0.72f),
+                                color = ink.copy(alpha = 0.72f),
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(top = 8.dp))
                             if (spotifyPlaylists.isNotEmpty()) {
@@ -3184,7 +3268,7 @@ private fun SettingsContent(
                                     spotifyPlaylists.take(5).forEach { playlist ->
                                         Text(
                                             playlist.name,
-                                            color = Color.White.copy(alpha = 0.88f),
+                                            color = ink.copy(alpha = 0.88f),
                                             style = MaterialTheme.typography.bodySmall,
                                             maxLines = 1,
                                             modifier = Modifier.padding(vertical = 3.dp)
@@ -3192,7 +3276,7 @@ private fun SettingsContent(
                                     }
                                     if (spotifyPlaylists.size > 5) {
                                         Text("+ ещё ${spotifyPlaylists.size - 5}",
-                                            color = Color.White.copy(alpha = 0.58f),
+                                            color = ink.copy(alpha = 0.58f),
                                             style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
@@ -3201,7 +3285,7 @@ private fun SettingsContent(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TextButton(onClick = onRefreshSpotify, enabled = !spotifyLoading) {
                                     if (spotifyLoading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                    else Text("Обновить", color = Color.White)
+                                    else Text("Обновить", color = ink)
                                 }
                                 TextButton(onClick = onLogoutSpotify, enabled = !spotifyLoading) {
                                     Text("Отключить", color = MaterialTheme.colorScheme.error)
@@ -3220,7 +3304,7 @@ private fun SettingsContent(
                             }
                         }
                         spotifyIndexingProgress?.let {
-                            Text(it, color = Color.White.copy(alpha = 0.78f),
+                            Text(it, color = ink.copy(alpha = 0.78f),
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(top = 6.dp))
                         }
@@ -3243,20 +3327,20 @@ private fun SettingsContent(
                     }
                 ) {
                     Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.MusicNote, null, tint = Color.White.copy(alpha = 0.82f), modifier = Modifier.size(26.dp))
+                        Icon(Icons.Rounded.MusicNote, null, tint = ink.copy(alpha = 0.82f), modifier = Modifier.size(26.dp))
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text(service.first, color = Color.White, fontWeight = FontWeight.Medium)
+                            Text(service.first, color = ink, fontWeight = FontWeight.Medium)
                             Text(service.second, style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.66f))
+                                color = ink.copy(alpha = 0.66f))
                         }
-                        Text("Скоро", color = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                        Text("Скоро", color = accent,
                             style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
             item {
                 Text("ХРАНИЛИЩЕ", style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
+                    color = ink.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(bottom = 8.dp))
                 GlassCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -3266,17 +3350,17 @@ private fun SettingsContent(
                 ) {
                     Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text("Кэш обложек", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("Кэш обложек", color = ink, fontWeight = FontWeight.SemiBold)
                             Text("Удалить сохранённые изображения и освободить место",
-                                style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.66f))
+                                style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.66f))
                         }
-                        TextButton(onClick = onClearCache) { Text("Очистить", color = Color.White) }
+                        TextButton(onClick = onClearCache) { Text("Очистить", color = ink) }
                     }
                 }
             }
             item {
                 Text("ОБНОВЛЕНИЯ", style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
+                    color = ink.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(bottom = 8.dp))
                 GlassCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -3287,34 +3371,34 @@ private fun SettingsContent(
                     Column(Modifier.fillMaxWidth().padding(14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text("Music HUB", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text("Music HUB", color = ink, fontWeight = FontWeight.SemiBold)
                                 Text("Установлена версия " + appVersion,
-                                    style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.66f))
+                                    style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.66f))
                             }
                             Text(if (updateAvailable != null) "Доступно" else "Актуально",
-                                color = com.watrooshkadev.musichub.ui.theme.HubAccent,
+                                color = accent,
                                 style = MaterialTheme.typography.labelMedium)
                         }
                         Text(updateStatus, style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.66f), modifier = Modifier.padding(top = 6.dp))
+                            color = ink.copy(alpha = 0.66f), modifier = Modifier.padding(top = 6.dp))
                         TextButton(onClick = onCheckUpdates, enabled = !updateChecking && !updateDownloading,
                             modifier = Modifier.padding(top = 4.dp)) {
                             if (updateChecking) {
                                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Проверяем…", color = Color.White)
+                                Text("Проверяем…", color = ink)
                             } else {
-                                Text("Проверить обновление", color = Color.White)
+                                Text("Проверить обновление", color = ink)
                             }
                         }
                         updateAvailable?.let { available ->
-                            Text("Новая версия: " + available.versionName, color = Color.White, modifier = Modifier.padding(top = 8.dp))
+                            Text("Новая версия: " + available.versionName, color = ink, modifier = Modifier.padding(top = 8.dp))
                             if (available.changelog.isNotBlank()) Text(available.changelog,
-                                style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.66f),
+                                style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.66f),
                                 modifier = Modifier.padding(top = 4.dp))
                             TextButton(onClick = onInstallUpdate, enabled = !updateDownloading) {
                                 if (updateDownloading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                else Text("Установить обновление", color = Color.White)
+                                else Text("Установить обновление", color = ink)
                             }
                         }
                     }
@@ -3322,7 +3406,7 @@ private fun SettingsContent(
             }
             item {
                 Text("О ПРИЛОЖЕНИИ", style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
+                    color = ink.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(bottom = 8.dp))
                 GlassCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -3331,9 +3415,9 @@ private fun SettingsContent(
                     borderColor = glassBorder
                 ) {
                     Column(Modifier.fillMaxWidth().padding(14.dp)) {
-                        Text("Music HUB", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Music HUB", color = ink, fontWeight = FontWeight.SemiBold)
                         Text("Музыка без границ",
-                            style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.66f))
+                            style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.66f))
                     }
                 }
             }
@@ -3449,6 +3533,9 @@ private fun PlaybackProgressBar(
     onSeek: (Float) -> Unit,
     onSeekFinished: () -> Unit = {}
 ) {
+    val classic = LocalHubAppearance.current != HubAppearance.GLASS
+    val ink = appearanceInk()
+    val accent = appearanceAccent()
     val played = progress.coerceIn(0f, 1f)
     val loaded = buffered.coerceIn(played, 1f)
     // Never tween the played position: while dragging, the thumb must be under the finger
@@ -3483,25 +3570,29 @@ private fun PlaybackProgressBar(
         val thickness = 4.dp.toPx()
         val top = (size.height - thickness) / 2f
         drawRoundRect(
-            color = Color.White.copy(alpha = 0.20f),
+            color = ink.copy(alpha = 0.20f),
             topLeft = Offset(0f, top),
             size = Size(size.width, thickness),
             cornerRadius = CornerRadius(thickness / 2f)
         )
         drawRoundRect(
-            color = Color.White.copy(alpha = 0.48f),
+            color = ink.copy(alpha = 0.48f),
             topLeft = Offset(0f, top),
             size = Size(size.width * animatedLoaded, thickness),
             cornerRadius = CornerRadius(thickness / 2f)
         )
         drawRoundRect(
-            color = Color.White,
+            color = if (classic) accent else Color.White,
             topLeft = Offset(0f, top),
             size = Size(size.width * played, thickness),
             cornerRadius = CornerRadius(thickness / 2f)
         )
         val thumbCenter = Offset(size.width * played, size.height / 2f)
         val thumbRadius = 5.2.dp.toPx()
+        if (classic) {
+            drawCircle(color = accent, radius = thumbRadius + 1.dp.toPx(), center = thumbCenter)
+            return@Canvas
+        }
         // A luminous stream trails the moving glass bead.
         drawLine(
             brush = Brush.linearGradient(
