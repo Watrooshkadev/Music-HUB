@@ -615,15 +615,16 @@ private fun MusicHubApp() {
 
     suspend fun findSpotifyYouTubeTrack(track: SpotifyTrack): YouTubeTrack? {
         SpotifyConnectionManager.getCachedYouTubeTrack(context, track.id)?.let { return it }
-        if (SpotifyConnectionManager.hasCachedYouTubeMatch(context, track.id)) return null
         val artist = track.artists.joinToString(" ") { it.name }
-        val match = runCatching {
+        val match = try {
             repository.searchSongs("${track.name} $artist".trim()).firstOrNull()
-        }.onFailure {
-            Log.w("MusicHubSpotify", "YouTube match failed: ${track.name}", it)
-        }.getOrNull()
-        if (match == null) SpotifyConnectionManager.saveYouTubeMiss(context, track.id)
-        else SpotifyConnectionManager.saveYouTubeMatch(context, track.id, match)
+        } catch (error: Throwable) {
+            // A network/extractor failure is not a genuine "no match" result.
+            // Do not cache it: the next attempt must be allowed to search again.
+            Log.w("MusicHubSpotify", "YouTube match failed: ${track.name}", error)
+            throw error
+        }
+        if (match != null) SpotifyConnectionManager.saveYouTubeMatch(context, track.id, match)
         return match
     }
 
