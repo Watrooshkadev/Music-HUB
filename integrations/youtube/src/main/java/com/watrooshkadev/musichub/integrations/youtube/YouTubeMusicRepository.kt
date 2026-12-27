@@ -136,10 +136,12 @@ class YouTubeMusicRepository {
             hlsUrl != null -> ResolvedAudioStream(
                 url = hlsUrl,
                 manifestMimeType = "application/x-mpegURL",
-                fallbackUrl = directFallback
+                fallbackUrl = directFallback,
+                videoUrl = videoUrl
             )
             directFallback != null -> ResolvedAudioStream(
-                url = directFallback
+                url = directFallback,
+                videoUrl = videoUrl
             )
             else -> error("YouTube не предоставил совместимый аудиопоток. Попробуй другую композицию или повтори позже.")
         }
