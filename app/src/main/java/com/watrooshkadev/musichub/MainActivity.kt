@@ -61,6 +61,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -361,6 +363,22 @@ private fun MusicHubApp() {
                 status = if (tracks.isEmpty()) "Популярные композиции пока недоступны." else "Популярные треки"
             }
             .onFailure { status = it.message ?: "Не удалось загрузить популярное." }
+    }
+    LaunchedEffect(Unit) {
+        categoryLoading = true
+        runCatching {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                repository.getMoodAndGenreCategories()
+            }
+        }.onSuccess { categories ->
+            musicCategories = categories
+            if (categories.isEmpty()) {
+                Log.w("MusicHubCategories", "YouTube Music returned no mood/genre categories")
+            }
+        }.onFailure {
+            Log.w("MusicHubCategories", "Failed to load mood/genre categories", it)
+        }
+        categoryLoading = false
     }
     LaunchedEffect(Unit) {
         val prefs = context.getSharedPreferences("youtube_music_account", 0)
@@ -1031,6 +1049,119 @@ private fun MusicHubApp() {
                                 Icon(Icons.Rounded.Search, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text("Найти музыку", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                    if (query.trim().length < 2) {
+                        Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp)) {
+                            Text("Настроения и жанры", color = Color.White,
+                                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            when {
+                                categoryLoading && musicCategories.isEmpty() -> {
+                                    Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Загружаем категории YouTube Music…",
+                                            color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                                musicCategories.isEmpty() -> Text("Категории пока недоступны",
+                                    color = Color.White.copy(alpha = 0.58f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.padding(top = 8.dp))
+                                else -> Row(
+                                    Modifier.fillMaxWidth().padding(top = 10.dp).horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    musicCategories.forEach { category ->
+                                        val active = selectedMusicCategory?.params == category.params
+                                        Box(
+                                            Modifier.clip(RoundedCornerShape(18.dp))
+                                                .background(if (active) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0x2EFFFFFF))
+                                                .border(1.dp, if (active) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0x33FFFFFF), RoundedCornerShape(18.dp))
+                                                .clickable {
+                                                    selectedMusicCategory = category
+                                                    categoryPlaylists = emptyList()
+                                                    categoryTracks = emptyList()
+                                                    categoryLoading = true
+                                                    scope.launch {
+                                                        runCatching {
+                                                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                                repository.getCategoryPlaylists(category)
+                                                            }
+                                                        }.onSuccess { categoryPlaylists = it }
+                                                            .onFailure { Log.w("MusicHubCategories", "Failed to load category ${category.title}", it) }
+                                                        categoryLoading = false
+                                                    }
+                                                }.padding(horizontal = 14.dp, vertical = 9.dp)
+                                        ) {
+                                            Text(category.title, color = Color.White,
+                                                style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
+                            selectedMusicCategory?.let { category ->
+                                Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(category.title, color = Color.White, fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                    TextButton(onClick = {
+                                        selectedMusicCategory = null
+                                        categoryPlaylists = emptyList()
+                                        categoryTracks = emptyList()
+                                    }) { Text("Все категории", color = com.watrooshkadev.musichub.ui.theme.HubAccent) }
+                                }
+                                if (categoryLoading) {
+                                    CircularProgressIndicator(Modifier.size(20.dp).padding(top = 4.dp),
+                                        strokeWidth = 2.dp, color = Color.White)
+                                } else if (categoryPlaylists.isEmpty()) {
+                                    Text("Подборки не найдены", color = Color.White.copy(alpha = 0.62f),
+                                        style = MaterialTheme.typography.bodySmall)
+                                } else {
+                                    Row(
+                                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        categoryPlaylists.forEach { playlist ->
+                                            Column(
+                                                Modifier.width(138.dp).clip(RoundedCornerShape(16.dp))
+                                                    .background(Color(0x22FFFFFF))
+                                                    .clickable {
+                                                        categoryLoading = true
+                                                        scope.launch {
+                                                            runCatching {
+                                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                                    repository.getPublicPlaylistTracks(playlist.browseId)
+                                                                }
+                                                            }.onSuccess { tracks ->
+                                                                categoryTracks = tracks
+                                                                status = if (tracks.isEmpty()) "В этой подборке не удалось получить треки" else playlist.title
+                                                            }.onFailure {
+                                                                Log.w("MusicHubCategories", "Failed to load playlist tracks", it)
+                                                                status = "Не удалось загрузить подборку"
+                                                            }
+                                                            categoryLoading = false
+                                                        }
+                                                    }.padding(8.dp)
+                                            ) {
+                                                AsyncImage(
+                                                    model = playlist.thumbnailUrl,
+                                                    contentDescription = playlist.title,
+                                                    modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp)),
+                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                                )
+                                                Text(playlist.title, color = Color.White, maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    modifier = Modifier.padding(top = 7.dp))
+                                                if (playlist.subtitle.isNotBlank()) Text(playlist.subtitle,
+                                                    color = Color.White.copy(alpha = 0.62f), maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
