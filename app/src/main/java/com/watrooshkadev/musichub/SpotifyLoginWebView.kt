@@ -12,6 +12,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.view.View
 import android.graphics.Color
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -51,6 +52,8 @@ internal fun SpotifyLoginWebView(
             cookies.setAcceptCookie(true)
 
             WebView(context).apply {
+                // Work around blank AndroidView/WebView surfaces on some GPU/OS combinations.
+                setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                 setBackgroundColor(Color.rgb(18, 18, 18))
                 isVerticalScrollBarEnabled = true
                 settings.javaScriptEnabled = true
@@ -106,6 +109,17 @@ internal fun SpotifyLoginWebView(
                     ) {
                         Log.d("SpotifyWebView", "Page started: $url")
                         capture()
+                    }
+
+                    override fun onPageCommitVisible(view: WebView, url: String?) {
+                        view.post {
+                            view.requestLayout()
+                            view.invalidate()
+                            Log.d(
+                                "SpotifyWebView",
+                                "Native surface after commit: size=${view.width}x${view.height}, measured=${view.measuredWidth}x${view.measuredHeight}, visibility=${view.visibility}, alpha=${view.alpha}, layerType=${view.layerType}, scroll=${view.scrollX},${view.scrollY}",
+                            )
+                        }
                     }
 
                     override fun onPageFinished(view: WebView, url: String?) {
