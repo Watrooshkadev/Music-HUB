@@ -102,9 +102,16 @@ class YouTubeMusicRepository {
     suspend fun getPublicPlaylistTracks(browseId: String, regionCode: String? = null): List<YouTubeTrack> = withContext(Dispatchers.IO) {
         val normalized = if (browseId.startsWith("VL") || browseId.startsWith("MPRE") || browseId.startsWith("FEmusic")) browseId else "VL$browseId"
         val response = browsePublic(normalized, regionCode = regionCode)
-        findObjects(response, "musicResponsiveListItemRenderer").mapNotNull { renderer ->
-            val endpoint = findObjects(renderer, "watchEndpoint").firstOrNull()
-            val videoId = endpoint?.optString("videoId").orEmpty()
+        val rows = findObjects(response, "musicResponsiveListItemRenderer")
+        if (rows.isNotEmpty()) {
+            val sample = rows.first()
+            Log.i(TAG, "Playlist row sample browseId=$normalized keys=${sample.keys().asSequence().toList()} json=${sample.toString().take(3500)}")
+        }
+        rows.mapNotNull { renderer ->
+            val videoId = findObjects(renderer, "watchEndpoint")
+                .firstOrNull()?.optString("videoId").orEmpty()
+                .ifBlank { renderer.optJSONObject("playlistItemData")?.optString("videoId").orEmpty() }
+                .ifBlank { renderer.optJSONObject("overlay")?.let { findObjects(it, "watchEndpoint").firstOrNull()?.optString("videoId") }.orEmpty() }
             if (videoId.isBlank()) return@mapNotNull null
             val columns = renderer.optJSONArray("flexColumns")
             val title = columns?.optJSONObject(0)
@@ -113,7 +120,7 @@ class YouTubeMusicRepository {
             val artist = columns?.optJSONObject(1)
                 ?.let { findObjects(it, "text").firstOrNull() }
                 ?.let(::rendererText).orEmpty().ifBlank { "YouTube Music" }
-                val thumbnail = extractThumbnailUrl(renderer)
+            val thumbnail = extractThumbnailUrl(renderer)
             if (title.isBlank()) return@mapNotNull null
             YouTubeTrack(
                 id = videoId,
