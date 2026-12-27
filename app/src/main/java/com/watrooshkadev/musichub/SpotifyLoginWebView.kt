@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,6 +36,7 @@ internal fun SpotifyLoginWebView(
 ) {
     var webView by remember { mutableStateOf<WebView?>(null) }
     var captured by remember { mutableStateOf(false) }
+    var rendererGeneration by remember { mutableStateOf(0) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -45,6 +47,7 @@ internal fun SpotifyLoginWebView(
         }
     }
 
+    key(rendererGeneration) {
     AndroidView(
         modifier = modifier.fillMaxSize(),
         factory = { context ->
@@ -206,8 +209,20 @@ internal fun SpotifyLoginWebView(
                         view: WebView,
                         detail: android.webkit.RenderProcessGoneDetail,
                     ): Boolean {
-                        Log.e("SpotifyWebView", "Renderer process gone: crashed=${detail.didCrash()}")
-                        return false
+                        Log.e(
+                            "SpotifyWebView",
+                            "Renderer process gone: crashed=${detail.didCrash()}, priority=${detail.rendererPriorityAtExit()}",
+                        )
+                        // A dead Chromium renderer must be handled by the host app.
+                        // Returning false lets WebView propagate the renderer failure and can terminate the app.
+                        webView = null
+                        view.post {
+                            (view.parent as? android.view.ViewGroup)?.removeView(view)
+                            runCatching { view.destroy() }
+                            captured = false
+                            rendererGeneration += 1
+                        }
+                        return true
                     }
                 }
                 webView = this
@@ -216,4 +231,5 @@ internal fun SpotifyLoginWebView(
         },
         update = { webView = it },
     )
+    }
 }
