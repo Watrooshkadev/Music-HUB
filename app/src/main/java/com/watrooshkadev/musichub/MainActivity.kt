@@ -944,8 +944,9 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
         }
     }
 
-    fun startTrack(track: YouTubeTrack, queue: List<YouTubeTrack>, index: Int, shouldPlay: Boolean = true, resumePositionMs: Long = 0L, spotifyCollectionKey: String? = null) {
-        scope.launch {
+    fun startTrack(track: YouTubeTrack, queue: List<YouTubeTrack>, index: Int, shouldPlay: Boolean = true, resumePositionMs: Long = 0L, spotifyCollectionKey: String? = null): kotlinx.coroutines.Job {
+        if (spotifyCollectionKey?.startsWith("yandex:") != true) yandexPlaybackJob?.cancel()
+        return scope.launch {
             activeSpotifyCollectionKey = spotifyCollectionKey
             resolvingTrackId = track.id
             fallbackMediaItems = emptyList()
@@ -1178,7 +1179,8 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
         yandexPlaybackJob?.cancel()
         yandexPlaybackJob = scope.launch {
             val key = "yandex:${collection.id}"
-            val ordered = collection.tracks.dropWhile { it.id != track.id }
+            val selectedIndex = collection.tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+            val ordered = (collection.tracks.drop(selectedIndex) + collection.tracks.take(selectedIndex)).distinctBy { it.id }
             try {
                 yandexProgress = "Ищем трек на YouTube Music…"
                 val first = findYandexMatch(track) ?: error("Не найдено соответствие на YouTube Music")
@@ -1188,9 +1190,11 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                     startTrack(first, queue, 0, spotifyCollectionKey = key)
                     return@launch
                 }
-                startTrack(first, listOf(first), 0, spotifyCollectionKey = key)
-                // Let startTrack install the selected media item before extending its queue.
-                while (resolvingTrackId != null) delay(100)
+                // Wait for the actual startTrack job: checking resolvingTrackId alone
+                // can run before that coroutine starts and abandon indexing prematurely.
+                startTrack(first, listOf(first), 0, spotifyCollectionKey = key).join()
+                if (activeSpotifyCollectionKey != key || playbackQueue.firstOrNull()?.id != first.id ||
+                    controller?.currentMediaItem?.mediaId != first.id) return@launch
                 var processed = 1
                 for (other in ordered.drop(1)) {
                     if (activeSpotifyCollectionKey != key) break
@@ -1203,6 +1207,10 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                         val active = controller
                         if (active != null && active.mediaItemCount <= active.currentMediaItemIndex + 1 &&
                             playbackQueue.getOrNull(queueIndex + 1)?.id == match.id) {
+                            // Resolve the upcoming stream separately so a slow stream request
+                            // cannot block searching the remaining playlist tracks.
+                            val expectedCurrentId = active.currentMediaItem?.mediaId
+                            launch {
                             try {
                                 val local = offlineMediaItem(context, match)
                                 val item = if (local != null) local else {
@@ -1212,10 +1220,13 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                                     fallbackItemsByTrack[match.id] = buildFallbackMediaItems(match, stream, metadata)
                                     buildPrimaryMediaItem(match, stream, metadata)
                                 }
-                                if (activeSpotifyCollectionKey == key && active.mediaItemCount <= active.currentMediaItemIndex + 1 &&
+                                if (activeSpotifyCollectionKey == key && active.currentMediaItem?.mediaId == expectedCurrentId &&
+                                    active.mediaItemCount <= active.currentMediaItemIndex + 1 &&
                                     playbackQueue.getOrNull(queueIndex + 1)?.id == match.id) active.addMediaItem(item)
                             } catch (error: Exception) {
                                 if (error is kotlinx.coroutines.CancellationException) throw error
+                                Log.w("MusicHubYandex", "Upcoming track stream preparation failed", error)
+                            }
                             }
                         }
                         savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex, controller?.currentPosition ?: currentPosition,
@@ -1523,11 +1534,13 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
         ) {
             activeController.seekToNextMediaItem()
         } else {
-            startTrack(nextTrack, playbackQueue, nextIndex)
+            startTrack(nextTrack, playbackQueue, nextIndex, spotifyCollectionKey = activeSpotifyCollectionKey?.takeIf { it.startsWith("yandex:") })
         }
     }
 
     fun closeCurrentPlayback() {
+        yandexPlaybackJob?.cancel()
+        activeSpotifyCollectionKey = null
         val activeTrackId = controller?.currentMediaItem?.mediaId
             ?.takeIf { it.isNotBlank() }
             ?: playbackQueue.getOrNull(queueIndex)?.id
@@ -2760,7 +2773,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                                 val current = match != null && controller?.currentMediaItem?.mediaId == match.id
                                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                                     .background(if (current) accent.copy(alpha = 0.18f) else ink.copy(alpha = 0.12f))
-                                    .clickable { if (current) showFullPlayer = true else playYandexTrack(track, collection) }
+                                    .clickable { if (current && activeSpotifyCollectionKey == "yandex:${collection.id}") showFullPlayer = true else playYandexTrack(track, collection) }
                                     .padding(horizontal = 10.dp, vertical = if (classic) 4.dp else 9.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
                                     AsyncImage(model = track.cover, contentDescription = null,
@@ -3616,6 +3629,10 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                             Text("${playbackQueue.size} композиций",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (activeSpotifyCollectionKey?.startsWith("yandex:") == true) {
+                                yandexProgress?.let { Text(it, style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary) }
+                            }
                         }
                          IconButton(onClick = { showQueueDialog = false }) {
                             Icon(Icons.Rounded.Close, contentDescription = "Закрыть")
@@ -3636,7 +3653,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                                         )
                                         .clickable(enabled = resolvingTrackId == null) {
                                             showQueueDialog = false
-                                            startTrack(track, playbackQueue, index)
+                                            startTrack(track, playbackQueue, index, spotifyCollectionKey = activeSpotifyCollectionKey?.takeIf { it.startsWith("yandex:") })
                                         }.padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
