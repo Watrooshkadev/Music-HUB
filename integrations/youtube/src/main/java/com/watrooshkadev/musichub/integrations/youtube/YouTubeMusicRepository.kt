@@ -37,21 +37,24 @@ class YouTubeMusicRepository {
     private var cachedVisitorData: String? = null
 
     suspend fun getMoodAndGenreCategories(regionCode: String? = null): List<YouTubeMusicCategory> = withContext(Dispatchers.IO) {
-        val response = browsePublic("FEmusic_explore", regionCode = regionCode)
-        val shelves = findObjects(response, "musicCarouselShelfRenderer")
-        val preferred = shelves.firstOrNull { shelf ->
-            val header = shelf.optJSONObject("header")?.toString()?.lowercase().orEmpty()
-            header.contains("mood") || header.contains("genre") ||
-                shelf.toString().lowercase().contains("moods & genres")
-        }
-        val candidates = (preferred?.let(::listOf) ?: shelves).flatMap { shelf ->
-            findObjects(shelf, "musicNavigationButtonRenderer")
-        }
-        candidates.mapNotNull { renderer ->
+        // YouTube Music exposes the canonical mood/genre grid on its own
+        // browse page; Explore's carousel can be a different, abbreviated feed.
+        val response = browsePublic("FEmusic_moods_and_genres", regionCode = regionCode)
+        val candidates = findObjects(response, "musicNavigationButtonRenderer")
+        val parsed = candidates.mapNotNull { renderer ->
             val title = rendererText(renderer.opt("buttonText"))
             val command = renderer.optJSONObject("clickCommand")
                 ?: renderer.optJSONObject("navigationEndpoint")
             val endpoint = command?.optJSONObject("browseEndpoint")
+            val params = endpoint?.optString("params").orEmpty()
+            if (title.isBlank() || params.isBlank()) null else YouTubeMusicCategory(title, params)
+        }.distinctBy { it.params }
+        if (parsed.isNotEmpty()) return@withContext parsed.take(40)
+
+        // Some WEB_REMIX responses render the same grid with two-row items.
+        findObjects(response, "musicTwoRowItemRenderer").mapNotNull { renderer ->
+            val title = rendererText(renderer.opt("title"))
+            val endpoint = findObjects(renderer, "browseEndpoint").firstOrNull()
             val params = endpoint?.optString("params").orEmpty()
             if (title.isBlank() || params.isBlank()) null else YouTubeMusicCategory(title, params)
         }.distinctBy { it.params }.take(40)
@@ -240,45 +243,55 @@ class YouTubeMusicRepository {
      */
     suspend fun getTrendingMusic(regionCode: String? = null): List<YouTubeTrack> = withContext(Dispatchers.IO) {
         initializeExtractor()
-        val regionalTracks = regionCode?.let { region ->
-            runCatching {
-                val charts = browsePublic("FEmusic_charts", regionCode = region)
-                // Depending on the WEB_REMIX layout, Top songs can be a
-                // playlist-card carousel or a responsive song shelf.
-                val topSongsCarousel = findObjects(charts, "musicCarouselShelfRenderer").firstOrNull { shelf ->
-                    findObjects(shelf, "musicCarouselShelfBasicHeaderRenderer").any { header ->
-                        rendererText(header.opt("title")).contains("top songs", ignoreCase = true)
+
+        if (regionCode != null) {
+            // The public Charts page does not expose Top Songs to anonymous
+            // sessions. Explore instead publishes a public VLOLA trending
+            // playlist, localized by client.gl.
+            val exploreTracks = runCatching {
+                val explore = browsePublic("FEmusic_explore", regionCode = regionCode)
+                val shelves = findObjects(explore, "musicCarouselShelfRenderer")
+                val candidates = shelves.mapNotNull { shelf ->
+                    val browseId = findObjects(shelf, "browseEndpoint")
+                        .map { it.optString("browseId") }
+                        .firstOrNull { it.startsWith("VLOLA") || it.startsWith("VLPL") }
+                        .orEmpty()
+                    if (browseId.isBlank()) null else {
+                        val header = findObjects(shelf, "musicCarouselShelfBasicHeaderRenderer")
+                            .firstOrNull()?.let { rendererText(it.opt("title")) }.orEmpty()
+                        Triple(browseId, header, shelf)
                     }
                 }
-                val topSongsShelf = findObjects(charts, "musicShelfRenderer").firstOrNull { shelf ->
-                    rendererText(shelf.opt("title")).contains("top songs", ignoreCase = true)
-                }
-                val directRows = topSongsShelf?.let { findObjects(it, "musicResponsiveListItemRenderer") }.orEmpty()
-                val parsedDirect = directRows.mapNotNull { renderer ->
-                    val videoId = findObjects(renderer, "watchEndpoint").firstOrNull()?.optString("videoId").orEmpty()
-                    val columns = renderer.optJSONArray("flexColumns")
-                    val title = columns?.optJSONObject(0)?.let { findObjects(it, "text").firstOrNull() }?.let(::rendererText).orEmpty()
-                    val artist = columns?.optJSONObject(1)?.let { findObjects(it, "text").firstOrNull() }?.let(::rendererText).orEmpty()
-                    if (videoId.isBlank() || title.isBlank()) null else YouTubeTrack(
-                        id = videoId, title = title, artist = artist.ifBlank { "YouTube Music" },
-                        durationSeconds = 0L, thumbnailUrl = extractThumbnailUrl(renderer)?.let(::upgradeThumbnailUrl),
-                        pageUrl = "https://music.youtube.com/watch?v=$videoId"
-                    )
-                }
-                if (parsedDirect.isNotEmpty()) parsedDirect
-                else {
-                    val firstChart = topSongsCarousel?.let { findObjects(it, "musicTwoRowItemRenderer").firstOrNull() }
-                    val chartBrowseId = firstChart?.let { findObjects(it, "browseEndpoint").firstOrNull()?.optString("browseId") }.orEmpty()
-                    if (chartBrowseId.isBlank()) emptyList() else getPublicPlaylistTracks(chartBrowseId, region)
-                }
-            }.getOrDefault(emptyList())
-        }.orEmpty()
-        if (regionCode != null) {
-            // Never silently fall back to the IP-based kiosk feed: that would
-            // show the VPN country's chart after the user explicitly selected
-            // another country.
-            Log.i(TAG, "Loaded ${regionalTracks.size} tracks for selected country $regionCode")
-            return@withContext regionalTracks.take(30)
+                val chosen = candidates.firstOrNull { it.first.startsWith("VLOLA") }
+                    ?: candidates.firstOrNull { it.second.contains("trending", ignoreCase = true) }
+                    ?: candidates.firstOrNull()
+                chosen?.let { getPublicPlaylistTracks(it.first, regionCode) }.orEmpty()
+            }.onFailure { Log.w(TAG, "Explore trending request failed for $regionCode", it) }
+                .getOrDefault(emptyList())
+
+            if (exploreTracks.isNotEmpty()) {
+                Log.i(TAG, "Loaded ${exploreTracks.size} Explore trending tracks for $regionCode")
+                return@withContext exploreTracks.take(30)
+            }
+
+            // Public charts still provide country-specific video playlists
+            // even when the Premium-only Top Songs shelf is absent.
+            val chartTracks = runCatching {
+                val charts = browsePublic("FEmusic_charts", regionCode = regionCode)
+                val playlistIds = findObjects(charts, "musicTwoRowItemRenderer")
+                    .flatMap { renderer -> findObjects(renderer, "browseEndpoint") }
+                    .map { it.optString("browseId") }
+                    .filter { it.startsWith("VL") }
+                    .distinct()
+                val tracks = playlistIds.asSequence().mapNotNull { id ->
+                    runCatching { getPublicPlaylistTracks(id, regionCode) }.getOrNull()
+                }.firstOrNull { it.isNotEmpty() }.orEmpty()
+                tracks
+            }.onFailure { Log.w(TAG, "Country charts fallback failed for $regionCode", it) }
+                .getOrDefault(emptyList())
+
+            Log.i(TAG, "Loaded ${chartTracks.size} public chart tracks for selected country $regionCode")
+            return@withContext chartTracks.take(30)
         }
 
         val chartTracks = runCatching {
@@ -289,8 +302,6 @@ class YouTubeMusicRepository {
 
         if (chartTracks.size >= 8) return@withContext chartTracks.take(30)
 
-        // YouTube periodically changes or disables public kiosk feeds.
-        // Fall back to music-chart searches so Home is not left empty.
         val year = Year.now().value
         val fallbackTracks = coroutineScope {
             listOf("top songs $year", "global hit songs $year")
