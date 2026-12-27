@@ -86,6 +86,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Delete
    import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -322,7 +323,6 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
     var offlineTracks by remember { mutableStateOf(readOfflineTracks(context)) }
     val downloadingTracks = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
     val offlineProgress = remember { androidx.compose.runtime.mutableStateMapOf<String, Float>() }
-    val cacheProgressByTrack = remember { androidx.compose.runtime.mutableStateMapOf<String, Float>() }
     var favoriteTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var accountCookie by remember { mutableStateOf("") }
     var accountVisitorData by remember { mutableStateOf("") }
@@ -1006,7 +1006,6 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                 cacheProgressTrackId = intent.getStringExtra("track_id").orEmpty()
                 cacheProgress = intent.getFloatExtra("progress", 0f).coerceIn(0f, 1f)
                 if (cacheProgressTrackId.isNotBlank()) {
-                    cacheProgressByTrack[cacheProgressTrackId] = cacheProgress
                     if (downloadingTracks[cacheProgressTrackId] == true) offlineProgress[cacheProgressTrackId] = cacheProgress.coerceAtMost(0.99f)
                 }
             }
@@ -3258,7 +3257,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                                         Text("${(progress * 100).toInt()}%", color = accent, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                                     }
                                     else if (downloaded) Icon(Icons.Rounded.Check, contentDescription = "Загружено", tint = accent)
-                                    else Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Скачать", tint = accent, modifier = Modifier.size(28.dp))
+                                    else Icon(Icons.Rounded.FileDownload, contentDescription = "Скачать", tint = accent, modifier = Modifier.size(28.dp))
                                 }
                             }
                             val activeIsLiked = activeTrack != null && favoriteTracks.any { it.id == activeTrack.id }
@@ -3309,13 +3308,6 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                             style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = 0.78f))
                     }
                         }
-                    }
-                    val cacheTrackId = controller?.currentMediaItem?.mediaId
-                    if (cacheTrackId != null) {
-                        val savedOffline = offlineTracks.any { it.id == cacheTrackId }
-                        val cacheFraction = if (savedOffline) 1f else cacheProgressByTrack[cacheTrackId] ?: 0f
-                        Text(if (savedOffline) "Доступно офлайн" else "Аудиокеш: ${(cacheFraction * 100).toInt()}%",
-                            color = ink.copy(alpha = 0.72f), style = MaterialTheme.typography.labelSmall)
                     }
                     Spacer(Modifier.height(12.dp))
                     StaggerIn(4) {
