@@ -253,8 +253,9 @@ private fun MusicHubApp() {
     var accountDisplayName by remember { mutableStateOf("") }
     var accountPlaylists by remember { mutableStateOf(emptyList<YouTubeMusicLibraryItem>()) }
     var accountAlbums by remember { mutableStateOf(emptyList<YouTubeMusicLibraryItem>()) }
-    var showYouTubeLibraryItems by remember { mutableStateOf(true) }
-    var showSpotifyLibraryItems by remember { mutableStateOf(false) }
+    var selectedSpotifyPlaylist by remember { mutableStateOf<SpotifyPlaylist?>(null) }
+    var spotifyPlaylistTracks by remember { mutableStateOf(emptyList<com.music.spotify.models.SpotifyTrack>()) }
+    var spotifyPlaylistLoading by remember { mutableStateOf(false) }
     var selectedLibraryPlaylist by remember { mutableStateOf<YouTubeMusicLibraryItem?>(null) }
     var libraryPlaylistTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var libraryPlaylistLoading by remember { mutableStateOf(false) }
@@ -1918,100 +1919,122 @@ private fun MusicHubApp() {
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
                     ) {
                         if (selectedTab == 1) {
-                            item(key = "youtube_service_tile") {
+                            item(key = "youtube_library_header", span = { GridItemSpan(maxLineSpan) }) {
+                                Text("YOUTUBE MUSIC", color = Color.White, fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
+                            }
+                            if (accountCookie.isBlank()) {
+                                item(key = "youtube_connect_hint", span = { GridItemSpan(maxLineSpan) }) {
+                                    Text("Подключите YouTube Music, чтобы увидеть плейлисты и альбомы.",
+                                        color = Color.White.copy(alpha = 0.65f),
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            items(accountPlaylists, key = { "account_playlist_${it.id}" }) { item ->
                                 GlassCard(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
                                     shape = RoundedCornerShape(20.dp),
-                                    backgroundColor = if (showYouTubeLibraryItems) Color(0x332D9CDB) else Color(0x1FFFFFFF),
-                                    borderColor = if (showYouTubeLibraryItems) Color(0x6655B8F2) else Color(0x26FFFFFF),
+                                    backgroundColor = if (selectedLibraryPlaylist?.id == item.id) Color(0x3DFF2D55) else Color(0x1FFFFFFF),
+                                    borderColor = if (selectedLibraryPlaylist?.id == item.id) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0x26FFFFFF),
                                     onClick = {
-                                        if (accountCookie.isBlank()) {
-                                            showGoogleLogin = true
-                                        } else {
-                                            showYouTubeLibraryItems = !showYouTubeLibraryItems
-                                            if (!showYouTubeLibraryItems) {
-                                                selectedLibraryPlaylist = null
-                                                libraryPlaylistTracks = emptyList()
+                                        if (!libraryPlaylistLoading) {
+                                            selectedLibraryPlaylist = item
+                                            libraryPlaylistTracks = emptyList()
+                                            scope.launch {
+                                                libraryPlaylistLoading = true
+                                                accountError = null
+                                                runCatching {
+                                                    accountRepository.loadPlaylistTracks(item.id, accountCookie, accountVisitorData, accountDataSyncId)
+                                                }.onSuccess { tracks ->
+                                                    libraryPlaylistTracks = tracks
+                                                    if (tracks.isEmpty()) accountError = "В плейлисте «${item.title}» не удалось найти композиции."
+                                                }.onFailure { error ->
+                                                    accountError = error.message ?: "Не удалось загрузить плейлист."
+                                                }
+                                                libraryPlaylistLoading = false
                                             }
-                                            if (showYouTubeLibraryItems) showSpotifyLibraryItems = false
                                         }
                                     }
                                 ) {
-                                    Column(
-                                        Modifier.fillMaxWidth().padding(12.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Box(
-                                            Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))
-                                                .background(Color(0xFFFF0033)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(Icons.Rounded.PlayArrow, contentDescription = null,
-                                                tint = Color.White, modifier = Modifier.size(54.dp))
+                                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
+                                            AsyncImage(model = item.thumbnailUrl, contentDescription = null,
+                                                modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                                         }
-                                        Text("YouTube Music", color = Color.White,
-                                            fontWeight = FontWeight.Bold,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            maxLines = 1)
-                                        Text(
-                                            if (accountCookie.isBlank()) "Подключить" else "${accountPlaylists.size} пл. · ${accountAlbums.size} ал.",
-                                            color = Color.White.copy(alpha = 0.70f),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            maxLines = 1
-                                        )
+                                        Text(item.title, maxLines = 1, color = Color.White, fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp),
+                                            overflow = TextOverflow.Ellipsis)
+                                        Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall,
+                                            color = Color.White.copy(alpha = 0.72f), modifier = Modifier.padding(top = 2.dp),
+                                            overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
-                            item(key = "spotify_service_tile") {
-                                GlassCard(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(20.dp),
-                                    backgroundColor = if (showSpotifyLibraryItems) Color(0x3331C46C) else Color(0x1FFFFFFF),
-                                    borderColor = if (showSpotifyLibraryItems) Color(0x6631C46C) else Color(0x26FFFFFF),
+                            items(accountAlbums, key = { "account_album_${it.id}" }) { item ->
+                                GlassCard(modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
+                                    shape = RoundedCornerShape(20.dp), backgroundColor = Color(0x1FFFFFFF),
+                                    borderColor = Color(0x26FFFFFF)) {
+                                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
+                                            AsyncImage(model = item.thumbnailUrl, contentDescription = null,
+                                                modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                        }
+                                        Text(item.title, maxLines = 1, color = Color.White, fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp),
+                                            overflow = TextOverflow.Ellipsis)
+                                        Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall,
+                                            color = Color.White.copy(alpha = 0.72f), modifier = Modifier.padding(top = 2.dp),
+                                            overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                            item(key = "spotify_library_header", span = { GridItemSpan(maxLineSpan) }) {
+                                Text("SPOTIFY", color = Color.White, fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(top = 18.dp, bottom = 2.dp))
+                            }
+                            if (spotifyAccountName.isBlank()) {
+                                item(key = "spotify_connect_hint", span = { GridItemSpan(maxLineSpan) }) {
+                                    Text("Подключите Spotify, чтобы увидеть плейлисты и альбомы.",
+                                        color = Color.White.copy(alpha = 0.65f), style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            items(spotifyPlaylists, key = { "spotify_playlist_${it.id}" }) { playlist ->
+                                GlassCard(modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
+                                    shape = RoundedCornerShape(20.dp), backgroundColor = Color(0x1FFFFFFF),
+                                    borderColor = Color(0x26FFFFFF),
                                     onClick = {
-                                        if (spotifyAccountName.isBlank()) {
-                                            showSpotifyLogin = true
-                                        } else {
-                                            showSpotifyLibraryItems = !showSpotifyLibraryItems
-                                            if (showSpotifyLibraryItems) {
-                                                showYouTubeLibraryItems = false
-                                                selectedLibraryPlaylist = null
-                                                libraryPlaylistTracks = emptyList()
-                                            } else {
-                                                selectedSpotifyAlbum = null
-                                                spotifyAlbumTracks = emptyList()
+                                        if (!spotifyPlaylistLoading) {
+                                            selectedSpotifyPlaylist = playlist
+                                            selectedSpotifyAlbum = null
+                                            libraryPlaylistTracks = emptyList()
+                                            spotifyPlaylistTracks = emptyList()
+                                            scope.launch {
+                                                spotifyPlaylistLoading = true
+                                                runCatching { SpotifyConnectionManager.loadPlaylist(playlist.id) }
+                                                    .onSuccess { spotifyPlaylistTracks = it }
+                                                    .onFailure { spotifyError = it.message ?: "Не удалось загрузить плейлист Spotify." }
+                                                spotifyPlaylistLoading = false
                                             }
                                         }
-                                    }
-                                ) {
-                                    Column(
-                                        Modifier.fillMaxWidth().padding(12.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Box(
-                                            Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))
-                                                .background(Color(0xFF1DB954)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text("S", color = Color.Black,
-                                                fontWeight = FontWeight.Black,
-                                                style = MaterialTheme.typography.displayLarge)
+                                    }) {
+                                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
+                                            AsyncImage(model = playlist.images.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
+                                                contentDescription = playlist.name, modifier = Modifier.fillMaxSize(),
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                                         }
-                                        Text("Spotify", color = Color.White,
-                                            fontWeight = FontWeight.Bold,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            maxLines = 1)
-                                        Text(
-                                            if (spotifyAccountName.isBlank()) "Подключить" else "${spotifyAlbums.size} альбомов",
-                                            color = Color.White.copy(alpha = 0.70f),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            maxLines = 1
-                                        )
+                                        Text(playlist.name, maxLines = 1, color = Color.White, fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp),
+                                            overflow = TextOverflow.Ellipsis)
+                                        Text("${playlist.tracks?.total ?: 0} треков", maxLines = 1,
+                                            style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.72f))
                                     }
                                 }
                             }
                         }
-                        if (selectedTab == 1 && showSpotifyLibraryItems && spotifyAlbums.isNotEmpty()) {
+                        if (selectedTab == 1 && spotifyAlbums.isNotEmpty()) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 Text("АЛЬБОМЫ SPOTIFY", color = Color.White,
                                     fontWeight = FontWeight.Bold,
@@ -2063,8 +2086,35 @@ private fun MusicHubApp() {
                                 }
                             }
                         }
-                        if (selectedTab == 1 && showSpotifyLibraryItems && (spotifyAccountName.isNotBlank() || selectedSpotifyAlbum != null || spotifySavedTracks.isNotEmpty())) {
-                            if (selectedSpotifyAlbum != null) {
+                        if (selectedTab == 1 && (spotifyAccountName.isNotBlank() || selectedSpotifyAlbum != null || selectedSpotifyPlaylist != null || spotifySavedTracks.isNotEmpty())) {
+                            if (selectedSpotifyPlaylist != null) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(selectedSpotifyPlaylist?.name.orEmpty(), color = Color.White, fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                        TextButton(onClick = { selectedSpotifyPlaylist = null; spotifyPlaylistTracks = emptyList() }) {
+                                            Text("Закрыть", color = Color.White)
+                                        }
+                                    }
+                                }
+                                if (spotifyPlaylistLoading) item(span = { GridItemSpan(maxLineSpan) }) {
+                                    CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                                }
+                                items(spotifyPlaylistTracks, key = { "spotify_playlist_track_${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { track ->
+                                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0x22FFFFFF))
+                                        .clickable { playSpotifyTrack(track) }.padding(horizontal = 12.dp, vertical = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(track.name, color = Color.White, fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(track.artists.joinToString(", ") { it.name }, color = Color.White.copy(alpha = 0.68f),
+                                                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Найти на YouTube Music",
+                                            tint = com.watrooshkadev.musichub.ui.theme.HubAccent)
+                                    }
+                                }
+                            } else if (selectedSpotifyAlbum != null) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
                                     Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
@@ -2107,7 +2157,7 @@ private fun MusicHubApp() {
                                     }
                                 }
                             }
-                            if (spotifySavedTracks.isNotEmpty()) {
+                            if (selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && spotifySavedTracks.isNotEmpty()) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
                                     Text("СОХРАНЁННЫЕ ТРЕКИ SPOTIFY",
                                         color = Color.White, fontWeight = FontWeight.Bold,
@@ -2144,7 +2194,7 @@ private fun MusicHubApp() {
                                 }
                             }
                         }
-                        if (selectedTab == 1 && accountCookie.isNotBlank() && showYouTubeLibraryItems) {
+                        if (false) {
                             if (accountPlaylists.isNotEmpty()) {
                                 items(accountPlaylists, key = { "account_playlist_${it.id}" }) { item ->
                                     GlassCard(
