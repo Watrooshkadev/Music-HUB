@@ -128,7 +128,7 @@ class YouTubeMusicRepository {
             .header("X-YouTube-Client-Name", "67")
             .header("X-YouTube-Client-Version", clientVersion)
             .build()
-        publicClient.newCall(request).execute().use { response ->
+        return publicClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) error("YouTube Music вернул HTTP ${response.code}")
             JSONObject(response.body?.string().orEmpty())
         }
