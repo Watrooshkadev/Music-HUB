@@ -147,6 +147,7 @@ import coil.compose.AsyncImage
 import coil.imageLoader
 import com.watrooshkadev.musichub.core.player.MusicPlaybackService
 import com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicRepository
+import com.watrooshkadev.musichub.integrations.youtube.ResolvedAudioStream
 import com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack
 import com.watrooshkadev.musichub.ui.theme.MusicHubTheme
 import kotlinx.coroutines.delay
@@ -263,7 +264,9 @@ private fun MusicHubApp() {
     var cacheProgressTrackId by remember { mutableStateOf("") }
     var seekPosition by remember { mutableStateOf(0f) }
     var isSeeking by remember { mutableStateOf(false) }
-    var fallbackMediaItem by remember { mutableStateOf<MediaItem?>(null) }
+    var fallbackMediaItems by remember { mutableStateOf(emptyList<MediaItem>()) }
+    var fallbackTrackId by remember { mutableStateOf("") }
+    val fallbackItemsByTrack = remember { mutableMapOf<String, List<MediaItem>>() }
     val queueListState = rememberLazyListState()
 
     // Audio remains on the session player. This muted player renders the muxed clip
@@ -432,15 +435,14 @@ private fun MusicHubApp() {
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 Log.e("MusicHubPlayer", "Playback failed: code=${error.errorCodeName}, message=${error.message}", error)
-                val fallback = fallbackMediaItem
+                val fallback = fallbackMediaItems.firstOrNull()
                 if (fallback != null && mediaController != null) {
-                    fallbackMediaItem = null
+                    fallbackMediaItems = fallbackMediaItems.drop(1)
                     val resumePosition = mediaController.currentPosition.coerceAtLeast(0L)
-                    Log.w("MusicHubPlayer", "Manifest playback failed; retrying with direct audio URL at ${resumePosition}ms")
-                    status = "Переключаемся на резервный аудиопоток…"
-                    mediaController.setMediaItem(fallback)
+                    Log.w("MusicHubPlayer", "Playback source failed; trying next fallback at ${resumePosition}ms")
+                    status = "Переключаем источник аудио…"
+                    mediaController.setMediaItem(fallback, resumePosition)
                     mediaController.prepare()
-                    if (resumePosition > 0L) mediaController.seekTo(resumePosition)
                     mediaController.play()
                 } else {
                     status = "Ошибка воспроизведения (${error.errorCodeName}): ${error.message ?: "нет ответа сервера"}"
@@ -451,6 +453,10 @@ private fun MusicHubApp() {
                 currentArtist = mediaItem?.mediaMetadata?.artist?.toString().orEmpty()
                 currentArtwork = mediaItem?.mediaMetadata?.artworkUri?.toString()
                 val videoId = mediaItem?.mediaId.orEmpty()
+                if (videoId != fallbackTrackId) {
+                    fallbackTrackId = videoId
+                    fallbackMediaItems = fallbackItemsByTrack.remove(videoId).orEmpty()
+                }
                 currentVideoUrl = videoUrlsByTrack[videoId]
                 if (videoId.isNotBlank()) {
                     val transitionedIndex = playbackQueue.indexOfFirst { it.id == videoId }
@@ -469,17 +475,11 @@ private fun MusicHubApp() {
                                         .setArtist(nextTrack.artist)
                                         .setArtworkUri(nextTrack.thumbnailUrl?.let(android.net.Uri::parse))
                                         .build()
-                                    val nextPreloadUrl = nextStream.fallbackUrl
-                                        ?: nextStream.url.takeIf { nextStream.manifestMimeType == null }
-                                    val nextTag = nextTrack.durationSeconds to nextPreloadUrl
-                                    val builder = MediaItem.Builder()
-                                        .setMediaId(nextTrack.id)
-                                        .setUri(nextStream.url)
-                                        .setMediaMetadata(nextMetadata)
-                                        .setTag(nextTag)
-                                    nextStream.manifestMimeType?.let(builder::setMimeType)
+                                    fallbackItemsByTrack[nextTrack.id] =
+                                        buildFallbackMediaItems(nextTrack, nextStream, nextMetadata)
+                                    val nextItem = buildPrimaryMediaItem(nextTrack, nextStream, nextMetadata)
                                     if (mediaController.mediaItemCount <= mediaController.currentMediaItemIndex + 1) {
-                                        mediaController.addMediaItem(builder.build())
+                                        mediaController.addMediaItem(nextItem)
                                     }
                                 }
                         }
@@ -514,10 +514,56 @@ private fun MusicHubApp() {
         }
     }
 
+    fun buildPrimaryMediaItem(track: YouTubeTrack, stream: ResolvedAudioStream, metadata: MediaMetadata): MediaItem {
+        val preloadUrl = stream.fallbackUrl ?: stream.url.takeIf { stream.manifestMimeType == null }
+        val builder = MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(stream.url)
+            .setMediaMetadata(metadata)
+            .setTag(Triple(track.durationSeconds, preloadUrl, track.id))
+        if (stream.manifestMimeType == null) {
+            builder.setCustomCacheKey(track.id)
+        } else {
+            builder.setMimeType(stream.manifestMimeType)
+        }
+        return builder.build()
+    }
+
+    fun buildFallbackMediaItems(track: YouTubeTrack, stream: ResolvedAudioStream, metadata: MediaMetadata): List<MediaItem> {
+        val fallbacks = mutableListOf<MediaItem>()
+        val preloadTag = Triple(track.durationSeconds, stream.fallbackUrl, track.id)
+        if (!stream.fallbackManifestUrl.isNullOrBlank() &&
+            !stream.fallbackManifestMimeType.isNullOrBlank() &&
+            stream.fallbackManifestUrl != stream.url
+        ) {
+            fallbacks += MediaItem.Builder()
+                .setMediaId(track.id)
+                .setUri(stream.fallbackManifestUrl)
+                .setMimeType(stream.fallbackManifestMimeType)
+                .setMediaMetadata(metadata)
+                .setTag(preloadTag)
+                .build()
+        }
+        if (!stream.fallbackUrl.isNullOrBlank() &&
+            stream.fallbackUrl != stream.url &&
+            stream.fallbackUrl != stream.fallbackManifestUrl
+        ) {
+            fallbacks += MediaItem.Builder()
+                .setMediaId(track.id)
+                .setUri(stream.fallbackUrl)
+                .setMediaMetadata(metadata)
+                .setCustomCacheKey(track.id)
+                .setTag(preloadTag)
+                .build()
+        }
+        return fallbacks
+    }
+
     fun startTrack(track: YouTubeTrack, queue: List<YouTubeTrack>, index: Int, shouldPlay: Boolean = true, resumePositionMs: Long = 0L) {
         scope.launch {
             resolvingTrackId = track.id
-            fallbackMediaItem = null
+            fallbackMediaItems = emptyList()
+            fallbackTrackId = ""
             status = "Получаем аудиопоток: ${track.title}"
             try {
                 val audioStream = repository.resolveAudioStream(track.pageUrl)
@@ -529,25 +575,11 @@ private fun MusicHubApp() {
                     .setArtist(track.artist)
                     .setArtworkUri(track.thumbnailUrl?.let(android.net.Uri::parse))
                     .build()
-                // Keep the original playback path (DASH/HLS first, direct audio as fallback).
-                // Full-track preloading runs independently against the direct progressive URL.
-                val preloadUrl = audioStream.fallbackUrl
-                    ?: audioStream.url.takeIf { audioStream.manifestMimeType == null }
-                val preloadInfo = Triple(track.durationSeconds, preloadUrl, track.id)
-                // Prefer the progressive audio URL when available: it is fully cacheable and
-                // shares a stable per-track cache key with the background full-track preload.
-                val playbackUrl = audioStream.fallbackUrl ?: audioStream.url
-                val mediaItemBuilder = MediaItem.Builder()
-                    .setMediaId(track.id)
-                    .setUri(playbackUrl)
-                    .setMediaMetadata(metadata)
-                    .setCustomCacheKey(track.id)
-                    .setTag(preloadInfo)
-                if (playbackUrl == audioStream.url) {
-                    audioStream.manifestMimeType?.let(mediaItemBuilder::setMimeType)
-                }
-                val mediaItem = mediaItemBuilder.build()
-                fallbackMediaItem = null
+                // Keep the adaptive manifest as the primary source. Progressive audio is
+                // only used after DASH/HLS has failed; CacheWriter still preloads it separately.
+                fallbackItemsByTrack[track.id] =
+                    buildFallbackMediaItems(track, audioStream, metadata)
+                val mediaItem = buildPrimaryMediaItem(track, audioStream, metadata)
                 val activeController = controller ?: error("Плеер ещё подключается. Повтори попытку.")
                 // Start immediately; the transition listener resolves and appends the next item
                 // asynchronously while the current song is already playing.
@@ -628,16 +660,12 @@ private fun MusicHubApp() {
                         .setArtist(nextTrack.artist)
                         .setArtworkUri(nextTrack.thumbnailUrl?.let(android.net.Uri::parse))
                         .build()
-                    val preloadUrl = stream.fallbackUrl ?: stream.url.takeIf { stream.manifestMimeType == null }
-                    val builder = MediaItem.Builder()
-                        .setMediaId(nextTrack.id)
-                        .setUri(stream.url)
-                        .setMediaMetadata(metadata)
-                        .setTag(nextTrack.durationSeconds to preloadUrl)
-                    stream.manifestMimeType?.let(builder::setMimeType)
+                    fallbackItemsByTrack[nextTrack.id] =
+                        buildFallbackMediaItems(nextTrack, stream, metadata)
+                    val nextItem = buildPrimaryMediaItem(nextTrack, stream, metadata)
                     if (activeController.currentMediaItemIndex == currentIndex &&
                         activeController.mediaItemCount <= currentIndex + 1
-                    ) activeController.addMediaItem(builder.build())
+                    ) activeController.addMediaItem(nextItem)
                 }
         }
     }
