@@ -2,6 +2,9 @@ package com.watrooshkadev.musichub.core.player
 
 import android.util.Log
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
@@ -33,10 +36,32 @@ class MusicPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var cronetEngine: CronetEngine? = null
     private var cache: SimpleCache? = null
-    private val activePreloads = ConcurrentHashMap.newKeySet<CacheWriter>()
+    private val activePreloads = ConcurrentHashMap<String, CacheWriter>()
+    private val cacheClearReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            if (intent?.action != ACTION_CLEAR_TRACK_CACHE) return
+            val trackId = intent.getStringExtra(EXTRA_TRACK_ID).orEmpty()
+            if (trackId.isBlank()) return
+
+            runCatching { activePreloads.remove(trackId)?.cancel() }
+                .onFailure { Log.w(TAG, "Unable to cancel preload for " + trackId, it) }
+            preloadExecutor.execute {
+                runCatching { cache?.removeResource(trackId) }
+                    .onSuccess { Log.i(TAG, "Removed cached audio for track " + trackId) }
+                    .onFailure { Log.w(TAG, "Unable to remove cached audio for " + trackId, it) }
+                publishCacheProgress(trackId, 0f, false)
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
+        ContextCompat.registerReceiver(
+            this,
+            cacheClearReceiver,
+            IntentFilter(ACTION_CLEAR_TRACK_CACHE),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
 
         // Balanced buffering: start quickly, then keep a reserve for unstable mobile networks.
         val loadControl = DefaultLoadControl.Builder()
@@ -109,7 +134,7 @@ class MusicPlaybackService : MediaSessionService() {
                         Log.i(TAG, "Full-track preload progress: " + bytesCached + "/" + total + " bytes")
                     }
                 )
-                activePreloads.add(writer)
+                activePreloads[trackCacheKey] = writer
                 publishCacheProgress(trackCacheKey, 0f, true)
                 Log.i(TAG, "Full-track preload started from byte 0 for " + trackCacheKey)
                 preloadExecutor.execute {
@@ -126,7 +151,7 @@ class MusicPlaybackService : MediaSessionService() {
                                 }
                             }
                     } finally {
-                        activePreloads.remove(writer)
+                        activePreloads.remove(trackCacheKey, writer)
                     }
                 }
             }
@@ -173,6 +198,7 @@ class MusicPlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(cacheClearReceiver) }
         mediaSession?.release()
         mediaSession = null
         activePreloads.forEach { runCatching { it.cancel() } }
@@ -188,6 +214,7 @@ class MusicPlaybackService : MediaSessionService() {
 
     private companion object {
         const val ACTION_CACHE_PROGRESS = "com.watrooshkadev.musichub.CACHE_PROGRESS"
+        const val ACTION_CLEAR_TRACK_CACHE = "com.watrooshkadev.musichub.CLEAR_TRACK_CACHE"
         const val EXTRA_TRACK_ID = "track_id"
         const val EXTRA_PROGRESS = "progress"
         const val EXTRA_ACTIVE = "active"
