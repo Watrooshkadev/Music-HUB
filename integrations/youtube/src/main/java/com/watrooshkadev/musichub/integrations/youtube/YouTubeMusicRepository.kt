@@ -37,29 +37,42 @@ class YouTubeMusicRepository {
     private var cachedVisitorData: String? = null
 
     suspend fun getMoodAndGenreCategories(regionCode: String? = null): List<YouTubeMusicCategory> = withContext(Dispatchers.IO) {
-        // YouTube Music exposes the canonical mood/genre grid on its own
-        // browse page; Explore's carousel can be a different, abbreviated feed.
-        val response = browsePublic("FEmusic_moods_and_genres", regionCode = regionCode)
-        val candidates = findObjects(response, "musicNavigationButtonRenderer")
-        val parsed = candidates.mapNotNull { renderer ->
-            val title = rendererText(renderer.opt("buttonText"))
-            val command = renderer.optJSONObject("clickCommand")
-                ?: renderer.optJSONObject("navigationEndpoint")
-            val endpoint = command?.optJSONObject("browseEndpoint")
-            val params = endpoint?.optString("params").orEmpty()
-            if (title.isBlank() || params.isBlank()) null else YouTubeMusicCategory(title, params)
-        }.distinctBy { it.params }
-        if (parsed.isNotEmpty()) return@withContext parsed.take(40)
+        fun parseCategories(response: JSONObject): List<YouTubeMusicCategory> {
+            val shelves = findObjects(response, "musicCarouselShelfRenderer")
+            val preferred = shelves.firstOrNull { shelf ->
+                val header = shelf.optJSONObject("header")?.toString()?.lowercase().orEmpty()
+                header.contains("mood") || header.contains("genre") ||
+                    shelf.toString().lowercase().contains("moods & genres")
+            }
+            val candidates = (preferred?.let(::listOf) ?: shelves).flatMap { shelf ->
+                findObjects(shelf, "musicNavigationButtonRenderer")
+            }
+            val navigationItems = candidates.mapNotNull { renderer ->
+                val title = rendererText(renderer.opt("buttonText"))
+                val command = renderer.optJSONObject("clickCommand")
+                    ?: renderer.optJSONObject("navigationEndpoint")
+                val params = command?.optJSONObject("browseEndpoint")?.optString("params").orEmpty()
+                if (title.isBlank() || params.isBlank()) null else YouTubeMusicCategory(title, params)
+            }
+            if (navigationItems.isNotEmpty()) return navigationItems.distinctBy { it.params }
 
-        // Some WEB_REMIX responses render the same grid with two-row items.
-        findObjects(response, "musicTwoRowItemRenderer").mapNotNull { renderer ->
-            val title = rendererText(renderer.opt("title"))
-            val endpoint = findObjects(renderer, "browseEndpoint").firstOrNull()
-            val params = endpoint?.optString("params").orEmpty()
-            if (title.isBlank() || params.isBlank()) null else YouTubeMusicCategory(title, params)
-        }.distinctBy { it.params }.take(40)
+            return findObjects(response, "musicTwoRowItemRenderer").mapNotNull { renderer ->
+                val title = rendererText(renderer.opt("title"))
+                val params = findObjects(renderer, "browseEndpoint").firstOrNull()?.optString("params").orEmpty()
+                if (title.isBlank() || params.isBlank()) null else YouTubeMusicCategory(title, params)
+            }.distinctBy { it.params }
+        }
+
+        // Use the same Explore response as the official website so its region
+        // context is respected. The dedicated moods page is a compatibility
+        // fallback for responses where Explore omits the category carousel.
+        val explore = browsePublic("FEmusic_explore", regionCode = regionCode)
+        val exploreCategories = parseCategories(explore)
+        if (exploreCategories.isNotEmpty()) return@withContext exploreCategories.take(40)
+
+        val moods = browsePublic("FEmusic_moods_and_genres", regionCode = regionCode)
+        parseCategories(moods).take(40)
     }
-
     suspend fun getCategoryPlaylists(category: YouTubeMusicCategory, regionCode: String? = null): List<YouTubeMusicCategoryPlaylist> =
         getCategoryPlaylists("FEmusic_moods_and_genres_category", category.params, regionCode)
 
