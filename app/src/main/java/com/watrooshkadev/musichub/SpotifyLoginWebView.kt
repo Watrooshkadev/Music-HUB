@@ -6,6 +6,7 @@
 package com.watrooshkadev.musichub
 
 import android.annotation.SuppressLint
+import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebChromeClient
@@ -88,11 +89,47 @@ internal fun SpotifyLoginWebView(
                         url: String?,
                         favicon: android.graphics.Bitmap?,
                     ) {
+                        Log.d("SpotifyWebView", "Page started: $url")
                         capture()
                     }
 
                     override fun onPageFinished(view: WebView, url: String?) {
+                        Log.d("SpotifyWebView", "Page finished: $url, title=${view.title}")
                         capture()
+                    }
+
+                    override fun onReceivedError(
+                        view: WebView,
+                        request: WebResourceRequest,
+                        error: android.webkit.WebResourceError,
+                    ) {
+                        if (request.isForMainFrame) {
+                            Log.e(
+                                "SpotifyWebView",
+                                "Main frame load error: ${request.url}, code=${error.errorCode}, description=${error.description}",
+                            )
+                        }
+                    }
+
+                    override fun onReceivedHttpError(
+                        view: WebView,
+                        request: WebResourceRequest,
+                        response: android.webkit.WebResourceResponse,
+                    ) {
+                        if (request.isForMainFrame) {
+                            Log.e(
+                                "SpotifyWebView",
+                                "Main frame HTTP error: ${request.url}, status=${response.statusCode}, reason=${response.reasonPhrase}",
+                            )
+                        }
+                    }
+
+                    override fun onRenderProcessGone(
+                        view: WebView,
+                        detail: android.webkit.RenderProcessGoneDetail,
+                    ): Boolean {
+                        Log.e("SpotifyWebView", "Renderer process gone: crashed=${detail.didCrash()}")
+                        return false
                     }
                 }
                 webView = this
