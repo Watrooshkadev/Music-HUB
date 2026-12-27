@@ -632,7 +632,7 @@ private fun MusicHubApp() {
         return match
     }
 
-    fun playSpotifyCollectionTrack(track: SpotifyTrack, collection: List<SpotifyTrack>, source: String) {
+    fun playSpotifyCollectionTrack(track: SpotifyTrack, collection: List<SpotifyTrack>) {
         if (resolvingTrackId != null) return
         val selectedIndex = collection.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         val orderedTracks = collection.drop(selectedIndex) + collection.take(selectedIndex)
@@ -691,15 +691,15 @@ private fun MusicHubApp() {
     }
 
     fun playSpotifyTrack(track: SpotifyTrack) {
-        playSpotifyCollectionTrack(track, spotifySavedTracks.toList(), "saved")
+        playSpotifyCollectionTrack(track, spotifySavedTracks.toList())
     }
 
     fun playSpotifyPlaylistTrack(track: SpotifyTrack) {
-        playSpotifyCollectionTrack(track, spotifyPlaylistTracks.toList(), "playlist")
+        playSpotifyCollectionTrack(track, spotifyPlaylistTracks.toList())
     }
 
     fun playSpotifyAlbumTrack(track: SpotifyTrack) {
-        playSpotifyCollectionTrack(track, spotifyAlbumTracks.toList(), "album")
+        playSpotifyCollectionTrack(track, spotifyAlbumTracks.toList())
     }
 
     LaunchedEffect(controller) {
@@ -2144,8 +2144,8 @@ private fun MusicHubApp() {
                                             }
                                         }
                                     }) {
-                                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
+                                    Column(Modifier.fillMaxWidth().padding(6.dp)) {
+                                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp))) {
                                             AsyncImage(model = playlist.images.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
                                                 contentDescription = playlist.name, modifier = Modifier.fillMaxSize(),
                                                 contentScale = androidx.compose.ui.layout.ContentScale.Crop)
@@ -2188,8 +2188,8 @@ private fun MusicHubApp() {
                                         }
                                     }
                                 ) {
-                                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
+                                    Column(Modifier.fillMaxWidth().padding(6.dp)) {
+                                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp))) {
                                             AsyncImage(
                                                 model = album.images.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
                                                 contentDescription = album.name,
