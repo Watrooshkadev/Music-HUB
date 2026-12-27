@@ -77,6 +77,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -158,6 +159,8 @@ import com.watrooshkadev.musichub.core.player.MusicPlaybackService
 import com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicRepository
 import com.watrooshkadev.musichub.integrations.youtube.ResolvedAudioStream
 import com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack
+import com.music.spotify.models.SpotifyAlbum
+import com.music.spotify.models.SpotifyTrack
 import com.music.spotify.models.SpotifyPlaylist
 import com.watrooshkadev.musichub.ui.theme.MusicHubTheme
 import kotlinx.coroutines.delay
@@ -260,6 +263,11 @@ private fun MusicHubApp() {
     var showSpotifyLogin by remember { mutableStateOf(false) }
     var spotifyAccountName by remember { mutableStateOf("") }
     var spotifyPlaylists by remember { mutableStateOf(emptyList<SpotifyPlaylist>()) }
+    var spotifyAlbums by remember { mutableStateOf(emptyList<SpotifyAlbum>()) }
+    var spotifySavedTracks by remember { mutableStateOf(emptyList<SpotifyTrack>()) }
+    var selectedSpotifyAlbum by remember { mutableStateOf<SpotifyAlbum?>(null) }
+    var spotifyAlbumTracks by remember { mutableStateOf(emptyList<SpotifyTrack>()) }
+    var spotifyAlbumLoading by remember { mutableStateOf(false) }
     var spotifyLikedSongsCount by remember { mutableStateOf(0) }
     var spotifyLoading by remember { mutableStateOf(false) }
     var spotifyError by remember { mutableStateOf<String?>(null) }
@@ -408,6 +416,8 @@ private fun MusicHubApp() {
             if (connection != null) {
                 spotifyAccountName = connection.accountName
                 spotifyPlaylists = connection.playlists
+                spotifyAlbums = connection.albums
+                spotifySavedTracks = connection.savedTracks
                 spotifyLikedSongsCount = connection.likedSongsCount
             }
         }.onFailure { error ->
@@ -650,6 +660,25 @@ private fun MusicHubApp() {
         }
         mediaController?.addListener(listener)
         onDispose { mediaController?.removeListener(listener) }
+    }
+
+    fun playSpotifyTrack(track: SpotifyTrack) {
+        if (resolvingTrackId != null) return
+        scope.launch {
+            resolvingTrackId = "spotify:${track.id}"
+            status = "Ищем «${track.name}» на YouTube Music…"
+            try {
+                val artist = track.artists.joinToString(" ") { it.name }
+                val matches = repository.searchSongs("${track.name} $artist".trim())
+                val match = matches.firstOrNull()
+                    ?: throw IllegalStateException("Не удалось найти «${track.name}» на YouTube Music.")
+                startTrack(match, matches, 0)
+            } catch (error: Throwable) {
+                status = error.message ?: "Не удалось найти композицию на YouTube Music."
+            } finally {
+                resolvingTrackId = null
+            }
+        }
     }
 
     fun performSearch() {
@@ -1566,10 +1595,16 @@ private fun MusicHubApp() {
                                     if (connection != null) {
                                         spotifyAccountName = connection.accountName
                                         spotifyPlaylists = connection.playlists
+                                        spotifyAlbums = connection.albums
+                                        spotifySavedTracks = connection.savedTracks
                                         spotifyLikedSongsCount = connection.likedSongsCount
                                     } else {
                                         spotifyAccountName = ""
                                         spotifyPlaylists = emptyList()
+                                        spotifyAlbums = emptyList()
+                                        spotifySavedTracks = emptyList()
+                                        selectedSpotifyAlbum = null
+                                        spotifyAlbumTracks = emptyList()
                                         spotifyLikedSongsCount = 0
                                     }
                                 }
@@ -1581,6 +1616,10 @@ private fun MusicHubApp() {
                         SpotifyConnectionManager.disconnect(context)
                         spotifyAccountName = ""
                         spotifyPlaylists = emptyList()
+                        spotifyAlbums = emptyList()
+                        spotifySavedTracks = emptyList()
+                        selectedSpotifyAlbum = null
+                        spotifyAlbumTracks = emptyList()
                         spotifyLikedSongsCount = 0
                         spotifyError = null
                     },
@@ -1681,7 +1720,7 @@ private fun MusicHubApp() {
                     color = Color.White, style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
                 Text(
-                    if (selectedTab == 1) "${accountPlaylists.size} плейлистов · ${accountAlbums.size} альбомов"
+                    if (selectedTab == 1) "${accountPlaylists.size} плейлистов · ${accountAlbums.size} альбомов · Spotify: ${spotifySavedTracks.size} треков, ${spotifyAlbums.size} альбомов"
                     else "${favoriteTracks.size} сохранённых композиций",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.70f),
@@ -1772,11 +1811,11 @@ private fun MusicHubApp() {
                     }
                 }
                 if (displayedTracks.isEmpty() &&
-                    (selectedTab != 1 || (accountCookie.isBlank() || (accountPlaylists.isEmpty() && accountAlbums.isEmpty())))) {
+                    (selectedTab != 1 || ((accountCookie.isBlank() || (accountPlaylists.isEmpty() && accountAlbums.isEmpty())) && spotifyAccountName.isBlank()))) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
                             if (selectedTab == 1 && accountCookie.isBlank()) "Войдите в YouTube Music, чтобы загрузить свои плейлисты."
-                            else if (selectedTab == 1) "В аккаунте пока нет плейлистов или альбомов."
+                            else if (selectedTab == 1) "В подключённых аккаунтах пока нет плейлистов, альбомов или сохранённых треков."
                             else "Здесь появятся треки, добавленные в избранное.",
                             color = Color.White.copy(alpha = 0.70f)
                         )
@@ -1876,6 +1915,139 @@ private fun MusicHubApp() {
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
                     ) {
+                        if (selectedTab == 1 && spotifyAccountName.isNotBlank()) {
+                            if (spotifyAlbums.isNotEmpty()) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Text("АЛЬБОМЫ SPOTIFY", color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
+                                }
+                                items(spotifyAlbums, key = { "spotify_album_${it.id}" }) { album ->
+                                    GlassCard(
+                                        modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
+                                        shape = RoundedCornerShape(20.dp),
+                                        backgroundColor = if (selectedSpotifyAlbum?.id == album.id) Color(0x3DFF2D55) else Color(0x1FFFFFFF),
+                                        borderColor = if (selectedSpotifyAlbum?.id == album.id) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0x26FFFFFF),
+                                        onClick = {
+                                            if (!spotifyAlbumLoading) {
+                                                selectedSpotifyAlbum = album
+                                                spotifyAlbumTracks = emptyList()
+                                                spotifyAlbumLoading = true
+                                                scope.launch {
+                                                    runCatching { SpotifyConnectionManager.loadAlbum(album.id) }
+                                                        .onSuccess { loaded -> spotifyAlbumTracks = loaded.tracks }
+                                                        .onFailure { error ->
+                                                            spotifyError = error.message ?: "Не удалось загрузить альбом Spotify."
+                                                        }
+                                                    spotifyAlbumLoading = false
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
+                                                AsyncImage(
+                                                    model = album.images.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
+                                                    contentDescription = album.name,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                                )
+                                            }
+                                            Text(album.name, maxLines = 1, color = Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                modifier = Modifier.padding(top = 10.dp),
+                                                overflow = TextOverflow.Ellipsis)
+                                            Text(album.artists.joinToString(", ") { it.name }, maxLines = 1,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color.White.copy(alpha = 0.72f),
+                                                modifier = Modifier.padding(top = 2.dp),
+                                                overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                            if (selectedSpotifyAlbum != null) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Text(selectedSpotifyAlbum?.name.orEmpty(), color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            modifier = Modifier.weight(1f))
+                                        TextButton(onClick = {
+                                            selectedSpotifyAlbum = null
+                                            spotifyAlbumTracks = emptyList()
+                                        }) { Text("Закрыть", color = Color.White) }
+                                    }
+                                }
+                                if (spotifyAlbumLoading) {
+                                    item(span = { GridItemSpan(maxLineSpan) }) {
+                                        CircularProgressIndicator(Modifier.size(20.dp), color = Color.White,
+                                            strokeWidth = 2.dp)
+                                    }
+                                }
+                                items(spotifyAlbumTracks, key = { "spotify_album_track_${it.id}" },
+                                    span = { GridItemSpan(maxLineSpan) }) { track ->
+                                    Row(
+                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                            .background(Color(0x22FFFFFF))
+                                            .clickable { playSpotifyTrack(track) }
+                                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(track.name, color = Color.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(track.artists.joinToString(", ") { it.name },
+                                                color = Color.White.copy(alpha = 0.68f),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Найти на YouTube Music",
+                                            tint = com.watrooshkadev.musichub.ui.theme.HubAccent)
+                                    }
+                                }
+                            }
+                            if (spotifySavedTracks.isNotEmpty()) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Text("СОХРАНЁННЫЕ ТРЕКИ SPOTIFY",
+                                        color = Color.White, fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        modifier = Modifier.padding(top = 14.dp, bottom = 2.dp))
+                                }
+                                items(spotifySavedTracks, key = { "spotify_saved_track_${it.id}" },
+                                    span = { GridItemSpan(maxLineSpan) }) { track ->
+                                    Row(
+                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                            .background(Color(0x22FFFFFF))
+                                            .clickable { playSpotifyTrack(track) }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        AsyncImage(
+                                            model = track.album?.images?.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                        )
+                                        Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                                            Text(track.name, color = Color.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(track.artists.joinToString(", ") { it.name },
+                                                color = Color.White.copy(alpha = 0.68f),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Найти на YouTube Music",
+                                            tint = com.watrooshkadev.musichub.ui.theme.HubAccent)
+                                    }
+                                }
+                            }
+                        }
                         if (selectedTab == 1 && accountCookie.isNotBlank()) {
                             if (accountPlaylists.isNotEmpty()) {
                                 items(accountPlaylists, key = { "account_playlist_${it.id}" }) { item ->
@@ -2067,6 +2239,8 @@ private fun MusicHubApp() {
                             }.onSuccess { connection ->
                                 spotifyAccountName = connection.accountName
                                 spotifyPlaylists = connection.playlists
+                                spotifyAlbums = connection.albums
+                                spotifySavedTracks = connection.savedTracks
                                 spotifyLikedSongsCount = connection.likedSongsCount
                             }.onFailure { error ->
                                 spotifyError = error.message ?: "Не удалось подключить Spotify."
