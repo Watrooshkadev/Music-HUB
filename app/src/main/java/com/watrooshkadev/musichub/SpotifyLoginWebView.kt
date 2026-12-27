@@ -137,47 +137,8 @@ internal fun SpotifyLoginWebView(
 
                     override fun onPageFinished(view: WebView, url: String?) {
                         Log.d("SpotifyWebView", "Page finished: $url, title=${view.title}")
-                        // Keep the responsive Spotify layout intact. On some Android WebView
-                        // versions the document body collapses to zero height; repair only the
-                        // document flow instead of pinning <main> to a fixed full-screen layer.
-                        view.evaluateJavascript(
-                            """
-                            (function(){
-                              const root=document.documentElement;
-                              const body=document.body;
-                              const next=document.getElementById('__next');
-                              [root,body,next].forEach(el=>{
-                                if(!el)return;
-                                el.style.setProperty('width','100%','important');
-                                el.style.setProperty('height','100%','important');
-                                el.style.setProperty('min-height','100%','important');
-                                el.style.setProperty('max-height','100%','important');
-                                el.style.setProperty('box-sizing','border-box','important');
-                              });
-                              const main=document.querySelector('main');
-                              if(main){
-                                main.style.setProperty('position','relative','important');
-                                main.style.setProperty('inset','auto','important');
-                                main.style.setProperty('width','100%','important');
-                                main.style.setProperty('height','100vh','important');
-                                main.style.setProperty('min-height','100vh','important');
-                                main.style.setProperty('max-height','100vh','important');
-                                main.style.setProperty('overflow-y','auto','important');
-                                main.style.setProperty('overflow-x','hidden','important');
-                                main.style.setProperty('box-sizing','border-box','important');
-                              }
-                              return JSON.stringify({
-                                viewport:[window.innerWidth,window.innerHeight],
-                                bodyHeight:body&&getComputedStyle(body).height,
-                                mainHeight:main&&getComputedStyle(main).height,
-                                mainRect:main&&(()=>{const r=main.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()
-                              });
-                            })()
-                            """.trimIndent()
-                        ) { result ->
-                            Log.d("SpotifyWebView", "Spotify responsive layout: $result")
-                            view.post { view.requestLayout(); view.invalidate() }
-                        }
+                        // Keep Spotify's own responsive page layout untouched.
+                        // The WebView itself is sized by the full-screen dialog container.
                         capture()
                     }
 
