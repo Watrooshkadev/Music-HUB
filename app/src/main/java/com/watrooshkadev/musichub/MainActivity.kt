@@ -140,6 +140,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.media3.common.MediaItem
@@ -1136,8 +1139,8 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                            .height(96.dp)
+                            .padding(horizontal = if (classic) 10.dp else 16.dp, vertical = 4.dp)
+                            .then(if (classic) Modifier.heightIn(min = 78.dp) else Modifier.height(96.dp))
                             .pointerInput(Unit) {
                                 detectHorizontalDragGestures(
                                     onDragStart = { scope.launch { miniDismissX.stop() } },
@@ -1205,11 +1208,11 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                                 )
                             )
                         )
-                        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Column(Modifier.padding(horizontal = if (classic) 8.dp else 12.dp, vertical = if (classic) 4.dp else 8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(
                                     Modifier
-                                        .size(48.dp)
+                                        .size(if (classic) 40.dp else 48.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(ink.copy(alpha = 0.10f))
                                         .border(
@@ -1224,8 +1227,8 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                                     }
                                 }
                                 if (classic) Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                    Text(currentTitle, color = ink, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(currentArtist.ifBlank { "YouTube Music" }, color = ink.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(currentTitle, color = ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(currentArtist.ifBlank { "YouTube Music" }, color = ink.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 } else AnimatedMiniTrackInfo(currentTitle, currentArtist.ifBlank { "YouTube Music" },
                                     Modifier.weight(1f).padding(start = 12.dp))
                                 IconButton(
@@ -1284,19 +1287,27 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                 }
                     if (classic) {
                         Surface(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = 4.dp),
                             color = panel, shape = RoundedCornerShape(28.dp),
                             border = BorderStroke(1.dp, ink.copy(alpha = 0.15f)),
                             shadowElevation = if (appearance == HubAppearance.PEARL) 6.dp else 0.dp
                         ) {
-                            NavigationBar(containerColor = Color.Transparent) {
+                            Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                 navItems.forEachIndexed { index, item ->
-                                    NavigationBarItem(selected = selectedTab == index, onClick = { selectedTab = index },
-                                        icon = { Icon(item.first, null) }, label = { Text(item.second, maxLines = 1) },
-                                        colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
-                                            selectedIconColor = accent, selectedTextColor = accent,
-                                            indicatorColor = accent.copy(alpha = 0.13f),
-                                            unselectedIconColor = ink, unselectedTextColor = ink.copy(alpha = 0.75f)))
+                                    val selected = selectedTab == index
+                                    Column(
+                                        Modifier.weight(1f).heightIn(min = 52.dp)
+                                            .clip(RoundedCornerShape(22.dp))
+                                            .background(if (selected) accent.copy(alpha = 0.13f) else Color.Transparent)
+                                            .clickable { selectedTab = index }
+                                            .padding(vertical = 5.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(item.first, contentDescription = null, tint = if (selected) accent else ink, modifier = Modifier.size(23.dp))
+                                        Text(item.second, color = if (selected) accent else ink.copy(alpha = 0.75f),
+                                            fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
                             }
                         }
@@ -1359,15 +1370,24 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                     alpha = tabEnter.value
                     translationY = (1f - tabEnter.value) * 28.dp.toPx()
                 }
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = if (classic) 12.dp else 20.dp)
                 .then(if (selectedTab == 0) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
                 if (selectedTab == 0) {
-                    Spacer(Modifier.size(24.dp))
-                    Text("MUSIC HUB", color = accent,
+                    Spacer(Modifier.size(if (classic) 10.dp else 24.dp))
+                    if (classic) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.MusicNote, null, tint = accent, modifier = Modifier.size(24.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("MUSIC ", color = ink, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                            Text("HUB", color = accent, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                        }
+                    } else Text("MUSIC HUB", color = accent,
                         style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     Text("Музыка без границ", color = ink,
-                        style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
+                        style = if (classic) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 4.dp, bottom = if (classic) 3.dp else 16.dp))
+                    if (classic) Text("Слушай, создавай, открывай новое", color = ink.copy(alpha = 0.65f),
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp))
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it; suppressedSuggestionQuery = null; if (it.trim().length < 2) suggestions = emptyList() },
@@ -1384,7 +1404,8 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                             focusedTextColor = ink,
                             unfocusedTextColor = ink
                         ),
-                        label = { Text("Трек, исполнитель или альбом") },
+                        label = if (classic) null else { { Text("Трек, исполнитель или альбом") } },
+                        placeholder = if (classic) { { Text("Трек, исполнитель или альбом", style = MaterialTheme.typography.bodySmall) } } else null,
                         leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = accent) },
                         trailingIcon = {
                             if (query.isNotEmpty()) {
@@ -1411,7 +1432,7 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                         GlassCard(
                             Modifier.fillMaxWidth().padding(top = 6.dp),
                             shape = RoundedCornerShape(16.dp),
-                            backgroundColor = Color(0xF21C202C),
+                            backgroundColor = if (classic) panel else Color(0xF21C202C),
                             borderColor = ink.copy(alpha = 0.26666666666666666f)
                         ) {
                             Column(Modifier.padding(vertical = 4.dp)) {
@@ -1430,8 +1451,8 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 10.dp)
-                            .height(48.dp)
+                            .padding(top = if (classic) 5.dp else 10.dp)
+                            .height(if (classic) 36.dp else 48.dp)
                             .clip(RoundedCornerShape(24.dp))
                             .background(
                                 if (query.trim().length >= 2 && !isSearching)
@@ -1523,7 +1544,7 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                                 }
                             }
                         } else {
-                        Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(top = if (classic) 2.dp else 8.dp, bottom = 4.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text("Настроения и жанры", color = ink,
                                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
@@ -1549,7 +1570,7 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.padding(top = 8.dp))
                                 else -> Row(
-                                    Modifier.fillMaxWidth().padding(top = 10.dp).horizontalScroll(rememberScrollState()),
+                                    Modifier.fillMaxWidth().padding(top = if (classic) 2.dp else 10.dp).horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     musicCategories.forEach { category ->
@@ -1573,9 +1594,9 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                                                             .onFailure { Log.w("MusicHubCategories", "Failed to load category ${category.title}", it) }
                                                         categoryLoading = false
                                                     }
-                                                }.padding(horizontal = 14.dp, vertical = 9.dp)
+                                                }.padding(horizontal = if (classic) 10.dp else 14.dp, vertical = if (classic) 5.dp else 9.dp)
                                         ) {
-                                            Text(category.title, color = ink,
+                                            Text(category.title, color = if (classic && active) Color.White else ink,
                                                 style = MaterialTheme.typography.labelLarge, maxLines = 1)
                                         }
                                     }
@@ -1663,7 +1684,7 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                     if (!showAllMusicCategories) {
                     AnimatedContent(
                         targetState = status,
-                        modifier = Modifier.padding(vertical = 10.dp),
+                        modifier = Modifier.padding(vertical = if (classic) 3.dp else 10.dp),
                         transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(160)) },
                         label = "status"
                     ) { statusText ->
@@ -1677,7 +1698,7 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                     }
                     AnimatedContent(
                         targetState = tracksSectionTitle,
-                        modifier = Modifier.padding(bottom = 10.dp),
+                        modifier = Modifier.padding(bottom = if (classic) 5.dp else 10.dp),
                         transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
                         label = "heading"
                     ) { heading ->
@@ -1689,7 +1710,7 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                         enter = fadeIn(tween(260)) + expandVertically(tween(300)),
                         exit = fadeOut(tween(140)) + shrinkVertically(tween(200))
                     ) {
-                        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(bottom = if (classic) 6.dp else 12.dp), horizontalArrangement = Arrangement.spacedBy(if (classic) 6.dp else 10.dp)) {
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -1729,7 +1750,46 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                             }
                         }
                     }
-                    if (libraryListView) {
+                    if (classic) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                            color = panel, shape = RoundedCornerShape(20.dp),
+                            border = BorderStroke(1.dp, ink.copy(alpha = 0.12f)),
+                            shadowElevation = if (appearance == HubAppearance.PEARL) 3.dp else 0.dp
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp)) {
+                                displayedTracks.forEachIndexed { index, track ->
+                                    val alreadyQueued = playbackQueue.any { it.id == track.id }
+                                    Row(
+                                        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = resolvingTrackId == null) {
+                                            suggestions = emptyList()
+                                            suppressedSuggestionQuery = query.trim()
+                                            keyboard?.hide()
+                                            focusManager.clearFocus()
+                                            startTrack(track, displayedTracks, index)
+                                        }.padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        AsyncImage(model = track.thumbnailUrl, contentDescription = "Обложка ${track.title}",
+                                            modifier = Modifier.size(width = 66.dp, height = 46.dp).clip(RoundedCornerShape(9.dp)),
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                        Column(Modifier.weight(1f).padding(start = 9.dp)) {
+                                            Text(track.title, color = ink, fontWeight = FontWeight.Bold, maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                                            Text(track.artist, color = ink.copy(alpha = 0.7f), maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        IconButton(onClick = { addTrackToQueue(track) }, enabled = !alreadyQueued, modifier = Modifier.size(48.dp)) {
+                                            Icon(if (alreadyQueued) Icons.Rounded.Check else Icons.Rounded.QueueMusic,
+                                                contentDescription = if (alreadyQueued) "В очереди" else "Добавить в очередь",
+                                                tint = if (alreadyQueued) accent else ink, modifier = Modifier.size(20.dp))
+                                        }
+                                    }
+                                    if (index < displayedTracks.lastIndex) Box(Modifier.fillMaxWidth().height(1.dp).background(ink.copy(alpha = 0.08f)))
+                                }
+                            }
+                        }
+                    } else if (libraryListView) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(bottom = 18.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -2105,7 +2165,7 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                     if (selectedTab == 2) {
                         LazyColumn(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (classic) 4.dp else 10.dp),
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
                         ) {
                             itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
@@ -2125,11 +2185,11 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                                     }
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = if (classic) 4.dp else 9.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Box(
-                                            Modifier.size(58.dp).clip(RoundedCornerShape(12.dp))
+                                            Modifier.size(if (classic) 46.dp else 58.dp).clip(RoundedCornerShape(12.dp))
                                                 .background(ink.copy(alpha = 0.08f))
                                         ) {
                                             AsyncImage(
@@ -2193,7 +2253,7 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                         columns = GridCells.Fixed(if (selectedTab == 1 && libraryListView) 1 else 2),
                         modifier = Modifier.weight(1f),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (classic) 4.dp else 8.dp),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
                     ) {
                         if (selectedTab == 1 && selectedLibraryPlaylist == null && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && !selectedSpotifySavedTracks) {
@@ -2392,7 +2452,7 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                                     .background(ink.copy(alpha = 0.13333333333333333f))
                                     .clickable { startTrack(track, libraryPlaylistTracks, libraryPlaylistTracks.indexOf(track)) }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    .padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
                                     AsyncImage(model = track.thumbnailUrl, contentDescription = null,
                                         modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
@@ -2427,7 +2487,7 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                                         .background(if (trackPlaying) Color(0x35FF2D55) else ink.copy(alpha = 0.13333333333333333f))
                                         .clickable { playSpotifyTrack(track) }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        .padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
                                         AsyncImage(
                                             model = track.album?.images?.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
@@ -2465,7 +2525,7 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                                     val trackPlaying = isPlaying && currentTitle.equals(track.name, ignoreCase = true)
                                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                                         .background(if (trackPlaying) Color(0x35FF2D55) else ink.copy(alpha = 0.13333333333333333f))
-                                        .clickable { playSpotifyPlaylistTrack(track) }.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        .clickable { playSpotifyPlaylistTrack(track) }.padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
                                         AsyncImage(
                                             model = track.album?.images?.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
@@ -2513,7 +2573,7 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                                             .background(if (trackPlaying) Color(0x35FF2D55) else ink.copy(alpha = 0.13333333333333333f))
                                             .clickable { playSpotifyAlbumTrack(track) }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            .padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         AsyncImage(
@@ -2549,7 +2609,7 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                                             .background(ink.copy(alpha = 0.13333333333333333f))
                                             .clickable { playSpotifyTrack(track) }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            .padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         AsyncImage(
@@ -3062,14 +3122,15 @@ private fun MusicHubApp(appearance: HubAppearance, onAppearanceChange: (HubAppea
 private fun LibraryCollectionContent(imageUrl: String?, title: String, subtitle: String, typeLabel: String, listMode: Boolean) {
     val ink = appearanceInk()
     val accent = appearanceAccent()
+    val classic = LocalHubAppearance.current != HubAppearance.GLASS
     if (listMode) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            AsyncImage(model = imageUrl, contentDescription = null, modifier = Modifier.size(64.dp).clip(RoundedCornerShape(11.dp)),
+        Row(Modifier.fillMaxWidth().padding(horizontal = if (classic) 8.dp else 10.dp, vertical = if (classic) 4.dp else 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            AsyncImage(model = imageUrl, contentDescription = null, modifier = (if (classic) Modifier.size(width = 66.dp, height = 46.dp) else Modifier.size(64.dp)).clip(RoundedCornerShape(11.dp)),
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop)
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(title, maxLines = 1, color = ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, overflow = TextOverflow.Ellipsis)
-                Text(typeLabel, color = accent, style = MaterialTheme.typography.labelSmall)
-                Text(subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.72f), overflow = TextOverflow.Ellipsis)
+                if (!classic) Text(typeLabel, color = accent, style = MaterialTheme.typography.labelSmall)
+                Text(if (classic) "$typeLabel · $subtitle" else subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.72f), overflow = TextOverflow.Ellipsis)
             }
         }
     } else {
