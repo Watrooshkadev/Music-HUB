@@ -1812,8 +1812,7 @@ private fun MusicHubApp() {
                         }
                     }
                 }
-                if (displayedTracks.isEmpty() &&
-                    (selectedTab != 1 || ((accountCookie.isBlank() || (accountPlaylists.isEmpty() && accountAlbums.isEmpty())) && spotifyAccountName.isBlank()))) {
+                if (displayedTracks.isEmpty() && selectedTab != 1) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
                             if (selectedTab == 1 && accountCookie.isBlank()) "Войдите в YouTube Music, чтобы загрузить свои плейлисты."
@@ -2019,7 +2018,7 @@ private fun MusicHubApp() {
                                 }
                             }
                         }
-                        if (selectedTab == 1 && spotifyAccountName.isNotBlank()) {
+                        if (selectedTab == 1 && (spotifyAccountName.isNotBlank() || selectedSpotifyAlbum != null || spotifySavedTracks.isNotEmpty())) {
                             if (selectedSpotifyAlbum != null) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
                                     Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
