@@ -59,7 +59,19 @@ internal fun SpotifyLoginWebView(
                     .replace("Version/4.0 ", "")
                 settings.javaScriptCanOpenWindowsAutomatically = true
                 cookies.setAcceptThirdPartyCookies(this, true)
-                webChromeClient = WebChromeClient()
+                webChromeClient = object : WebChromeClient() {
+                    override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean {
+                        Log.d(
+                            "SpotifyWebView",
+                            "JS ${message.messageLevel()}: ${message.message()} at ${message.sourceId()}:${message.lineNumber()}",
+                        )
+                        return true
+                    }
+
+                    override fun onProgressChanged(view: WebView, newProgress: Int) {
+                        Log.d("SpotifyWebView", "Loading progress: $newProgress%")
+                    }
+                }
 
                 webViewClient = object : WebViewClient() {
                     private fun capture() {
@@ -95,6 +107,11 @@ internal fun SpotifyLoginWebView(
 
                     override fun onPageFinished(view: WebView, url: String?) {
                         Log.d("SpotifyWebView", "Page finished: $url, title=${view.title}")
+                        view.evaluateJavascript(
+                            "(function(){return JSON.stringify({ready:document.readyState,body:document.body&&document.body.innerText.slice(0,1200),html:document.documentElement&&document.documentElement.innerHTML.slice(0,2500)});})()"
+                        ) { result ->
+                            Log.d("SpotifyWebView", "DOM snapshot: $result")
+                        }
                         capture()
                     }
 
@@ -103,12 +120,10 @@ internal fun SpotifyLoginWebView(
                         request: WebResourceRequest,
                         error: android.webkit.WebResourceError,
                     ) {
-                        if (request.isForMainFrame) {
-                            Log.e(
-                                "SpotifyWebView",
-                                "Main frame load error: ${request.url}, code=${error.errorCode}, description=${error.description}",
-                            )
-                        }
+                        Log.e(
+                            "SpotifyWebView",
+                            "Resource load error: ${request.url}, mainFrame=${request.isForMainFrame}, code=${error.errorCode}, description=${error.description}",
+                        )
                     }
 
                     override fun onReceivedHttpError(
