@@ -257,6 +257,7 @@ private fun MusicHubApp() {
     var updateCheckStatus by remember { mutableStateOf("Проверяем при запуске") }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var updateDownloading by remember { mutableStateOf(false) }
+    var updateChecking by remember { mutableStateOf(false) }
     var updateError by remember { mutableStateOf<String?>(null) }
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
@@ -1187,6 +1188,33 @@ private fun MusicHubApp() {
                     updateStatus = updateCheckStatus,
                     updateAvailable = updateInfo?.takeIf { it.versionCode > installedVersionCode },
                     updateDownloading = updateDownloading,
+                    updateChecking = updateChecking,
+                    onCheckUpdates = {
+                        if (!updateChecking && !updateDownloading) {
+                            scope.launch {
+                                updateChecking = true
+                                updateCheckStatus = "Проверяем обновления…"
+                                updateError = null
+                                runCatching {
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { fetchAppUpdateInfo() }
+                                }.onSuccess { info ->
+                                    if (info.versionCode > installedVersionCode) {
+                                        updateInfo = info
+                                        updateCheckStatus = "Доступна версия " + info.versionName
+                                        showUpdateDialog = true
+                                    } else {
+                                        updateInfo = null
+                                        updateCheckStatus = "Установлена последняя версия"
+                                    }
+                                }.onFailure { error ->
+                                    updateCheckStatus = "Не удалось проверить обновления"
+                                    updateError = error.message ?: "Ошибка проверки обновлений"
+                                    Log.w("MusicHubUpdater", "Manual update check failed", error)
+                                }
+                                updateChecking = false
+                            }
+                        }
+                    },
                     onInstallUpdate = {
                         updateInfo?.let { available ->
                             scope.launch {
@@ -1892,6 +1920,8 @@ private fun SettingsContent(
     updateStatus: String,
     updateAvailable: AppUpdateInfo?,
     updateDownloading: Boolean,
+    updateChecking: Boolean,
+    onCheckUpdates: () -> Unit,
     onInstallUpdate: () -> Unit,
     onClearCache: () -> Unit
 ) {
@@ -2034,6 +2064,16 @@ private fun SettingsContent(
                         }
                         Text(updateStatus, style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.66f), modifier = Modifier.padding(top = 6.dp))
+                        TextButton(onClick = onCheckUpdates, enabled = !updateChecking && !updateDownloading,
+                            modifier = Modifier.padding(top = 4.dp)) {
+                            if (updateChecking) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Проверяем…", color = Color.White)
+                            } else {
+                                Text("Проверить обновление", color = Color.White)
+                            }
+                        }
                         updateAvailable?.let { available ->
                             Text("Новая версия: " + available.versionName, color = Color.White, modifier = Modifier.padding(top = 8.dp))
                             if (available.changelog.isNotBlank()) Text(available.changelog,
