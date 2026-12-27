@@ -412,6 +412,10 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
     var offlinePlaybackError by remember { mutableStateOf<String?>(null) }
     val downloadingTracks = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
     val offlineProgress = remember { androidx.compose.runtime.mutableStateMapOf<String, Float>() }
+    var favoritesDownloadRunning by remember { mutableStateOf(false) }
+    var favoritesDownloadTotal by remember { mutableStateOf(0) }
+    var favoritesDownloadProcessed by remember { mutableStateOf(0) }
+    var favoritesDownloadCurrentId by remember { mutableStateOf<String?>(null) }
     var favoriteTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var accountCookie by remember { mutableStateOf("") }
     var accountVisitorData by remember { mutableStateOf("") }
@@ -767,11 +771,11 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
         return fallbacks
     }
 
-    fun downloadTrack(track: YouTubeTrack) {
-        if (downloadingTracks[track.id] == true || offlineTracks.any { it.id == track.id }) return
+    fun downloadTrack(track: YouTubeTrack, quiet: Boolean = false): kotlinx.coroutines.Job? {
+        if (track.isLocalAudio() || downloadingTracks[track.id] == true || offlineTracks.any { it.id == track.id }) return null
         downloadingTracks[track.id] = true
         offlineProgress[track.id] = MusicPlaybackService.downloadProgress(track.id).coerceIn(0f, 0.99f)
-        scope.launch {
+        return scope.launch {
             try {
                 val metadata = MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist)
                     .setArtworkUri(track.thumbnailUrl?.let(android.net.Uri::parse)).build()
@@ -812,7 +816,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                     if (cover.isFile) android.net.Uri.fromFile(cover).toString() else track.thumbnailUrl, track.pageUrl)
                 offlineTracks = listOf(saved) + offlineTracks.filterNot { it.id == track.id }
                 writeOfflineTracks(context, offlineTracks)
-                Toast.makeText(context, "Трек загружен", Toast.LENGTH_SHORT).show()
+                if (!quiet) Toast.makeText(context, "Трек загружен", Toast.LENGTH_SHORT).show()
                 downloadingTracks.remove(track.id)
                 scope.launch {
                     track.thumbnailUrl?.let { coverUrl ->
@@ -843,14 +847,49 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                     }
                 }
             } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
-                Toast.makeText(context, "Время загрузки истекло. Повторите попытку.", Toast.LENGTH_LONG).show()
+                if (!quiet) Toast.makeText(context, "Время загрузки истекло. Повторите попытку.", Toast.LENGTH_LONG).show()
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 Log.w("MusicHubOffline", "Audio download failed", error)
-                Toast.makeText(context, error.message ?: "Не удалось скачать трек", Toast.LENGTH_LONG).show()
+                if (!quiet) Toast.makeText(context, error.message ?: "Не удалось скачать трек", Toast.LENGTH_LONG).show()
             } finally {
                 downloadingTracks.remove(track.id)
                 offlineProgress.remove(track.id)
+            }
+        }
+    }
+
+    fun downloadAllFavorites() {
+        if (favoritesDownloadRunning || controller == null) return
+        val savedIds = offlineTracks.mapTo(mutableSetOf()) { it.id }
+        val pending = favoriteTracks.distinctBy { it.id }.filterNot { it.isLocalAudio() || it.id in savedIds }
+        if (pending.isEmpty()) return
+        favoritesDownloadRunning = true
+        favoritesDownloadTotal = pending.size
+        favoritesDownloadProcessed = 0
+        scope.launch {
+            var succeeded = 0
+            try {
+                for (track in pending) {
+                    favoritesDownloadCurrentId = track.id
+                    // Reuse the individual download path, including DASH/HLS
+                    // selection, metadata, progress and persistent offline storage.
+                    // If the user already started this track, wait rather than duplicate it.
+                    while (downloadingTracks[track.id] == true) delay(150)
+                    if (offlineTracks.none { it.id == track.id }) {
+                        downloadTrack(track, quiet = true)?.join()
+                    }
+                    if (offlineTracks.any { it.id == track.id }) succeeded++
+                    favoritesDownloadProcessed++
+                }
+                val failed = pending.size - succeeded
+                Toast.makeText(context,
+                    if (failed == 0) "Избранное загружено: $succeeded"
+                    else "Загружено: $succeeded из ${pending.size}. Не удалось: $failed",
+                    Toast.LENGTH_LONG).show()
+            } finally {
+                favoritesDownloadCurrentId = null
+                favoritesDownloadRunning = false
             }
         }
     }
@@ -2438,13 +2477,42 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                 Text(if (selectedTab == 1) "Библиотека" else "Избранное",
                     color = ink, style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
-                if (selectedTab != 1) {
-                    Text(
-                        "${favoriteTracks.size} сохранённых композиций",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = ink.copy(alpha = 0.70f),
-                        modifier = Modifier.padding(bottom = 16.dp)
-                    )
+                if (selectedTab == 2) {
+                    val downloadableFavorites = favoriteTracks.distinctBy { it.id }.filterNot { it.isLocalAudio() }
+                    val downloadedIds = offlineTracks.mapTo(mutableSetOf()) { it.id }
+                    val downloadedCount = downloadableFavorites.count { it.id in downloadedIds }
+                    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${favoriteTracks.size} сохранённых композиций", style = MaterialTheme.typography.bodyMedium,
+                                color = ink.copy(alpha = 0.70f))
+                            if (favoritesDownloadRunning) {
+                                val currentProgress = favoritesDownloadCurrentId?.let { offlineProgress[it] } ?: 0f
+                                val progress = ((favoritesDownloadProcessed + currentProgress) / favoritesDownloadTotal.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                Text("Загрузка: ${favoritesDownloadProcessed} из ${favoritesDownloadTotal} · ${(progress * 100).toInt()}%",
+                                    color = accent, style = MaterialTheme.typography.labelSmall)
+                            } else if (downloadedCount > 0) {
+                                Text("Загружено: $downloadedCount из ${downloadableFavorites.size}", color = accent,
+                                    style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        if (downloadableFavorites.isNotEmpty() || favoritesDownloadRunning) {
+                            val allSaved = downloadableFavorites.isNotEmpty() && downloadedCount == downloadableFavorites.size
+                            TextButton(
+                                onClick = { downloadAllFavorites() },
+                                enabled = !favoritesDownloadRunning && !allSaved && controller != null
+                            ) {
+                                if (favoritesDownloadRunning) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), color = accent, strokeWidth = 2.dp)
+                                } else {
+                                    Icon(if (allSaved) Icons.Rounded.Check else Icons.Rounded.FileDownload,
+                                        contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (favoritesDownloadRunning) "Загрузка…" else if (allSaved) "Скачано" else "Скачать всё",
+                                    color = accent, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                        }
+                    }
                 }
                 if (selectedTab == 1 && !selectedLocalFiles && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && !selectedSpotifySavedTracks) {
                     if (accountCookie.isBlank()) {
