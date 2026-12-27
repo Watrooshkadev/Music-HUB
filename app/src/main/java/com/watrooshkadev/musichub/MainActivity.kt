@@ -63,6 +63,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -972,7 +973,8 @@ private fun MusicHubApp() {
                     alpha = tabEnter.value
                     translationY = (1f - tabEnter.value) * 28.dp.toPx()
                 }
-                .padding(horizontal = 20.dp)) {
+                .padding(horizontal = 20.dp)
+                .then(if (selectedTab == 0) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
                 if (selectedTab == 0) {
                     Spacer(Modifier.size(24.dp))
                     Text("MUSIC HUB", color = com.watrooshkadev.musichub.ui.theme.HubAccent,
@@ -1077,7 +1079,7 @@ private fun MusicHubApp() {
                                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             }
                             if (categoryLoading && musicCategories.isEmpty()) {
-                                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                                Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
                                     CircularProgressIndicator(color = Color.White)
                                 }
                             } else if (musicCategories.isEmpty()) {
@@ -1085,43 +1087,48 @@ private fun MusicHubApp() {
                                     Text("Категории пока недоступны", color = Color.White.copy(alpha = 0.7f))
                                 }
                             } else {
-                                LazyVerticalGrid(
-                                    columns = GridCells.Fixed(2),
-                                    modifier = Modifier.weight(1f),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 18.dp)
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    items(musicCategories, key = { it.params }) { category ->
-                                        GlassCard(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            shape = RoundedCornerShape(18.dp),
-                                            backgroundColor = Color(0x24FFFFFF),
-                                            borderColor = Color(0x33FFFFFF),
-                                            onClick = {
-                                                showAllMusicCategories = false
-                                                selectedMusicCategory = category
-                                                categoryPlaylists = emptyList()
-                                                categoryTracks = emptyList()
-                                                categoryLoading = true
-                                                scope.launch {
-                                                    runCatching {
-                                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                            repository.getCategoryPlaylists(category)
+                                    musicCategories.chunked(2).forEach { categoryRow ->
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            categoryRow.forEach { category ->
+                                                GlassCard(
+                                                    modifier = Modifier.weight(1f),
+                                                    shape = RoundedCornerShape(18.dp),
+                                                    backgroundColor = Color(0x24FFFFFF),
+                                                    borderColor = Color(0x33FFFFFF),
+                                                    onClick = {
+                                                        showAllMusicCategories = false
+                                                        selectedMusicCategory = category
+                                                        categoryPlaylists = emptyList()
+                                                        categoryTracks = emptyList()
+                                                        categoryLoading = true
+                                                        scope.launch {
+                                                            runCatching {
+                                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                                    repository.getCategoryPlaylists(category)
+                                                                }
+                                                            }.onSuccess { categoryPlaylists = it }
+                                                                .onFailure { Log.w("MusicHubCategories", "Failed to load category ${category.title}", it) }
+                                                            categoryLoading = false
                                                         }
-                                                    }.onSuccess { categoryPlaylists = it }
-                                                        .onFailure { Log.w("MusicHubCategories", "Failed to load category ${category.title}", it) }
-                                                    categoryLoading = false
+                                                    }
+                                                ) {
+                                                    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 18.dp),
+                                                        contentAlignment = Alignment.Center) {
+                                                        Text(category.title, color = Color.White,
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                                    }
                                                 }
                                             }
-                                        ) {
-                                            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 18.dp),
-                                                contentAlignment = Alignment.Center) {
-                                                Text(category.title, color = Color.White,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                                            }
+                                            if (categoryRow.size == 1) Spacer(Modifier.weight(1f))
                                         }
                                     }
                                 }
@@ -1309,64 +1316,70 @@ private fun MusicHubApp() {
                             }
                         }
                     }
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 18.dp)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
-                            GlassCard(
-                                modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(index),
-                                shape = RoundedCornerShape(20.dp),
-                                backgroundColor = Color(0x1FFFFFFF),
-                                borderColor = Color(0x26FFFFFF),
-                                onClick = {
-                                    if (resolvingTrackId == null) {
-                                        suggestions = emptyList()
-                                        suppressedSuggestionQuery = query.trim()
-                                        keyboard?.hide()
-                                        focusManager.clearFocus()
-                                        startTrack(track, displayedTracks, index)
-                                    }
-                                }
+                        displayedTracks.chunked(2).forEachIndexed { rowIndex, trackRow ->
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                                    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
-                                        AsyncImage(
-                                            model = track.thumbnailUrl, contentDescription = "Обложка ${track.title}",
-                                            modifier = Modifier.fillMaxSize(),
-                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                        )
-                                    }
-                                    Text(
-                                        track.title, modifier = Modifier.padding(top = 10.dp), color = Color.White,
-                                        fontWeight = FontWeight.Bold, maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                    Text(
-                                        track.artist, modifier = Modifier.padding(top = 2.dp),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color.White.copy(alpha = 0.72f), maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val alreadyQueued = playbackQueue.any { it.id == track.id }
-                                    TextButton(
-                                        onClick = { addTrackToQueue(track) },
-                                        enabled = !alreadyQueued,
-                                        modifier = Modifier.padding(top = 2.dp)
+                                trackRow.forEachIndexed { columnIndex, track ->
+                                    val index = rowIndex * 2 + columnIndex
+                                    GlassCard(
+                                        modifier = Modifier.weight(1f).animateItem().fadeInOnAppear(index),
+                                        shape = RoundedCornerShape(20.dp),
+                                        backgroundColor = Color(0x1FFFFFFF),
+                                        borderColor = Color(0x26FFFFFF),
+                                        onClick = {
+                                            if (resolvingTrackId == null) {
+                                                suggestions = emptyList()
+                                                suppressedSuggestionQuery = query.trim()
+                                                keyboard?.hide()
+                                                focusManager.clearFocus()
+                                                startTrack(track, displayedTracks, index)
+                                            }
+                                        }
                                     ) {
-                                        if (alreadyQueued) {
-                                            Icon(Icons.Rounded.Check, contentDescription = null, tint = com.watrooshkadev.musichub.ui.theme.HubAccent, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("В очереди", color = com.watrooshkadev.musichub.ui.theme.HubAccent, style = MaterialTheme.typography.labelMedium)
-                                        } else {
-                                            Text("＋ В очередь", color = com.watrooshkadev.musichub.ui.theme.HubAccent, style = MaterialTheme.typography.labelMedium)
+                                        Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
+                                                AsyncImage(
+                                                    model = track.thumbnailUrl, contentDescription = "Обложка ${track.title}",
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                                )
+                                            }
+                                            Text(
+                                                track.title, modifier = Modifier.padding(top = 10.dp), color = Color.White,
+                                                fontWeight = FontWeight.Bold, maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.titleSmall
+                                            )
+                                            Text(
+                                                track.artist, modifier = Modifier.padding(top = 2.dp),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color.White.copy(alpha = 0.72f), maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val alreadyQueued = playbackQueue.any { it.id == track.id }
+                                            TextButton(
+                                                onClick = { addTrackToQueue(track) },
+                                                enabled = !alreadyQueued,
+                                                modifier = Modifier.padding(top = 2.dp)
+                                            ) {
+                                                if (alreadyQueued) {
+                                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = com.watrooshkadev.musichub.ui.theme.HubAccent, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("В очереди", color = com.watrooshkadev.musichub.ui.theme.HubAccent, style = MaterialTheme.typography.labelMedium)
+                                                } else {
+                                                    Text("＋ В очередь", color = com.watrooshkadev.musichub.ui.theme.HubAccent, style = MaterialTheme.typography.labelMedium)
+                                                }
+                                            }
                                         }
                                     }
                                 }
+                                if (trackRow.size == 1) Spacer(Modifier.weight(1f))
                             }
                         }
                     }
