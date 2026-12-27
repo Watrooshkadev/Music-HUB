@@ -17,6 +17,8 @@ import javax.crypto.spec.GCMParameterSpec
 import com.music.spotify.Spotify
 import com.music.spotify.SpotifyAuth
 import com.music.spotify.models.SpotifyPlaylist
+import com.music.spotify.models.SpotifyAlbum
+import com.music.spotify.models.SpotifySavedTrack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -45,7 +47,7 @@ internal object SpotifyConnectionManager {
 
         val profile = Spotify.me().getOrThrow()
         val playlists = loadAllPlaylists()
-        val likedCount = Spotify.likedSongs(limit = 1, offset = 0).getOrThrow().total
+        val likedTracks = loadAllLikedSongs()\n        val albums = loadAllAlbums()\n        val likedCount = likedTracks.size
 
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_SP_DC, encrypt(spDc))
@@ -84,7 +86,7 @@ internal object SpotifyConnectionManager {
 
         val profile = Spotify.me().getOrThrow()
         val playlists = loadAllPlaylists()
-        val likedCount = Spotify.likedSongs(limit = 1, offset = 0).getOrThrow().total
+        val likedTracks = loadAllLikedSongs()\n        val albums = loadAllAlbums()\n        val likedCount = likedTracks.size
         SpotifyConnection(
             accountName = profile.displayName.orEmpty().ifBlank { "Spotify" },
             avatarUrl = profile.images.firstOrNull()?.url,
@@ -149,6 +151,30 @@ internal object SpotifyConnectionManager {
         cipher.init(Cipher.DECRYPT_MODE, getSecretKey(), GCMParameterSpec(128, iv))
         return cipher.doFinal(encrypted).toString(Charsets.UTF_8)
     }
+    private suspend fun loadAllLikedSongs(): List<com.music.spotify.models.SpotifyTrack> {
+        val result = mutableListOf<com.music.spotify.models.SpotifyTrack>()
+        var offset = 0
+        while (true) {
+            val page = Spotify.likedSongs(limit = 50, offset = offset).getOrThrow()
+            result += page.items.map { it.track }
+            offset += page.items.size
+            if (page.items.isEmpty() || offset >= page.total) break
+        }
+        return result
+    }
+
+    private suspend fun loadAllAlbums(): List<SpotifyAlbum> {
+        val result = mutableListOf<SpotifyAlbum>()
+        var offset = 0
+        while (true) {
+            val page = Spotify.myAlbums(limit = 50, offset = offset).getOrThrow()
+            result += page.items
+            offset += page.items.size
+            if (page.items.isEmpty() || offset >= page.total) break
+        }
+        return result
+    }
+
     private suspend fun loadAllPlaylists(): List<SpotifyPlaylist> {
         val result = mutableListOf<SpotifyPlaylist>()
         var offset = 0
