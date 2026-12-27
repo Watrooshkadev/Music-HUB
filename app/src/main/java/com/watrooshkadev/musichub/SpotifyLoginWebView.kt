@@ -160,8 +160,26 @@ internal fun SpotifyLoginWebView(
                         ) { result ->
                             Log.d("SpotifyWebView", "Spotify DOM diagnostics: $result")
                         }
-                        // Keep Spotify's own responsive page layout untouched.
-                        // The WebView itself is sized by the full-screen dialog container.
+                        // Spotify's main container collapses to 48px in Android WebView.
+                        // Give only that container the available viewport height; leave its contents/styles intact.
+                        view.evaluateJavascript(
+                            """
+                            (function(){
+                              const main=document.querySelector('main');
+                              if(!main)return 'main not found';
+                              main.style.setProperty('height','100vh','important');
+                              main.style.setProperty('min-height','100vh','important');
+                              main.style.setProperty('max-height','100vh','important');
+                              main.style.setProperty('flex-shrink','0','important');
+                              main.style.setProperty('overflow-y','auto','important');
+                              const r=main.getBoundingClientRect();
+                              return JSON.stringify({height:getComputedStyle(main).height,rect:[r.width,r.height],scrollHeight:main.scrollHeight});
+                            })()
+                            """.trimIndent()
+                        ) { result ->
+                            Log.d("SpotifyWebView", "Spotify main size fix: $result")
+                            view.post { view.requestLayout(); view.invalidate() }
+                        }
                         capture()
                     }
 
