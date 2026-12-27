@@ -41,6 +41,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.media3.session)
+    implementation(libs.androidx.media3.exoplayer)
     implementation("androidx.media3:media3-ui:1.11.1")
     implementation(libs.coil.compose)
     debugImplementation("androidx.compose.ui:ui-tooling")
