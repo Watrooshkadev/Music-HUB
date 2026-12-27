@@ -143,8 +143,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.media3.common.MediaItem
@@ -323,7 +321,6 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     var suppressedSuggestionQuery by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf(0) }
-    var previousContentTab by remember { mutableStateOf(0) }
     var offlineTracks by remember { mutableStateOf(readOfflineTracks(context)) }
     val downloadingTracks = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
     var favoriteTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
@@ -1266,7 +1263,6 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
         spotifyAlbumTracks = emptyList()
         selectedSpotifySavedTracks = false
     }
-    BackHandler(selectedTab == 3 && !showFullPlayer && !showQueueDialog) { selectedTab = previousContentTab }
     BackHandler(showQueueDialog) { showQueueDialog = false }
     BackHandler(showFullPlayer && !showQueueDialog) { showFullPlayer = false }
 
@@ -1275,24 +1271,13 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
             Icons.Rounded.Home to "Главная",
             Icons.Rounded.LibraryMusic to "Библиотека",
             Icons.Rounded.Favorite to "Избранное",
-            Icons.Rounded.MusicNote to "Загруженные"
+            Icons.Rounded.MusicNote to "Загруженные",
+            Icons.Rounded.Settings to "Настройки"
         )
     }
 
     Scaffold(
         containerColor = Color.Transparent,
-        topBar = {
-            if (!showFullPlayer) Row(Modifier.fillMaxWidth().statusBarsPadding().displayCutoutPadding().padding(start = 16.dp, end = 24.dp, top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
-                IconButton(onClick = {
-                    if (selectedTab == 3) selectedTab = previousContentTab
-                    else { previousContentTab = selectedTab; selectedTab = 3 }
-                }) {
-                    Icon(if (selectedTab == 3) Icons.Rounded.Close else Icons.Rounded.Settings,
-                        contentDescription = if (selectedTab == 3) "Закрыть настройки" else "Настройки", tint = ink)
-                }
-            }
-        },
         bottomBar = {
             if (!showFullPlayer) {
                 Column {
@@ -1462,12 +1447,12 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                         ) {
                             Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                 navItems.forEachIndexed { index, item ->
-                                    val selected = selectedTab == (if (index == 3) 4 else index)
+                                    val selected = selectedTab == (when (index) { 3 -> 4; 4 -> 3; else -> index })
                                     Column(
                                         Modifier.weight(1f).heightIn(min = 52.dp)
                                             .clip(RoundedCornerShape(22.dp))
                                             .background(if (selected) accent.copy(alpha = 0.13f) else Color.Transparent)
-                                            .clickable { selectedTab = if (index == 3) 4 else index }
+                                            .clickable { selectedTab = when (index) { 3 -> 4; 4 -> 3; else -> index } }
                                             .padding(vertical = 5.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.Center
@@ -1480,8 +1465,8 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                             }
                         }
                     } else FloatingGlassNavigationBar(
-                        selectedTab = if (selectedTab == 4) 3 else if (selectedTab == 3) -1 else selectedTab,
-                        onTabSelected = { selectedTab = if (it == 3) 4 else it },
+                        selectedTab = when (selectedTab) { 3 -> 4; 4 -> 3; else -> selectedTab },
+                        onTabSelected = { selectedTab = when (it) { 3 -> 4; 4 -> 3; else -> it } },
                         items = navItems
                     )
                 }
@@ -3195,13 +3180,6 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                                         tint = ink, modifier = Modifier.size(24.dp))
                                 }
                             } else Spacer(Modifier.size(44.dp))
-                            PlayerIconButton(onClick = {
-                                previousContentTab = if (selectedTab == 3) previousContentTab else selectedTab
-                                showFullPlayer = false
-                                selectedTab = 3
-                            }, size = 44.dp) {
-                                Icon(Icons.Rounded.Settings, contentDescription = "Настройки", tint = ink, modifier = Modifier.size(24.dp))
-                            }
                             PlayerIconButton(onClick = { showQueueDialog = true }, size = 44.dp) {
                                 Icon(Icons.Rounded.QueueMusic, contentDescription = "Очередь воспроизведения",
                                     tint = ink, modifier = Modifier.size(26.dp))
