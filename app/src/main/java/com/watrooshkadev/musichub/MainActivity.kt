@@ -651,6 +651,11 @@ private fun MusicHubApp() {
                     val match = findSpotifyYouTubeTrack(spotifyTrack) ?: continue
                     if (playbackQueue.any { it.id == match.id }) continue
                     playbackQueue = playbackQueue + match
+                    savePlaybackSnapshot(
+                        playbackPrefs, playbackQueue, queueIndex,
+                        controller?.currentPosition ?: currentPosition,
+                        controller?.playWhenReady ?: isPlaying
+                    )
                     val activeController = controller
                     if (activeController != null) {
                         val targetIndex = playbackQueue.lastIndex
@@ -827,9 +832,20 @@ private fun MusicHubApp() {
             bufferedPosition = activeController.bufferedPosition.coerceAtLeast(0L)
             val activeId = currentItem.mediaId
             val savedIndex = snapshot?.queue?.indexOfFirst { it.id == activeId } ?: -1
-            if (snapshot != null && savedIndex >= 0) {
-                playbackQueue = snapshot.queue
-                queueIndex = savedIndex
+            if (snapshot != null) {
+                if (savedIndex >= 0) {
+                    playbackQueue = snapshot.queue
+                    queueIndex = savedIndex
+                } else if (activeId.isNotBlank()) {
+                    val activeTrack = YouTubeTrack(activeId, currentTitle, currentArtist, duration / 1000L,
+                        currentArtwork, "https://www.youtube.com/watch?v=$activeId")
+                    val insertAt = snapshot.queueIndex.coerceIn(0, snapshot.queue.size)
+                    playbackQueue = snapshot.queue.toMutableList().apply { add(insertAt, activeTrack) }
+                    queueIndex = insertAt
+                } else {
+                    playbackQueue = snapshot.queue
+                    queueIndex = snapshot.queueIndex
+                }
             } else if (activeId.isNotBlank()) {
                 playbackQueue = listOf(YouTubeTrack(activeId, currentTitle, currentArtist, duration / 1000L, currentArtwork,
                     "https://www.youtube.com/watch?v=$activeId"))
@@ -847,7 +863,7 @@ private fun MusicHubApp() {
     DisposableEffect(lifecycleOwner, controller, restorationHandled) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP && restorationHandled && playbackQueue.isNotEmpty() &&
-                queueIndex in playbackQueue.indices && controller?.currentMediaItem?.mediaId == playbackQueue[queueIndex].id
+                queueIndex in playbackQueue.indices
             ) {
                 savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex, controller?.currentPosition ?: currentPosition,
                     controller?.playWhenReady ?: isPlaying)
