@@ -37,6 +37,9 @@ class MusicPlaybackService : MediaSessionService() {
     private val activePreloads = ConcurrentHashMap<String, CacheWriter>()
     private val completedLengths = ConcurrentHashMap<String, Long>()
     private val preloadUrls = ConcurrentHashMap<String, String>()
+    private val preloadProgress = ConcurrentHashMap<String, Float>()
+    private val transferLocks = ConcurrentHashMap<String, java.util.concurrent.locks.ReentrantLock>()
+    private fun transferLock(id: String) = transferLocks.getOrPut(id) { java.util.concurrent.locks.ReentrantLock() }
     override fun onCreate() {
         super.onCreate()
         // Balanced buffering: start quickly, then keep a reserve for unstable mobile networks.
@@ -129,8 +132,10 @@ class MusicPlaybackService : MediaSessionService() {
                 publishCacheProgress(trackCacheKey, 0f, true)
                 Log.i(TAG, "Full-track preload started from byte 0 for " + trackCacheKey)
                 preloadExecutor.execute {
+                    val lock = transferLock(trackCacheKey)
+                    lock.lock()
                     try {
-                        runCatching { writer.cache() }
+                        runCatching { if (completeCacheLength(trackCacheKey) <= 0) writer.cache() }
                             .onSuccess {
                                 val metadataLength = androidx.media3.datasource.cache.ContentMetadata.getContentLength(audioCache.getContentMetadata(trackCacheKey))
                                 val length = if (metadataLength > 0) metadataLength else if (reportedLength > 0) reportedLength else reportedBytes
@@ -146,11 +151,12 @@ class MusicPlaybackService : MediaSessionService() {
                             .onFailure { error ->
                                 publishCacheProgress(trackCacheKey, 0f, false)
                                 if (error !is java.io.InterruptedIOException) {
-                                    Log.w(TAG, "Full-track preload stopped: " + uri, error)
+                                    Log.w(TAG, "Full-track preload stopped: track=$trackCacheKey, error=${error.javaClass.simpleName}")
                                 }
                             }
                     } finally {
                         activePreloads.remove(trackCacheKey, writer)
+                        lock.unlock()
                     }
                 }
             }
@@ -167,6 +173,14 @@ class MusicPlaybackService : MediaSessionService() {
     }
 
     private fun exportCachedAudio(trackId: String, url: String?, target: java.io.File): Boolean {
+        val lock = transferLock(trackId)
+        lock.lockInterruptibly()
+        try {
+            return exportCachedAudioLocked(trackId, url, target)
+        } finally { lock.unlock() }
+    }
+
+    private fun exportCachedAudioLocked(trackId: String, url: String?, target: java.io.File): Boolean {
         val audioCache = cache ?: return false
         // Only a contiguous, complete progressive resource can become a standalone file.
         val length = completeCacheLength(trackId)
@@ -206,6 +220,7 @@ class MusicPlaybackService : MediaSessionService() {
         if (url.isNullOrBlank()) return false
         val factory = offlineSourceFactory ?: return false
         val source = factory.createDataSource()
+        publishCacheProgress(trackId, 0f, true)
         val temp = java.io.File(target.parentFile, target.name + ".part")
         val spec = DataSpec.Builder()
             .setUri(android.net.Uri.parse(url))
@@ -221,14 +236,21 @@ class MusicPlaybackService : MediaSessionService() {
                         throw java.io.InterruptedIOException("Время загрузки истекло")
                     val count = source.read(buffer, 0, buffer.size)
                     if (count == C.RESULT_END_OF_INPUT) break
-                    if (count > 0) { output.write(buffer, 0, count); copied += count }
+                    if (count > 0) {
+                        output.write(buffer, 0, count); copied += count
+                        if (expected > 0) publishCacheProgress(trackId, (copied.toFloat() / expected).coerceAtMost(0.99f), true)
+                    }
                 }
             }
             if (copied <= 0 || (expected > 0 && copied != expected) || (complete && copied != length))
                 error("Неполная загрузка аудио")
             if (!temp.renameTo(target)) error("Не удалось сохранить аудио")
+            publishCacheProgress(trackId, 1f, false)
             Log.i(TAG, "Offline audio saved: bytes=$copied, cacheOnly=$complete")
             return true
+        } catch (error: Exception) {
+            publishCacheProgress(trackId, 0f, false)
+            throw error
         } finally {
             runCatching { source.close() }
             temp.delete()
@@ -236,6 +258,7 @@ class MusicPlaybackService : MediaSessionService() {
     }
 
     private fun publishCacheProgress(trackId: String, progress: Float, active: Boolean) {
+        preloadProgress[trackId] = progress
         sendBroadcast(
             Intent(ACTION_CACHE_PROGRESS)
                 .setPackage(packageName)
@@ -312,6 +335,7 @@ class MusicPlaybackService : MediaSessionService() {
         fun isPreloading(trackId: String): Boolean = runningService?.activePreloads?.containsKey(trackId) == true
         fun isFullyCached(trackId: String): Boolean = (runningService?.completeCacheLength(trackId) ?: -1L) > 0
         fun knownPreloadUrl(trackId: String): String? = runningService?.preloadUrls?.get(trackId)
+        fun downloadProgress(trackId: String): Float = runningService?.preloadProgress?.get(trackId) ?: 0f
 
         /** Called on an IO thread; null URL means cache-only, without network access. */
         fun saveOfflineAudio(trackId: String, url: String?, target: java.io.File): Boolean =
