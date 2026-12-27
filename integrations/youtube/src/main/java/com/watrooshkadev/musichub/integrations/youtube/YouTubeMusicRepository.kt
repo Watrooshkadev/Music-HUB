@@ -33,8 +33,8 @@ data class ResolvedAudioStream(
 
 class YouTubeMusicRepository {
 
-    suspend fun getMoodAndGenreCategories(): List<YouTubeMusicCategory> = withContext(Dispatchers.IO) {
-        val response = browsePublic("FEmusic_explore")
+    suspend fun getMoodAndGenreCategories(regionCode: String? = null): List<YouTubeMusicCategory> = withContext(Dispatchers.IO) {
+        val response = browsePublic("FEmusic_explore", regionCode = regionCode)
         val shelves = findObjects(response, "musicCarouselShelfRenderer")
         val preferred = shelves.firstOrNull { shelf ->
             val header = shelf.optJSONObject("header")?.toString()?.lowercase().orEmpty()
@@ -54,12 +54,12 @@ class YouTubeMusicRepository {
         }.distinctBy { it.params }.take(40)
     }
 
-    suspend fun getCategoryPlaylists(category: YouTubeMusicCategory): List<YouTubeMusicCategoryPlaylist> =
-        getCategoryPlaylists("FEmusic_moods_and_genres_category", category.params)
+    suspend fun getCategoryPlaylists(category: YouTubeMusicCategory, regionCode: String? = null): List<YouTubeMusicCategoryPlaylist> =
+        getCategoryPlaylists("FEmusic_moods_and_genres_category", category.params, regionCode)
 
-    suspend fun getCategoryPlaylists(browseId: String, params: String = ""): List<YouTubeMusicCategoryPlaylist> =
+    suspend fun getCategoryPlaylists(browseId: String, params: String = "", regionCode: String? = null): List<YouTubeMusicCategoryPlaylist> =
         withContext(Dispatchers.IO) {
-            val response = browsePublic(browseId, params.takeIf { it.isNotBlank() })
+            val response = browsePublic(browseId, params.takeIf { it.isNotBlank() }, regionCode)
             findObjects(response, "musicTwoRowItemRenderer").mapNotNull { renderer ->
                 val title = rendererText(renderer.opt("title"))
                 val subtitle = rendererText(renderer.opt("subtitle"))
@@ -80,9 +80,9 @@ class YouTubeMusicRepository {
             }.distinctBy { it.browseId + it.params }.take(30)
         }
 
-    suspend fun getPublicPlaylistTracks(browseId: String): List<YouTubeTrack> = withContext(Dispatchers.IO) {
+    suspend fun getPublicPlaylistTracks(browseId: String, regionCode: String? = null): List<YouTubeTrack> = withContext(Dispatchers.IO) {
         val normalized = if (browseId.startsWith("VL") || browseId.startsWith("MPRE") || browseId.startsWith("FEmusic")) browseId else "VL$browseId"
-        val response = browsePublic(normalized)
+        val response = browsePublic(normalized, regionCode = regionCode)
         findObjects(response, "musicResponsiveListItemRenderer").mapNotNull { renderer ->
             val endpoint = findObjects(renderer, "watchEndpoint").firstOrNull()
             val videoId = endpoint?.optString("videoId").orEmpty()
@@ -107,13 +107,13 @@ class YouTubeMusicRepository {
         }.distinctBy { it.id }.take(100)
     }
 
-    private fun browsePublic(browseId: String, params: String? = null): JSONObject {
+    private fun browsePublic(browseId: String, params: String? = null, regionCode: String? = null): JSONObject {
         val clientVersion = "1.20261220.01.00"
         val client = JSONObject()
             .put("clientName", "WEB_REMIX")
             .put("clientVersion", clientVersion)
             .put("hl", "en")
-            .put("gl", "US")
+        regionCode?.takeIf { it.matches(Regex("[A-Z]{2}")) }?.let { client.put("gl", it) }
         val context = JSONObject().put("client", client)
         val payload = JSONObject().put("context", context).put("browseId", browseId)
         if (!params.isNullOrBlank()) payload.put("params", params)
