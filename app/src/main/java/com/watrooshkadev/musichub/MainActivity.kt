@@ -503,6 +503,25 @@ private fun MusicHubApp() {
         }
     }
 
+    fun playSpotifyTrack(track: SpotifyTrack) {
+        if (resolvingTrackId != null) return
+        scope.launch {
+            resolvingTrackId = "spotify:${track.id}"
+            status = "Ищем «${track.name}» на YouTube Music…"
+            try {
+                val artist = track.artists.joinToString(" ") { it.name }
+                val matches = repository.searchSongs("${track.name} $artist".trim())
+                val match = matches.firstOrNull()
+                    ?: throw IllegalStateException("Не удалось найти «${track.name}» на YouTube Music.")
+                startTrack(match, listOf(match), 0)
+            } catch (error: Throwable) {
+                status = error.message ?: "Не удалось найти композицию на YouTube Music."
+            } finally {
+                resolvingTrackId = null
+            }
+        }
+    }
+
     LaunchedEffect(controller) {
         var lastSnapshotSaveAt = 0L
         while (true) {
@@ -660,25 +679,6 @@ private fun MusicHubApp() {
         }
         mediaController?.addListener(listener)
         onDispose { mediaController?.removeListener(listener) }
-    }
-
-    fun playSpotifyTrack(track: SpotifyTrack) {
-        if (resolvingTrackId != null) return
-        scope.launch {
-            resolvingTrackId = "spotify:${track.id}"
-            status = "Ищем «${track.name}» на YouTube Music…"
-            try {
-                val artist = track.artists.joinToString(" ") { it.name }
-                val matches = repository.searchSongs("${track.name} $artist".trim())
-                val match = matches.firstOrNull()
-                    ?: throw IllegalStateException("Не удалось найти «${track.name}» на YouTube Music.")
-                startTrack(match, listOf(match), 0)
-            } catch (error: Throwable) {
-                status = error.message ?: "Не удалось найти композицию на YouTube Music."
-            } finally {
-                resolvingTrackId = null
-            }
-        }
     }
 
     fun performSearch() {
