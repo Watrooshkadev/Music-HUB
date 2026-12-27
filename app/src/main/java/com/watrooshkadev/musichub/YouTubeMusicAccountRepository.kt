@@ -17,7 +17,8 @@ data class YouTubeMusicLibraryItem(
     val title: String,
     val subtitle: String,
     val thumbnailUrl: String?,
-    val playlistId: String? = null
+    val playlistId: String? = null,
+    val trackCount: Int? = null
 )
 
 data class YouTubeMusicAccountData(
@@ -195,6 +196,8 @@ class YouTubeMusicAccountRepository {
                 ?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
             if (browseId.isBlank() || !seen.add(browseId)) return@mapNotNull null
             val subtitle = renderer.optJSONObject("subtitle")?.let(::runsText).orEmpty()
+            val countMatch = Regex("(\\d+)\\s*(?:songs?|tracks?|песен|композиций)", RegexOption.IGNORE_CASE).find(subtitle)
+            val trackCount = countMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
             val playlistId = findObjects(renderer, "watchPlaylistEndpoint").firstOrNull()
                 ?.optString("playlistId")?.takeIf { it.isNotBlank() }
                 ?: browseId.removePrefix("VL").takeIf { kind == "playlist" }
@@ -204,7 +207,8 @@ class YouTubeMusicAccountRepository {
                 title = title,
                 subtitle = subtitle,
                 thumbnailUrl = firstThumbnail(renderer),
-                playlistId = playlistId
+                playlistId = playlistId,
+                trackCount = trackCount
             )
         }
     }
