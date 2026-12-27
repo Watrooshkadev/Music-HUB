@@ -35,6 +35,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
@@ -805,6 +806,46 @@ private fun MusicHubApp() {
         }
     }
 
+    fun closeCurrentPlayback() {
+        val activeTrackId = controller?.currentMediaItem?.mediaId
+            ?.takeIf { it.isNotBlank() }
+            ?: playbackQueue.getOrNull(queueIndex)?.id
+
+        controller?.pause()
+        controller?.clearMediaItems()
+        if (!activeTrackId.isNullOrBlank()) {
+            context.sendBroadcast(
+                Intent("com.watrooshkadev.musichub.CLEAR_TRACK_CACHE")
+                    .setPackage(context.packageName)
+                    .putExtra("track_id", activeTrackId)
+            )
+            videoUrlsByTrack.remove(activeTrackId)
+            fallbackItemsByTrack.remove(activeTrackId)
+        }
+
+        playbackPrefs.edit().clear().apply()
+        restoredSnapshot = null
+        restorationHandled = true
+        playbackQueue = emptyList()
+        queueIndex = -1
+        currentTitle = ""
+        currentArtist = ""
+        currentArtwork = null
+        currentVideoUrl = null
+        currentPosition = 0L
+        duration = 0L
+        bufferedPosition = 0L
+        cacheProgress = 0f
+        cacheProgressTrackId = ""
+        fallbackMediaItems = emptyList()
+        fallbackTrackId = ""
+        showFullPlayer = false
+        showQueueDialog = false
+        isPlaying = false
+        resolvingTrackId = null
+        status = "Воспроизведение остановлено."
+    }
+
     BackHandler(showQueueDialog) { showQueueDialog = false }
     BackHandler(showFullPlayer && !showQueueDialog) { showFullPlayer = false }
 
@@ -831,6 +872,20 @@ private fun MusicHubApp() {
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp)
                             .height(96.dp)
+                            .pointerInput(Unit) {
+                                var horizontalDrag = 0f
+                                detectHorizontalDragGestures(
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        horizontalDrag += dragAmount
+                                        change.consume()
+                                    },
+                                    onDragEnd = {
+                                        if (horizontalDrag < -80.dp.toPx()) closeCurrentPlayback()
+                                        horizontalDrag = 0f
+                                    },
+                                    onDragCancel = { horizontalDrag = 0f }
+                                )
+                            }
                             .pressClickable(pressedScale = 0.98f, ripple = false) { showFullPlayer = true }
                             .clip(RoundedCornerShape(26.dp))
                             .background(Color(0xE6141722))
