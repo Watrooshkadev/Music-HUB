@@ -91,6 +91,8 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -122,6 +124,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardActions
@@ -134,6 +137,9 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -240,6 +246,10 @@ private fun MusicHubApp() {
     var currentTitle by remember { mutableStateOf("") }
     var currentArtist by remember { mutableStateOf("") }
     var currentArtwork by remember { mutableStateOf<String?>(null) }
+    var currentVideoUrl by remember { mutableStateOf<String?>(null) }
+    var videoEnabled by remember { mutableStateOf(true) }
+    var videoUnavailable by remember(currentVideoUrl) { mutableStateOf(false) }
+    val videoUrlsByTrack = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
     var playbackQueue by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var queueIndex by remember { mutableStateOf(-1) }
     val playbackPrefs = remember(context) { context.getSharedPreferences("music_hub_playback", 0) }
@@ -255,6 +265,40 @@ private fun MusicHubApp() {
     var isSeeking by remember { mutableStateOf(false) }
     var fallbackMediaItem by remember { mutableStateOf<MediaItem?>(null) }
     val queueListState = rememberLazyListState()
+
+    // Audio remains on the session player. This muted player renders the muxed clip
+    // only while the expanded player is open, keeping the mini-player artwork-only.
+    val clipPlayer = remember(currentVideoUrl, showFullPlayer, videoEnabled, videoUnavailable) {
+        if (showFullPlayer && videoEnabled && !videoUnavailable && !currentVideoUrl.isNullOrBlank()) {
+            ExoPlayer.Builder(context).build().apply {
+                volume = 0f
+                setMediaItem(MediaItem.fromUri(currentVideoUrl!!))
+                prepare()
+                addListener(object : Player.Listener {
+                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                        videoUnavailable = true
+                        status = "Клип недоступен — показываем обложку."
+                    }
+                })
+            }
+        } else null
+    }
+    DisposableEffect(clipPlayer) {
+        onDispose { clipPlayer?.release() }
+    }
+    LaunchedEffect(clipPlayer, controller, isPlaying) {
+        val clip = clipPlayer ?: return@LaunchedEffect
+        val audio = controller ?: return@LaunchedEffect
+        clip.seekTo(audio.currentPosition.coerceAtLeast(0L))
+        if (audio.isPlaying) clip.play() else clip.pause()
+        while (true) {
+            val target = audio.currentPosition.coerceAtLeast(0L)
+            if (kotlin.math.abs(clip.currentPosition - target) > 900L && clip.playbackState != Player.STATE_BUFFERING) clip.seekTo(target)
+            if (audio.isPlaying && !clip.isPlaying) clip.play()
+            else if (!audio.isPlaying && clip.isPlaying) clip.pause()
+            delay(650)
+        }
+    }
 
     val controllerFuture = remember(context) {
         val token = SessionToken(context, ComponentName(context, MusicPlaybackService::class.java))
@@ -407,6 +451,7 @@ private fun MusicHubApp() {
                 currentArtist = mediaItem?.mediaMetadata?.artist?.toString().orEmpty()
                 currentArtwork = mediaItem?.mediaMetadata?.artworkUri?.toString()
                 val videoId = mediaItem?.mediaId.orEmpty()
+                currentVideoUrl = videoUrlsByTrack[videoId]
                 if (videoId.isNotBlank()) {
                     val transitionedIndex = playbackQueue.indexOfFirst { it.id == videoId }
                     if (transitionedIndex >= 0) queueIndex = transitionedIndex
@@ -418,6 +463,7 @@ private fun MusicHubApp() {
                         scope.launch {
                             runCatching { repository.resolveAudioStream(nextTrack.pageUrl) }
                                 .onSuccess { nextStream ->
+                                    if (!nextStream.videoUrl.isNullOrBlank()) videoUrlsByTrack[nextTrack.id] = nextStream.videoUrl
                                     val nextMetadata = MediaMetadata.Builder()
                                         .setTitle(nextTrack.title)
                                         .setArtist(nextTrack.artist)
@@ -475,6 +521,9 @@ private fun MusicHubApp() {
             status = "Получаем аудиопоток: ${track.title}"
             try {
                 val audioStream = repository.resolveAudioStream(track.pageUrl)
+                currentVideoUrl = audioStream.videoUrl
+                if (!audioStream.videoUrl.isNullOrBlank()) videoUrlsByTrack[track.id] = audioStream.videoUrl
+                else videoUrlsByTrack.remove(track.id)
                 val metadata = MediaMetadata.Builder()
                     .setTitle(track.title)
                     .setArtist(track.artist)
@@ -572,6 +621,7 @@ private fun MusicHubApp() {
         scope.launch {
             runCatching { repository.resolveAudioStream(nextTrack.pageUrl) }
                 .onSuccess { stream ->
+                    if (!stream.videoUrl.isNullOrBlank()) videoUrlsByTrack[nextTrack.id] = stream.videoUrl
                     if (playbackQueue.getOrNull(queueIndex + 1)?.id != nextTrack.id) return@onSuccess
                     val metadata = MediaMetadata.Builder()
                         .setTitle(nextTrack.title)
@@ -1591,6 +1641,13 @@ private fun MusicHubApp() {
                                 Text("СЕЙЧАС ИГРАЕТ", style = MaterialTheme.typography.labelLarge,
                                     color = Color.White.copy(alpha = 0.78f), fontWeight = FontWeight.Bold)
                             }
+                            if (currentVideoUrl != null) {
+                                PlayerIconButton(onClick = { videoEnabled = !videoEnabled }, size = 44.dp) {
+                                    Icon(if (videoEnabled) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
+                                        contentDescription = if (videoEnabled) "Отключить клип" else "Включить клип",
+                                        tint = Color.White, modifier = Modifier.size(24.dp))
+                                }
+                            } else Spacer(Modifier.size(44.dp))
                             PlayerIconButton(onClick = { showQueueDialog = true }, size = 44.dp) {
                                 Icon(Icons.Rounded.QueueMusic, contentDescription = "Очередь воспроизведения",
                                     tint = Color.White, modifier = Modifier.size(26.dp))
@@ -1600,7 +1657,18 @@ private fun MusicHubApp() {
                     // The cover takes whatever height is left, so small screens never overflow.
                     StaggerIn(1, Modifier.weight(1f)) {
                         Box(Modifier.fillMaxSize().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
-                            PlayerArtwork(currentArtwork, isPlaying)
+                            if (clipPlayer != null) {
+                                AndroidView(
+                                    factory = { viewContext -> PlayerView(viewContext).apply {
+                                        player = clipPlayer
+                                        useController = false
+                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                    } },
+                                    update = { it.player = clipPlayer },
+                                    modifier = Modifier.fillMaxWidth().fillMaxHeight()
+                                )
+                            } else PlayerArtwork(currentArtwork, isPlaying)
                         }
                     }
                     StaggerIn(2) {
