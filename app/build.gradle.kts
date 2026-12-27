@@ -30,6 +30,7 @@ dependencies {
     implementation(project(":core:player"))
     implementation(project(":integrations:youtube"))
     implementation(project(":integrations:spotify"))
+    implementation(libs.ktor.serialization.json)
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
