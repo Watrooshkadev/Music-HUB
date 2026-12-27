@@ -2020,58 +2020,6 @@ private fun MusicHubApp() {
                             }
                         }
                         if (selectedTab == 1 && spotifyAccountName.isNotBlank()) {
-                            if (spotifyAlbums.isNotEmpty()) {
-                                item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Text("АЛЬБОМЫ SPOTIFY", color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
-                                }
-                                items(spotifyAlbums, key = { "spotify_album_${it.id}" }) { album ->
-                                    GlassCard(
-                                        modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
-                                        shape = RoundedCornerShape(20.dp),
-                                        backgroundColor = if (selectedSpotifyAlbum?.id == album.id) Color(0x3DFF2D55) else Color(0x1FFFFFFF),
-                                        borderColor = if (selectedSpotifyAlbum?.id == album.id) com.watrooshkadev.musichub.ui.theme.HubAccent else Color(0x26FFFFFF),
-                                        onClick = {
-                                            if (!spotifyAlbumLoading) {
-                                                selectedSpotifyAlbum = album
-                                                spotifyAlbumTracks = emptyList()
-                                                spotifyAlbumLoading = true
-                                                scope.launch {
-                                                    runCatching { SpotifyConnectionManager.loadAlbum(album.id) }
-                                                        .onSuccess { loaded -> spotifyAlbumTracks = loaded.tracks }
-                                                        .onFailure { error ->
-                                                            spotifyError = error.message ?: "Не удалось загрузить альбом Spotify."
-                                                        }
-                                                    spotifyAlbumLoading = false
-                                                }
-                                            }
-                                        }
-                                    ) {
-                                        Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                                            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
-                                                AsyncImage(
-                                                    model = album.images.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
-                                                    contentDescription = album.name,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                                )
-                                            }
-                                            Text(album.name, maxLines = 1, color = Color.White,
-                                                fontWeight = FontWeight.Bold,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                modifier = Modifier.padding(top = 10.dp),
-                                                overflow = TextOverflow.Ellipsis)
-                                            Text(album.artists.joinToString(", ") { it.name }, maxLines = 1,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = Color.White.copy(alpha = 0.72f),
-                                                modifier = Modifier.padding(top = 2.dp),
-                                                overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                }
-                            }
                             if (selectedSpotifyAlbum != null) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
                                     Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
