@@ -1328,7 +1328,7 @@ private fun MusicHubApp() {
                                 trackRow.forEachIndexed { columnIndex, track ->
                                     val index = rowIndex * 2 + columnIndex
                                     GlassCard(
-                                        modifier = Modifier.weight(1f).animateItem().fadeInOnAppear(index),
+                                        modifier = Modifier.weight(1f).fadeInOnAppear(index),
                                         shape = RoundedCornerShape(20.dp),
                                         backgroundColor = Color(0x1FFFFFFF),
                                         borderColor = Color(0x26FFFFFF),
