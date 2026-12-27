@@ -503,6 +503,66 @@ private fun MusicHubApp() {
         }
     }
 
+    fun performSearch() {
+        val term = query.trim()
+        if (term.length < 2 || isSearching) return
+        suggestions = emptyList()
+        suppressedSuggestionQuery = term
+        keyboard?.hide()
+        focusManager.clearFocus()
+        scope.launch {
+            isSearching = true
+            status = "Ищем музыку…"
+            try {
+                results = repository.searchSongs(term)
+                status = if (results.isEmpty()) "Ничего не найдено. Попробуй другой запрос." else "Найдено: ${results.size}"
+            } catch (error: Throwable) {
+                status = error.message ?: "Не удалось выполнить поиск."
+            } finally {
+                isSearching = false
+            }
+        }
+    }
+
+    fun startTrack(track: YouTubeTrack, queue: List<YouTubeTrack>, index: Int, shouldPlay: Boolean = true, resumePositionMs: Long = 0L) {
+        scope.launch {
+            resolvingTrackId = track.id
+            fallbackMediaItems = emptyList()
+            fallbackTrackId = ""
+            status = "Получаем аудиопоток: ${track.title}"
+            try {
+                val audioStream = repository.resolveAudioStream(track.pageUrl)
+                currentVideoUrl = audioStream.videoUrl
+                audioStream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[track.id] = it }
+                if (audioStream.videoUrl.isNullOrBlank()) videoUrlsByTrack.remove(track.id)
+                val metadata = MediaMetadata.Builder()
+                    .setTitle(track.title)
+                    .setArtist(track.artist)
+                    .setArtworkUri(track.thumbnailUrl?.let(android.net.Uri::parse))
+                    .build()
+                // Keep the adaptive manifest as the primary source. Progressive audio is
+                // only used after DASH/HLS has failed; CacheWriter still preloads it separately.
+                fallbackItemsByTrack[track.id] =
+                    buildFallbackMediaItems(track, audioStream, metadata)
+                val mediaItem = buildPrimaryMediaItem(track, audioStream, metadata)
+                val activeController = controller ?: error("Плеер ещё подключается. Повтори попытку.")
+                // Start immediately; the transition listener resolves and appends the next item
+                // asynchronously while the current song is already playing.
+                playbackQueue = queue
+                queueIndex = index
+                activeController.setMediaItem(mediaItem, resumePositionMs.coerceAtLeast(0L))
+                activeController.prepare()
+                if (shouldPlay) activeController.play() else activeController.pause()
+                savePlaybackSnapshot(playbackPrefs, queue, index, resumePositionMs, shouldPlay)
+                status = "Подключаем аудиопоток: ${track.title}"
+            } catch (error: Throwable) {
+                status = error.message ?: "Не удалось запустить воспроизведение."
+            } finally {
+                resolvingTrackId = null
+            }
+        }
+    }
+
     fun playSpotifyTrack(track: SpotifyTrack) {
         if (resolvingTrackId != null) return
         scope.launch {
@@ -679,66 +739,6 @@ private fun MusicHubApp() {
         }
         mediaController?.addListener(listener)
         onDispose { mediaController?.removeListener(listener) }
-    }
-
-    fun performSearch() {
-        val term = query.trim()
-        if (term.length < 2 || isSearching) return
-        suggestions = emptyList()
-        suppressedSuggestionQuery = term
-        keyboard?.hide()
-        focusManager.clearFocus()
-        scope.launch {
-            isSearching = true
-            status = "Ищем музыку…"
-            try {
-                results = repository.searchSongs(term)
-                status = if (results.isEmpty()) "Ничего не найдено. Попробуй другой запрос." else "Найдено: ${results.size}"
-            } catch (error: Throwable) {
-                status = error.message ?: "Не удалось выполнить поиск."
-            } finally {
-                isSearching = false
-            }
-        }
-    }
-
-    fun startTrack(track: YouTubeTrack, queue: List<YouTubeTrack>, index: Int, shouldPlay: Boolean = true, resumePositionMs: Long = 0L) {
-        scope.launch {
-            resolvingTrackId = track.id
-            fallbackMediaItems = emptyList()
-            fallbackTrackId = ""
-            status = "Получаем аудиопоток: ${track.title}"
-            try {
-                val audioStream = repository.resolveAudioStream(track.pageUrl)
-                currentVideoUrl = audioStream.videoUrl
-                audioStream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[track.id] = it }
-                if (audioStream.videoUrl.isNullOrBlank()) videoUrlsByTrack.remove(track.id)
-                val metadata = MediaMetadata.Builder()
-                    .setTitle(track.title)
-                    .setArtist(track.artist)
-                    .setArtworkUri(track.thumbnailUrl?.let(android.net.Uri::parse))
-                    .build()
-                // Keep the adaptive manifest as the primary source. Progressive audio is
-                // only used after DASH/HLS has failed; CacheWriter still preloads it separately.
-                fallbackItemsByTrack[track.id] =
-                    buildFallbackMediaItems(track, audioStream, metadata)
-                val mediaItem = buildPrimaryMediaItem(track, audioStream, metadata)
-                val activeController = controller ?: error("Плеер ещё подключается. Повтори попытку.")
-                // Start immediately; the transition listener resolves and appends the next item
-                // asynchronously while the current song is already playing.
-                playbackQueue = queue
-                queueIndex = index
-                activeController.setMediaItem(mediaItem, resumePositionMs.coerceAtLeast(0L))
-                activeController.prepare()
-                if (shouldPlay) activeController.play() else activeController.pause()
-                savePlaybackSnapshot(playbackPrefs, queue, index, resumePositionMs, shouldPlay)
-                status = "Подключаем аудиопоток: ${track.title}"
-            } catch (error: Throwable) {
-                status = error.message ?: "Не удалось запустить воспроизведение."
-            } finally {
-                resolvingTrackId = null
-            }
-        }
     }
 
     LaunchedEffect(controller) {
