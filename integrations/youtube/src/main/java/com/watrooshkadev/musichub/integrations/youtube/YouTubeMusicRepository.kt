@@ -10,10 +10,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import java.io.IOException
 import java.time.Year
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicBoolean\nimport org.json.JSONArray\nimport org.json.JSONObject\nimport okhttp3.RequestBody.Companion.toRequestBody\nimport okhttp3.MediaType.Companion.toMediaType
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+
+data class YouTubeMusicCategory(val title: String, val params: String)
+data class YouTubeMusicCategoryPlaylist(val id: String, val title: String, val subtitle: String, val thumbnailUrl: String?, val browseId: String)
 
 data class ResolvedAudioStream(
     val url: String,
@@ -222,7 +225,7 @@ class YouTubeMusicRepository {
         }
     }
 
-    private companion object {
+    private companion object {\n        val publicClient = okhttp3.OkHttpClient.Builder().connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS).readTimeout(25, java.util.concurrent.TimeUnit.SECONDS).build()
         const val TAG = "MusicHubExtractor"
         val initialized = AtomicBoolean(false)
         val VIDEO_ID = Regex("(?:v=|youtu\\.be/)([A-Za-z0-9_-]{11})")
