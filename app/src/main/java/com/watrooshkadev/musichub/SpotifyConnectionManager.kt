@@ -18,6 +18,10 @@ import com.music.spotify.Spotify
 import com.music.spotify.SpotifyAuth
 import com.music.spotify.models.SpotifyPlaylist
 import com.music.spotify.models.SpotifyAlbum
+import com.music.spotify.models.SpotifyPlaylistTracksRef
+import com.music.spotify.models.SpotifyTrack
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -36,6 +40,7 @@ internal object SpotifyConnectionManager {
     private const val KEY_SP_KEY = "sp_key"
     private const val KEY_ACCESS_TOKEN = "access_token"
     private const val KEY_EXPIRES_AT = "expires_at"
+    private val cacheJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     suspend fun connect(
         context: Context,
@@ -47,9 +52,15 @@ internal object SpotifyConnectionManager {
         Spotify.accessToken = token.accessToken
 
         val profile = Spotify.me().getOrThrow()
-        val playlists = loadAllPlaylists()
+        val playlists = loadAllPlaylists().map { playlist ->
+            val tracks = loadPlaylistFromApi(playlist.id)
+            savePlaylistTracks(context, playlist.id, tracks)
+            playlist.copy(tracks = SpotifyPlaylistTracksRef(total = tracks.size, href = playlist.tracks?.href))
+        }
         val likedTracks = loadAllLikedSongs()
-        val albums = loadAllAlbums()
+        val albums = loadAllAlbums().map { album ->
+            loadAlbumFromApi(album.id).also { saveAlbum(context, it) }
+        }
         val likedCount = likedTracks.size
 
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
@@ -90,9 +101,15 @@ internal object SpotifyConnectionManager {
         Spotify.accessToken = accessToken
 
         val profile = Spotify.me().getOrThrow()
-        val playlists = loadAllPlaylists()
+        val playlists = loadAllPlaylists().map { playlist ->
+            val tracks = loadPlaylistFromApi(playlist.id)
+            savePlaylistTracks(context, playlist.id, tracks)
+            playlist.copy(tracks = SpotifyPlaylistTracksRef(total = tracks.size, href = playlist.tracks?.href))
+        }
         val likedTracks = loadAllLikedSongs()
-        val albums = loadAllAlbums()
+        val albums = loadAllAlbums().map { album ->
+            loadAlbumFromApi(album.id).also { saveAlbum(context, it) }
+        }
         val likedCount = likedTracks.size
         SpotifyConnection(
             accountName = profile.displayName.orEmpty().ifBlank { "Spotify" },
@@ -160,8 +177,18 @@ internal object SpotifyConnectionManager {
         cipher.init(Cipher.DECRYPT_MODE, getSecretKey(), GCMParameterSpec(128, iv))
         return cipher.doFinal(encrypted).toString(Charsets.UTF_8)
     }
-    suspend fun loadPlaylist(playlistId: String): List<com.music.spotify.models.SpotifyTrack> = withContext(Dispatchers.IO) {
-        val result = mutableListOf<com.music.spotify.models.SpotifyTrack>()
+    suspend fun loadPlaylist(context: Context, playlistId: String): List<SpotifyTrack> = withContext(Dispatchers.IO) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val cached = prefs.getString("playlist_tracks_$playlistId", null)
+        if (!cached.isNullOrBlank()) {
+            runCatching { cacheJson.decodeFromString(ListSerializer(SpotifyTrack.serializer()), cached) }
+                .getOrNull()?.let { return@withContext it }
+        }
+        loadPlaylistFromApi(playlistId).also { savePlaylistTracks(context, playlistId, it) }
+    }
+
+    private suspend fun loadPlaylistFromApi(playlistId: String): List<SpotifyTrack> {
+        val result = mutableListOf<SpotifyTrack>()
         var offset = 0
         while (true) {
             val page = Spotify.playlistTracks(playlistId, limit = 100, offset = offset).getOrThrow()
@@ -169,10 +196,26 @@ internal object SpotifyConnectionManager {
             offset += page.items.size
             if (page.items.isEmpty() || offset >= page.total) break
         }
-        result
+        return result
     }
 
-    suspend fun loadAlbum(albumId: String): SpotifyAlbum = withContext(Dispatchers.IO) {
+    private fun savePlaylistTracks(context: Context, playlistId: String, tracks: List<SpotifyTrack>) {
+        val encoded = cacheJson.encodeToString(ListSerializer(SpotifyTrack.serializer()), tracks)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("playlist_tracks_$playlistId", encoded).apply()
+    }
+
+    suspend fun loadAlbum(context: Context, albumId: String): SpotifyAlbum = withContext(Dispatchers.IO) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val cached = prefs.getString("album_data_$albumId", null)
+        if (!cached.isNullOrBlank()) {
+            runCatching { cacheJson.decodeFromString(SpotifyAlbum.serializer(), cached) }
+                .getOrNull()?.let { return@withContext it }
+        }
+        loadAlbumFromApi(albumId).also { saveAlbum(context, it) }
+    }
+
+    private suspend fun loadAlbumFromApi(albumId: String): SpotifyAlbum {
         val firstPage = Spotify.album(albumId, limit = 50, offset = 0).getOrThrow()
         val tracks = firstPage.tracks.toMutableList()
         var offset = tracks.size
@@ -182,7 +225,13 @@ internal object SpotifyConnectionManager {
             tracks += page.tracks
             offset += page.tracks.size
         }
-        firstPage.copy(tracks = tracks)
+        return firstPage.copy(tracks = tracks)
+    }
+
+    private fun saveAlbum(context: Context, album: SpotifyAlbum) {
+        val encoded = cacheJson.encodeToString(SpotifyAlbum.serializer(), album)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("album_data_${album.id}", encoded).apply()
     }
 
     private suspend fun loadAllLikedSongs(): List<com.music.spotify.models.SpotifyTrack> {
