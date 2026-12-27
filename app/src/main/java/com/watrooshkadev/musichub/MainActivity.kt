@@ -871,8 +871,9 @@ private fun MusicHubApp() {
     Scaffold(
         containerColor = Color.Transparent,
         bottomBar = {
-            Column {
-                AnimatedVisibility(
+            if (!showFullPlayer) {
+                Column {
+                    AnimatedVisibility(
                     visible = currentTitle.isNotBlank(),
                     // expand/shrink animate the layout height too, so the screen above does not jump
                     enter = slideInVertically(tween(420, easing = FastOutSlowInEasing)) { it } +
@@ -1026,11 +1027,12 @@ private fun MusicHubApp() {
                         }
                     }
                 }
-                FloatingGlassNavigationBar(
-                    selectedTab = selectedTab,
-                    onTabSelected = { selectedTab = it },
-                    items = navItems
-                )
+                    FloatingGlassNavigationBar(
+                        selectedTab = selectedTab,
+                        onTabSelected = { selectedTab = it },
+                        items = navItems
+                    )
+                }
             }
         }
     ) { padding ->
