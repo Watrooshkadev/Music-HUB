@@ -323,6 +323,8 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
     var selectedTab by remember { mutableStateOf(0) }
     var offlineTracks by remember { mutableStateOf(readOfflineTracks(context)) }
     val downloadingTracks = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+    val offlineProgress = remember { androidx.compose.runtime.mutableStateMapOf<String, Float>() }
+    val cacheProgressByTrack = remember { androidx.compose.runtime.mutableStateMapOf<String, Float>() }
     var favoriteTracks by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
     var accountCookie by remember { mutableStateOf("") }
     var accountVisitorData by remember { mutableStateOf("") }
@@ -681,21 +683,16 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
     fun downloadTrack(track: YouTubeTrack) {
         if (downloadingTracks[track.id] == true || offlineTracks.any { it.id == track.id }) return
         downloadingTracks[track.id] = true
+        offlineProgress[track.id] = MusicPlaybackService.downloadProgress(track.id).coerceIn(0f, 0.99f)
         scope.launch {
             try {
                 val target = offlineFile(context, track.id)
-                val cached = kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                    MusicPlaybackService.saveOfflineAudio(track.id, null, target)
+                val cached = kotlinx.coroutines.withTimeout(180_000L) {
+                    kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+                        MusicPlaybackService.saveOfflineAudio(track.id, null, target)
+                    }
                 }
-                val savedByPreload = if (!cached && MusicPlaybackService.isPreloading(track.id)) {
-                    kotlinx.coroutines.withTimeoutOrNull(15_000L) {
-                        while (MusicPlaybackService.isPreloading(track.id) && !MusicPlaybackService.isFullyCached(track.id)) delay(100)
-                        kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
-                            MusicPlaybackService.saveOfflineAudio(track.id, null, target)
-                        }
-                    } ?: false
-                } else false
-                if (!cached && !savedByPreload) {
+                if (!cached) {
                     val url = MusicPlaybackService.knownPreloadUrl(track.id) ?: run {
                         val stream = resolvedStreamsByTrack[track.id] ?: kotlinx.coroutines.withTimeout(45_000L) {
                             repository.resolveAudioStream(track.pageUrl)
@@ -750,7 +747,10 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 Log.w("MusicHubOffline", "Audio download failed", error)
                 Toast.makeText(context, error.message ?: "Не удалось скачать трек", Toast.LENGTH_LONG).show()
-            } finally { downloadingTracks.remove(track.id) }
+            } finally {
+                downloadingTracks.remove(track.id)
+                offlineProgress.remove(track.id)
+            }
         }
     }
 
@@ -993,6 +993,10 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                 if (intent?.action != "com.watrooshkadev.musichub.CACHE_PROGRESS") return
                 cacheProgressTrackId = intent.getStringExtra("track_id").orEmpty()
                 cacheProgress = intent.getFloatExtra("progress", 0f).coerceIn(0f, 1f)
+                if (cacheProgressTrackId.isNotBlank()) {
+                    cacheProgressByTrack[cacheProgressTrackId] = cacheProgress
+                    if (downloadingTracks[cacheProgressTrackId] == true) offlineProgress[cacheProgressTrackId] = cacheProgress.coerceAtMost(0.99f)
+                }
             }
         }
         ContextCompat.registerReceiver(
@@ -1430,7 +1434,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                                     maxLines = 1)
                                 PlaybackProgressBar(
                                     progress = if (duration > 0L) ((if (isSeeking) seekPosition.toLong() else currentPosition).toFloat() / duration).coerceIn(0f, 1f) else 0f,
-                                    buffered = if (cacheProgressTrackId == controller?.currentMediaItem?.mediaId && cacheProgress >= 1f) 1f else if (duration > 0L) (bufferedPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f,
+                                    buffered = if (duration > 0L) (bufferedPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f,
                                     modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
                                     onSeek = { fraction ->
                                         if (duration > 0L) {
@@ -3228,7 +3232,10 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                                 val downloaded = offlineTracks.any { it.id == activeTrack.id }
                                 val downloading = downloadingTracks[activeTrack.id] == true
                                 IconButton(onClick = { downloadTrack(activeTrack) }, enabled = !downloaded && !downloading) {
-                                    if (downloading) CircularProgressIndicator(Modifier.size(20.dp), color = accent, strokeWidth = 2.dp)
+                                    if (downloading) {
+                                        val progress = offlineProgress[activeTrack.id] ?: 0f
+                                        Text("${(progress * 100).toInt()}%", color = accent, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    }
                                     else if (downloaded) Icon(Icons.Rounded.Check, contentDescription = "Загружено", tint = accent)
                                     else Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Скачать", tint = accent, modifier = Modifier.size(28.dp))
                                 }
@@ -3263,7 +3270,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                             style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = 0.78f))
                         PlaybackProgressBar(
                             progress = playedFraction,
-                            buffered = if (cacheProgressTrackId == controller?.currentMediaItem?.mediaId && cacheProgress >= 1f) 1f else if (duration > 0L) (bufferedPosition.toFloat() / duration).coerceIn(0f, 1f) else playedFraction,
+                            buffered = if (duration > 0L) (bufferedPosition.toFloat() / duration).coerceIn(0f, 1f) else playedFraction,
                             modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
                             enabled = duration > 0,
                             onSeek = { fraction ->
@@ -3281,6 +3288,13 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                             style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = 0.78f))
                     }
                         }
+                    }
+                    val cacheTrackId = controller?.currentMediaItem?.mediaId
+                    if (cacheTrackId != null) {
+                        val savedOffline = offlineTracks.any { it.id == cacheTrackId }
+                        val cacheFraction = if (savedOffline) 1f else cacheProgressByTrack[cacheTrackId] ?: 0f
+                        Text(if (savedOffline) "Доступно офлайн" else "Аудиокеш: ${(cacheFraction * 100).toInt()}%",
+                            color = ink.copy(alpha = 0.72f), style = MaterialTheme.typography.labelSmall)
                     }
                     Spacer(Modifier.height(12.dp))
                     StaggerIn(4) {
