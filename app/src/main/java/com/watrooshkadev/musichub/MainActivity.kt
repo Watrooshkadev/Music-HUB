@@ -2031,7 +2031,7 @@ private fun MusicHubApp() {
                                 Text("ПЛЕЙЛИСТЫ", color = Color.White.copy(alpha = 0.78f), fontWeight = FontWeight.SemiBold,
                                     style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
                             }
-                            items(spotifyPlaylists, key = { "spotify_playlist_${it.id}" }) { playlist ->
+                            items(spotifyPlaylists.distinctBy { it.id }, key = { "spotify_playlist_${it.id}" }) { playlist ->
                                 GlassCard(modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
                                     shape = RoundedCornerShape(20.dp), backgroundColor = Color(0x1FFFFFFF),
                                     borderColor = Color(0x26FFFFFF),
@@ -2072,7 +2072,7 @@ private fun MusicHubApp() {
                                     style = MaterialTheme.typography.labelLarge,
                                     modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
                             }
-                            items(spotifyAlbums, key = { "spotify_album_${it.id}" }) { album ->
+                            items(spotifyAlbums.distinctBy { it.id }, key = { "spotify_album_${it.id}" }) { album ->
                                 GlassCard(
                                     modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
                                     shape = RoundedCornerShape(20.dp),
