@@ -638,22 +638,21 @@ private fun MusicHubApp() {
         val semaphore = Semaphore(3)
         var completed = 0
         pending.chunked(12).forEach { batch ->
-            coroutineScope {
+            val batchMatches = coroutineScope {
                 batch.map { spotifyTrack ->
                     async(kotlinx.coroutines.Dispatchers.IO) {
                         semaphore.withPermit {
                             val artist = spotifyTrack.artists.joinToString(" ") { it.name }
                             runCatching {
                                 repository.searchSongs("${spotifyTrack.name} $artist".trim()).firstOrNull()
-                            }.onSuccess { match ->
-                                if (match != null) SpotifyConnectionManager.saveYouTubeMatch(context, spotifyTrack.id, match)
                             }.onFailure {
                                 Log.w("MusicHubSpotify", "YouTube match failed: ${spotifyTrack.name}", it)
-                            }
+                            }.getOrNull()?.let { spotifyTrack.id to it }
                         }
                     }
-                }.awaitAll()
+                }.awaitAll().filterNotNull().toMap()
             }
+            SpotifyConnectionManager.saveYouTubeMatches(context, batchMatches)
             completed += batch.size
             spotifyIndexingProgress = "Поиск в YouTube Music: ${completed} из ${pending.size}"
         }
