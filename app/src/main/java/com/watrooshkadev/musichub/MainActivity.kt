@@ -227,6 +227,8 @@ class MainActivity : ComponentActivity() {
 private fun MusicHubApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val libraryDisplayPrefs = remember(context) { context.getSharedPreferences("music_hub_settings", 0) }
+    var libraryListView by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("library_list_view", false)) }
     val repository = remember { YouTubeMusicRepository() }
     val accountRepository = remember { YouTubeMusicAccountRepository() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -1742,6 +1744,11 @@ private fun MusicHubApp() {
                     }
             } else if (selectedTab == 3) {
                 SettingsContent(
+                    libraryListView = libraryListView,
+                    onLibraryListViewChange = { enabled ->
+                        libraryListView = enabled
+                        libraryDisplayPrefs.edit().putBoolean("library_list_view", enabled).apply()
+                    },
                     youtubeMusicConnected = accountCookie.isNotBlank(),
                     youtubeMusicAccountName = accountDisplayName,
                     spotifyConnected = spotifyAccountName.isNotBlank(),
@@ -2062,7 +2069,7 @@ private fun MusicHubApp() {
                         }
                     } else {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
+                        columns = GridCells.Fixed(if (selectedTab == 1 && libraryListView) 1 else 2),
                         modifier = Modifier.weight(1f),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -2111,18 +2118,7 @@ private fun MusicHubApp() {
                                         }
                                     }
                                 ) {
-                                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
-                                            AsyncImage(model = item.thumbnailUrl, contentDescription = null,
-                                                modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                        }
-                                        Text(item.title, maxLines = 1, color = Color.White, fontWeight = FontWeight.Bold,
-                                            style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp),
-                                            overflow = TextOverflow.Ellipsis)
-                                        Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall,
-                                            color = Color.White.copy(alpha = 0.72f), modifier = Modifier.padding(top = 2.dp),
-                                            overflow = TextOverflow.Ellipsis)
-                                    }
+                                    LibraryCollectionContent(item.thumbnailUrl, item.title, item.subtitle, "Плейлист", libraryListView)
                                 }
                             }
                             if (accountAlbums.isNotEmpty()) item(key = "youtube_albums_label", span = { GridItemSpan(maxLineSpan) }) {
@@ -2152,19 +2148,7 @@ private fun MusicHubApp() {
                                             }
                                         }
                                     }) {
-                                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
-                                            AsyncImage(model = item.thumbnailUrl, contentDescription = null,
-                                                modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                        }
-                                        Text(item.title, maxLines = 1, color = Color.White, fontWeight = FontWeight.Bold,
-                                            style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp),
-                                            overflow = TextOverflow.Ellipsis)
-                                        Text(item.trackCount?.let { "$it треков" } ?: item.subtitle, maxLines = 1,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Color.White.copy(alpha = 0.72f), modifier = Modifier.padding(top = 2.dp),
-                                            overflow = TextOverflow.Ellipsis)
-                                    }
+                                    LibraryCollectionContent(item.thumbnailUrl, item.title, item.trackCount?.let { "$it треков" } ?: item.subtitle, "Альбом", libraryListView)
                                 }
                             }
                             item(key = "spotify_library_header", span = { GridItemSpan(maxLineSpan) }) {
@@ -2195,23 +2179,8 @@ private fun MusicHubApp() {
                                             selectedSpotifySavedTracks = true
                                         }
                                     ) {
-                                        Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                                            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
-                                                AsyncImage(
-                                                    model = spotifySavedTracks.firstOrNull()?.album?.images
-                                                        ?.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                                )
-                                            }
-                                            Text("Сохранённые треки", maxLines = 1, color = Color.White,
-                                                fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall,
-                                                modifier = Modifier.padding(top = 10.dp), overflow = TextOverflow.Ellipsis)
-                                            Text("${spotifySavedTracks.size} треков", maxLines = 1,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = Color.White.copy(alpha = 0.72f))
-                                        }
+                                        LibraryCollectionContent(spotifySavedTracks.firstOrNull()?.album?.images?.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
+                                            "Сохранённые треки", "${spotifySavedTracks.size} треков", "Сохранённые треки", libraryListView)
                                     }
                                 }
                             }
@@ -2234,18 +2203,8 @@ private fun MusicHubApp() {
                                             }
                                         }
                                     }) {
-                                    Column(Modifier.fillMaxWidth().padding(6.dp)) {
-                                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp))) {
-                                            AsyncImage(model = playlist.images.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
-                                                contentDescription = playlist.name, modifier = Modifier.fillMaxSize(),
-                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                        }
-                                        Text(playlist.name, maxLines = 1, color = Color.White, fontWeight = FontWeight.Bold,
-                                            style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp),
-                                            overflow = TextOverflow.Ellipsis)
-                                        Text("${playlist.tracks?.total ?: 0} треков", maxLines = 1,
-                                            style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.72f))
-                                    }
+                                    LibraryCollectionContent(playlist.images.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
+                                        playlist.name, "${playlist.tracks?.total ?: 0} треков", "Плейлист", libraryListView)
                                 }
                             }
                         }
@@ -2278,26 +2237,8 @@ private fun MusicHubApp() {
                                         }
                                     }
                                 ) {
-                                    Column(Modifier.fillMaxWidth().padding(6.dp)) {
-                                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp))) {
-                                            AsyncImage(
-                                                model = album.images.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
-                                                contentDescription = album.name,
-                                                modifier = Modifier.fillMaxSize(),
-                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                            )
-                                        }
-                                        Text(album.name, maxLines = 1, color = Color.White,
-                                            fontWeight = FontWeight.Bold,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            modifier = Modifier.padding(top = 10.dp),
-                                            overflow = TextOverflow.Ellipsis)
-                                        Text("${album.totalTracks} треков", maxLines = 1,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Color.White.copy(alpha = 0.72f),
-                                            modifier = Modifier.padding(top = 2.dp),
-                                            overflow = TextOverflow.Ellipsis)
-                                    }
+                                    LibraryCollectionContent(album.images.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
+                                        album.name, "${album.totalTracks} треков", "Альбом", libraryListView)
                                 }
                             }
                         }
@@ -2994,7 +2935,34 @@ private fun MusicHubApp() {
 }
 
 @androidx.compose.runtime.Composable
+private fun LibraryCollectionContent(imageUrl: String?, title: String, subtitle: String, typeLabel: String, listMode: Boolean) {
+    if (listMode) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            AsyncImage(model = imageUrl, contentDescription = null, modifier = Modifier.size(64.dp).clip(RoundedCornerShape(11.dp)),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Text(title, maxLines = 1, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, overflow = TextOverflow.Ellipsis)
+                Text(typeLabel, color = com.watrooshkadev.musichub.ui.theme.HubAccent, style = MaterialTheme.typography.labelSmall)
+                Text(subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.72f), overflow = TextOverflow.Ellipsis)
+            }
+        }
+    } else {
+        Column(Modifier.fillMaxWidth().padding(10.dp)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
+                AsyncImage(model = imageUrl, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            }
+            Text(title, maxLines = 1, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(top = 10.dp), overflow = TextOverflow.Ellipsis)
+            Text(subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.72f),
+                modifier = Modifier.padding(top = 2.dp), overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@androidx.compose.runtime.Composable
 private fun SettingsContent(
+    libraryListView: Boolean,
+    onLibraryListViewChange: (Boolean) -> Unit,
     youtubeMusicConnected: Boolean,
     youtubeMusicAccountName: String,
     spotifyConnected: Boolean,
@@ -3039,6 +3007,30 @@ private fun SettingsContent(
         Text("Настройки приложения", color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
+            item {
+                Text("ВИД БИБЛИОТЕКИ", style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 8.dp))
+                GlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+                    backgroundColor = glassBackground, borderColor = glassBorder) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                        Text("Отображение коллекций", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text("Выберите, как показывать плейлисты и альбомы", color = Color.White.copy(alpha = 0.66f),
+                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 3.dp, bottom = 10.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(false to "Плитки", true to "Список").forEach { (mode, label) ->
+                                Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                                    .background(if (libraryListView == mode) Color(0x33FFFFFF) else Color(0x14FFFFFF))
+                                    .border(1.dp, if (libraryListView == mode) com.watrooshkadev.musichub.ui.theme.HubAccent else glassBorder, RoundedCornerShape(12.dp))
+                                    .pressClickable { onLibraryListViewChange(mode) }.padding(vertical = 12.dp),
+                                    contentAlignment = Alignment.Center) {
+                                    Text(label, color = Color.White, fontWeight = if (libraryListView == mode) FontWeight.Bold else FontWeight.Medium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             item {
                 Text("МУЗЫКАЛЬНЫЕ СЕРВИСЫ", style = MaterialTheme.typography.labelMedium,
                     color = Color.White.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
