@@ -878,6 +878,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                     return@launch
                 }
                 if (track.isLocalAudio()) error("Нет доступа к локальному аудиофайлу")
+                if (offlineTracks.any { it.id == track.id }) error("Данные сохранённого трека недоступны")
                 val audioStream = resolvedStreamsByTrack[track.id]
                     ?: repository.resolveAudioStream(track.pageUrl).also { resolvedStreamsByTrack[track.id] = it }
                 currentVideoUrl = audioStream.videoUrl
@@ -904,7 +905,12 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                 savePlaybackSnapshot(playbackPrefs, queue, index, resumePositionMs, shouldPlay)
                 status = "Подключаем аудиопоток: ${track.title}"
             } catch (error: Throwable) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
                 status = error.message ?: "Не удалось запустить воспроизведение."
+                if (track.isLocalAudio() || offlineTracks.any { it.id == track.id }) {
+                    Log.w("MusicHubOffline", "Saved track could not start: ${track.id}", error)
+                    Toast.makeText(context, status, Toast.LENGTH_LONG).show()
+                }
             } finally {
                 resolvingTrackId = null
             }
@@ -1124,6 +1130,13 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 Log.e("MusicHubPlayer", "Playback failed: code=${error.errorCodeName}, message=${error.message}", error)
+                val failedId = mediaController?.currentMediaItem?.mediaId
+                if (failedId != null && (failedId.startsWith("local:") || offlineTracks.any { it.id == failedId })) {
+                    status = "Не удалось воспроизвести сохранённый трек: ${error.errorCodeName}"
+                    Log.e("MusicHubOffline", "Offline playback failed: track=$failedId code=${error.errorCodeName}", error)
+                    Toast.makeText(context, status, Toast.LENGTH_LONG).show()
+                    return
+                }
                 val fallback = fallbackMediaItems.firstOrNull()
                 if (fallback != null && mediaController != null) {
                     fallbackMediaItems = fallbackMediaItems.drop(1)
@@ -1162,7 +1175,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                                     playbackQueue.getOrNull(queueIndex + 1)?.id == nextTrack.id) mediaController.addMediaItem(localNext)
                                 return@launch
                             }
-                            if (nextTrack.isLocalAudio()) return@launch
+                            if (nextTrack.isLocalAudio() || offlineTracks.any { it.id == nextTrack.id }) return@launch
                             runCatching { repository.resolveAudioStream(nextTrack.pageUrl) }
                                 .onSuccess { nextStream ->
                                     nextStream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[nextTrack.id] = it }
@@ -1260,7 +1273,7 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
                     activeController.mediaItemCount <= currentIndex + 1) activeController.addMediaItem(localNext)
                 return@launch
             }
-            if (nextTrack.isLocalAudio()) return@launch
+            if (nextTrack.isLocalAudio() || offlineTracks.any { it.id == nextTrack.id }) return@launch
             runCatching { repository.resolveAudioStream(nextTrack.pageUrl) }
                 .onSuccess { stream ->
                     stream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[nextTrack.id] = it }
