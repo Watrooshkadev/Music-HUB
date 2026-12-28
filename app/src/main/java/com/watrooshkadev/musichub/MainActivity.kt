@@ -1631,7 +1631,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
             dismissButton = {
                 TextButton(onClick = {
                     val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    clipboard.primaryClip = android.content.ClipData.newPlainText("Music HUB", details)
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Music HUB", details))
                 }) { Text("Копировать") }
             }
         )
@@ -3479,7 +3479,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                         Text(code.code, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                         TextButton(onClick = {
                             val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                            clipboard.primaryClip = android.content.ClipData.newPlainText("Яндекс", code.code)
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Яндекс", code.code))
                         }) { Text("Копировать код") }
                         Text("Ожидаем подтверждение…")
                     }
