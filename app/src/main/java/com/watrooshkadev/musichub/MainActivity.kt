@@ -1312,14 +1312,13 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 }
             }
         }
-        ContextCompat.registerReceiver(
-            context,
-            receiver,
-            IntentFilter(MusicPlaybackService.ACTION_CACHE_PROGRESS),
-            null,
-            null,
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
+        val filter = IntentFilter(MusicPlaybackService.ACTION_CACHE_PROGRESS)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            context.registerReceiver(receiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            // Older Android versions use a signature permission to restrict senders.
+            context.registerReceiver(receiver, filter, "${context.packageName}.permission.CACHE_PROGRESS", null)
+        }
         onDispose { context.unregisterReceiver(receiver) }
     }
 
