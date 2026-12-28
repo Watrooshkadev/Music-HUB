@@ -44,6 +44,12 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -3649,6 +3655,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     }
 
     if (showFullPlayer && currentTitle.isNotBlank()) {
+        val canGoBack = queueIndex > 0 && resolvingTrackId == null
+        val canGoForward = queueIndex >= 0 && queueIndex < playbackQueue.lastIndex && resolvingTrackId == null
         ModalBottomSheet(
             onDismissRequest = { showFullPlayer = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -3684,7 +3692,13 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     }
                     // The cover takes whatever height is left, so small screens never overflow.
                     StaggerIn(1, Modifier.weight(1f)) {
-                        Box(Modifier.fillMaxSize().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                        FullPlayerSwipeArea(
+                            trackId = playbackQueue.getOrNull(queueIndex)?.id,
+                            queueIndex = queueIndex,
+                            canGoBack = canGoBack,
+                            canGoForward = canGoForward,
+                            onSkip = { playQueueOffset(it) }
+                        ) { artworkModifier ->
                             if (clipPlayer != null) {
                                 AndroidView(
                                     factory = { viewContext -> PlayerView(viewContext).apply {
@@ -3696,7 +3710,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                     update = { it.player = clipPlayer },
                                     modifier = Modifier.fillMaxWidth().fillMaxHeight()
                                 )
-                            } else PlayerArtwork(currentArtwork, isPlaying)
+                            } else PlayerArtwork(currentArtwork, isPlaying, artworkModifier)
                         }
                     }
                     StaggerIn(2) {
@@ -3739,41 +3753,32 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                         })
                         }
                     }
-                    Spacer(Modifier.height(18.dp))
                     StaggerIn(3) {
                         Column(Modifier.fillMaxWidth()) {
-                    val playedFraction = if (duration > 0) (if (isSeeking) seekPosition.toLong() else currentPosition).coerceIn(0L, duration).toFloat() / duration else 0f
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(formatDuration((if (isSeeking) seekPosition.toLong() else currentPosition) / 1000),
-                            style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = 0.78f))
-                        PlaybackProgressBar(
-                            progress = playedFraction,
-                            buffered = if (duration > 0L) (bufferedPosition.toFloat() / duration).coerceIn(0f, 1f) else playedFraction,
-                            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-                            enabled = duration > 0,
-                            onSeek = { fraction ->
-                                if (duration > 0) {
-                                    seekPosition = duration * fraction
-                                    isSeeking = true
+                            val active = controller
+                            val id = active?.currentMediaItem?.mediaId.orEmpty()
+                            WaveformSeekBar(
+                                trackId = id,
+                                position = currentPosition,
+                                duration = duration,
+                                buffered = bufferedPosition,
+                                enabled = id.isNotEmpty() && duration > 0 && active?.isCurrentMediaItemSeekable == true,
+                                onSeek = { target ->
+                                    if (active != null && active.currentMediaItem?.mediaId == id) {
+                                        active.seekTo(target)
+                                        currentPosition = target
+                                    }
                                 }
-                            },
-                            onSeekFinished = {
-                                if (duration > 0 && isSeeking) controller?.seekTo(seekPosition.toLong())
-                                isSeeking = false
-                            }
-                        )
-                        Text(formatDuration((duration - (if (isSeeking) seekPosition.toLong() else currentPosition)).coerceAtLeast(0L) / 1000),
-                            style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = 0.78f))
-                    }
+                            )
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(4.dp))
                     StaggerIn(4) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically) {
                             PlayerIconButton(
                                 onClick = { playQueueOffset(-1) },
-                                enabled = queueIndex > 0 && resolvingTrackId == null,
+                                enabled = canGoBack,
                                 size = 64.dp
                             ) {
                                 Icon(Icons.Rounded.SkipPrevious, contentDescription = "Предыдущий трек",
@@ -3785,7 +3790,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             )
                             PlayerIconButton(
                                 onClick = { playQueueOffset(1) },
-                                enabled = queueIndex >= 0 && queueIndex < playbackQueue.lastIndex && resolvingTrackId == null,
+                                enabled = canGoForward,
                                 size = 64.dp
                             ) {
                                 Icon(Icons.Rounded.SkipNext, contentDescription = "Следующий трек",
@@ -4262,6 +4267,85 @@ private fun SettingsContent(
                 }
             }
         }
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun WaveformSeekBar(
+    trackId: String,
+    position: Long,
+    duration: Long,
+    buffered: Long,
+    enabled: Boolean,
+    onSeek: (Long) -> Unit
+) {
+    val ink = appearanceInk()
+    val accent = appearanceAccent()
+    val seek by rememberUpdatedState(onSeek)
+    val levels = remember(trackId, position, duration) { MusicPlaybackService.waveformLevels(trackId) }
+    var preview by remember(trackId, duration, enabled) { mutableFloatStateOf(-1f) }
+    val played = if (preview >= 0f) preview else if (duration > 0) {
+        (position.toFloat() / duration).coerceIn(0f, 1f)
+    } else 0f
+    val loaded = if (duration > 0) (buffered.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    fun jump(fraction: Float) {
+        if (enabled) seek((fraction.coerceIn(0f, 1f).toDouble() * duration).toLong())
+    }
+    Canvas(
+        Modifier.fillMaxWidth().height(48.dp)
+            .semantics {
+                contentDescription = "Перемотка трека"
+                progressBarRangeInfo = ProgressBarRangeInfo(played, 0f..1f)
+                if (enabled) setProgress { jump(it); true }
+            }
+            .pointerInput(trackId, duration, enabled) {
+                if (enabled) detectTapGestures { jump(it.x / size.width) }
+            }
+            .pointerInput(trackId, duration, enabled) {
+                if (enabled) detectHorizontalDragGestures(
+                    onDragStart = { preview = (it.x / size.width).coerceIn(0f, 1f) },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        preview = (change.position.x / size.width).coerceIn(0f, 1f)
+                    },
+                    onDragCancel = { preview = -1f },
+                    onDragEnd = {
+                        if (preview >= 0f) jump(preview)
+                        preview = -1f
+                    }
+                )
+            }
+    ) {
+        val count = (size.width / 4.dp.toPx()).toInt().coerceIn(1, 256)
+        val pitch = size.width / count
+        val middle = size.height / 2f
+        for (i in 0 until count) {
+            var peak = 0
+            if (levels != null) {
+                for (j in i * levels.size / count until (i + 1) * levels.size / count) {
+                    peak = maxOf(peak, levels[j])
+                }
+            }
+            val x = pitch * (i + 0.5f)
+            val half = 1.5.dp.toPx() + peak * 0.18.dp.toPx()
+            val color = when {
+                x <= played * size.width -> accent
+                x <= loaded * size.width -> ink.copy(alpha = 0.58f)
+                else -> ink.copy(alpha = 0.24f)
+            }
+            drawLine(color, Offset(x, middle - half), Offset(x, middle + half),
+                strokeWidth = pitch * 0.6f, cap = StrokeCap.Round)
+        }
+        val x = played * size.width
+        drawLine(accent, Offset(x, 3.dp.toPx()), Offset(x, size.height - 3.dp.toPx()),
+            strokeWidth = if (preview >= 0f) 4.dp.toPx() else 2.dp.toPx(), cap = StrokeCap.Round)
+    }
+    val shown = if (preview >= 0) (preview.toDouble() * duration).toLong() else position
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(formatDuration(shown / 1000), style = MaterialTheme.typography.labelSmall,
+            color = if (preview >= 0) accent else ink.copy(alpha = 0.78f))
+        Text(formatDuration((duration - shown).coerceAtLeast(0L) / 1000),
+            style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = 0.78f))
     }
 }
 

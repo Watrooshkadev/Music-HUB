@@ -24,6 +24,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -479,6 +483,54 @@ internal fun FloatingGlassNavigationBar(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun FullPlayerSwipeArea(
+    trackId: String?,
+    queueIndex: Int,
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    onSkip: (Int) -> Unit,
+    content: @Composable (Modifier) -> Unit
+) {
+    val skip by rememberUpdatedState(onSkip)
+    var distance by remember(trackId, queueIndex, canGoBack, canGoForward) { mutableFloatStateOf(0f) }
+    val offset by animateFloatAsState(
+        targetValue = distance * 0.35f,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "full-player-swipe"
+    )
+    Box(Modifier.fillMaxSize().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+        content(Modifier.graphicsLayer { translationX = offset })
+        // Keep the touch target fixed, including when a native PlayerView is visible.
+        if (canGoBack || canGoForward) {
+            Box(Modifier.matchParentSize().pointerInput(trackId, queueIndex, canGoBack, canGoForward) {
+                val threshold = (size.width * 0.20f).coerceIn(48.dp.toPx(), 88.dp.toPx())
+                var total = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { total = 0f; distance = 0f },
+                    onHorizontalDrag = { change, delta ->
+                        change.consume()
+                        total += delta
+                        distance = total.coerceIn(
+                            if (canGoForward) -threshold * 2 else 0f,
+                            if (canGoBack) threshold * 2 else 0f
+                        )
+                    },
+                    onDragCancel = { distance = 0f },
+                    onDragEnd = {
+                        val drag = total
+                        distance = 0f
+                        when {
+                            drag <= -threshold && canGoForward -> skip(1)
+                            drag >= threshold && canGoBack -> skip(-1)
+                        }
+                    }
+                )
+            })
         }
     }
 }
