@@ -4048,6 +4048,7 @@ private fun SettingsContent(
                     }
                 }
             }
+            item { LauncherIconPicker(ink, accent) }
             if (appearance == HubAppearance.GLASS) item {
                 Text("ВИД БИБЛИОТЕКИ", style = MaterialTheme.typography.labelMedium,
                     color = ink.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
