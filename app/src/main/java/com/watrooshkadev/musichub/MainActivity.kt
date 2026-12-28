@@ -241,6 +241,13 @@ private fun readLocalAudioTracks(context: android.content.Context): List<YouTube
     }.distinctBy { it.id }.sortedBy { it.title.lowercase(java.util.Locale.getDefault()) }
 }
 
+private suspend fun upcomingItem(context: android.content.Context, track: YouTubeTrack): MediaItem? {
+    if (!track.isSoundCloud()) return offlineMediaItem(context, track)
+    return try { soundCloudItem(context, track) }
+    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+    catch (_: Exception) { null }
+}
+
 private fun offlineMediaItem(context: android.content.Context, track: YouTubeTrack): MediaItem? {
     if (track.isLocalAudio()) {
         if (!hasLocalAudioPermission(context)) return null
@@ -842,7 +849,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     }
 
     fun downloadTrack(track: YouTubeTrack, quiet: Boolean = false): kotlinx.coroutines.Job? {
-        if (track.isLocalAudio() || downloadingTracks[track.id] == true || offlineTracks.any { it.id == track.id }) return null
+        if (track.isSoundCloud() || track.isLocalAudio() || downloadingTracks[track.id] == true || offlineTracks.any { it.id == track.id }) return null
         downloadingTracks[track.id] = true
         offlineProgress[track.id] = MusicPlaybackService.downloadProgress(track.id).coerceIn(0f, 0.99f)
         return scope.launch {
@@ -932,7 +939,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     fun downloadAllFavorites() {
         if (favoritesDownloadRunning || controller == null) return
         val savedIds = offlineTracks.mapTo(mutableSetOf()) { it.id }
-        val pending = favoriteTracks.distinctBy { it.id }.filterNot { it.isLocalAudio() || it.id in savedIds }
+        val pending = favoriteTracks.distinctBy { it.id }.filterNot { it.isSoundCloud() || it.isLocalAudio() || it.id in savedIds }
         if (pending.isEmpty()) return
         favoritesDownloadRunning = true
         favoritesDownloadTotal = pending.size
@@ -973,7 +980,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
             fallbackTrackId = ""
             status = "Получаем аудиопоток: ${track.title}"
             try {
-                val localItem = offlineMediaItem(context, track)
+                val localItem = if (track.isSoundCloud()) soundCloudItem(context, track) else offlineMediaItem(context, track)
                 if (localItem != null) {
                     val activeController = controller ?: error("Плеер ещё подключается.")
                     currentVideoUrl = null
@@ -985,7 +992,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     activeController.prepare()
                     if (shouldPlay) activeController.play() else activeController.pause()
                     savePlaybackSnapshot(playbackPrefs, queue, index, resumePositionMs, shouldPlay)
-                    status = if (track.isLocalAudio()) "Локальный файл" else "Воспроизведение из загрузок"
+                    status = if (track.isSoundCloud()) "SoundCloud" else if (track.isLocalAudio()) "Локальный файл" else "Воспроизведение из загрузок"
                     return@launch
                 }
                 if (track.isLocalAudio()) error("Нет доступа к локальному аудиофайлу")
@@ -1018,7 +1025,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
             } catch (error: Throwable) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 status = error.message ?: "Не удалось запустить воспроизведение."
-                if (track.isLocalAudio() || offlineTracks.any { it.id == track.id }) {
+                if (track.isSoundCloud() || track.isLocalAudio() || offlineTracks.any { it.id == track.id }) {
                     Log.w("MusicHubOffline", "Saved track could not start: ${track.id}", error)
                     Toast.makeText(context, status, Toast.LENGTH_LONG).show()
                 }
@@ -1387,13 +1394,13 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                         mediaController.mediaItemCount <= mediaController.currentMediaItemIndex + 1
                     ) {
                         scope.launch {
-                            val localNext = offlineMediaItem(context, nextTrack)
+                            val localNext = upcomingItem(context, nextTrack)
                             if (localNext != null) {
                                 if (mediaController.mediaItemCount <= mediaController.currentMediaItemIndex + 1 &&
                                     playbackQueue.getOrNull(queueIndex + 1)?.id == nextTrack.id) mediaController.addMediaItem(localNext)
                                 return@launch
                             }
-                            if (nextTrack.isLocalAudio() || offlineTracks.any { it.id == nextTrack.id }) return@launch
+                            if (nextTrack.isSoundCloud() || nextTrack.isLocalAudio() || offlineTracks.any { it.id == nextTrack.id }) return@launch
                             runCatching { repository.resolveAudioStream(nextTrack.pageUrl) }
                                 .onSuccess { nextStream ->
                                     nextStream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[nextTrack.id] = it }
@@ -1457,7 +1464,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         } else if (snapshot != null) {
             val track = snapshot.queue[snapshot.queueIndex]
             status = "Восстанавливаем воспроизведение: ${track.title}"
-            startTrack(track, snapshot.queue, snapshot.queueIndex, snapshot.playWhenReady, snapshot.positionMs)
+            if (!track.isSoundCloud()) startTrack(track, snapshot.queue, snapshot.queueIndex, snapshot.playWhenReady, snapshot.positionMs)
         }
         restorationHandled = true
     }
@@ -1484,14 +1491,14 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         }
         val nextTrack = playbackQueue.getOrNull(queueIndex + 1) ?: return
         scope.launch {
-            val localNext = offlineMediaItem(context, nextTrack)
+            val localNext = upcomingItem(context, nextTrack)
             if (localNext != null) {
                 if (activeController.currentMediaItemIndex == currentIndex &&
                     playbackQueue.getOrNull(queueIndex + 1)?.id == nextTrack.id &&
                     activeController.mediaItemCount <= currentIndex + 1) activeController.addMediaItem(localNext)
                 return@launch
             }
-            if (nextTrack.isLocalAudio() || offlineTracks.any { it.id == nextTrack.id }) return@launch
+            if (nextTrack.isSoundCloud() || nextTrack.isLocalAudio() || offlineTracks.any { it.id == nextTrack.id }) return@launch
             runCatching { repository.resolveAudioStream(nextTrack.pageUrl) }
                 .onSuccess { stream ->
                     stream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[nextTrack.id] = it }
@@ -2487,6 +2494,14 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 }
             } else if (selectedTab == 3) {
                 SettingsContent(
+                    onSoundCloudPlay = { tracks, index -> startTrack(tracks[index], tracks, index) },
+                    onSoundCloudStop = {
+                        if (playbackQueue.getOrNull(queueIndex)?.isSoundCloud() == true) {
+                            controller?.clearMediaItems()
+                            playbackQueue = emptyList()
+                            playbackPrefs.edit().remove("queue").apply()
+                        }
+                    },
                     appearance = appearance,
                     onAppearanceChange = onAppearanceChange,
                     crossfadeSeconds = crossfadeSeconds,
@@ -2659,7 +2674,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     color = ink, style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
                 if (selectedTab == 2) {
-                    val downloadableFavorites = favoriteTracks.distinctBy { it.id }.filterNot { it.isLocalAudio() }
+                    val downloadableFavorites = favoriteTracks.distinctBy { it.id }.filterNot { it.isSoundCloud() || it.isLocalAudio() }
                     val downloadedIds = offlineTracks.mapTo(mutableSetOf()) { it.id }
                     val downloadedCount = downloadableFavorites.count { it.id in downloadedIds }
                     Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -3824,7 +3839,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 Text(currentArtist, color = ink.copy(alpha = 0.7f))
                             } else AnimatedTrackInfo(currentTitle, currentArtist, Modifier.weight(1f))
                             val activeTrack = playbackQueue.getOrNull(queueIndex)
-                            if (activeTrack != null && !activeTrack.isLocalAudio()) {
+                            if (activeTrack != null && !activeTrack.isSoundCloud() && !activeTrack.isLocalAudio()) {
                                 val downloaded = offlineTracks.any { it.id == activeTrack.id }
                                 val downloading = downloadingTracks[activeTrack.id] == true
                                 IconButton(onClick = { downloadTrack(activeTrack) }, enabled = !downloaded && !downloading) {
@@ -3837,7 +3852,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 }
                             }
                             val activeIsLiked = activeTrack != null && favoriteTracks.any { it.id == activeTrack.id }
-                            if (activeTrack?.isLocalAudio() != true) LikeButton(liked = activeIsLiked, onClick = {
+                            if (activeTrack?.isSoundCloud() != true && activeTrack?.isLocalAudio() != true) LikeButton(liked = activeIsLiked, onClick = {
                             val active = activeTrack ?: return@LikeButton
                             val shouldLike = !activeIsLiked
                             val previousFavorites = favoriteTracks
@@ -3972,6 +3987,8 @@ private fun LibraryCollectionContent(imageUrl: String?, title: String, subtitle:
 
 @androidx.compose.runtime.Composable
 private fun SettingsContent(
+    onSoundCloudPlay: (List<YouTubeTrack>, Int) -> Unit,
+    onSoundCloudStop: () -> Unit,
     appearance: HubAppearance,
     onAppearanceChange: (HubAppearance) -> Unit,
     crossfadeSeconds: Int,
@@ -4019,7 +4036,6 @@ private fun SettingsContent(
         "VK Музыка" to "Треки и плейлисты",
         "Apple Music" to "Музыкальная библиотека",
         "Deezer" to "Музыка и рекомендации",
-        "SoundCloud" to "Независимая музыка и миксы"
     )
     val glassBackground = ink.copy(alpha = 0.1411764705882353f)
     val glassBorder = ink.copy(alpha = 0.2f)
@@ -4270,6 +4286,7 @@ private fun SettingsContent(
                     }
                 }
             }
+            item { SoundCloudSettings(ink, onSoundCloudPlay, onSoundCloudStop) }
             items(services) { service ->
                 GlassCard(
                     modifier = Modifier.fillMaxWidth(),

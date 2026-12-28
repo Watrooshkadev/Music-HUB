@@ -11,6 +11,7 @@ android {
         applicationId = "com.watrooshkadev.musichub"
         minSdk = 28
         targetSdk = 36
+        resValue("string", "soundcloud_origin", providers.gradleProperty("soundcloudOrigin").orElse("").get())
         versionCode = 7
         versionName = "0.4.0"
     }

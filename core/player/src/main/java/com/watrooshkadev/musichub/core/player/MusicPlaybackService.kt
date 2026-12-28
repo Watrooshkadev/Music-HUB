@@ -133,6 +133,9 @@ class MusicPlaybackService : MediaSessionService() {
             return object : MediaSource.Factory by online {
                 override fun createMediaSource(mediaItem: MediaItem): MediaSource {
                     val config = mediaItem.localConfiguration
+                    if (mediaItem.mediaId.startsWith("soundcloud:tracks:")) {
+                        return local.createMediaSource(mediaItem)
+                    }
                     if (config?.uri?.scheme == "content" || config?.uri?.scheme == "file") {
                         return local.createMediaSource(mediaItem)
                     }
@@ -217,6 +220,7 @@ class MusicPlaybackService : MediaSessionService() {
         val sourceListener = object : androidx.media3.common.Player.Listener {
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 val item = mediaItem ?: return
+                if (item.mediaId.startsWith("soundcloud:tracks:")) return
                 if (item.localConfiguration != null && storedItem(item.mediaId) == null) currentSources[item.mediaId] = item
                 publishCacheProgress(item.mediaId, if (storedItem(item.mediaId) != null) 1f else 0f, false)
             }
@@ -255,6 +259,7 @@ class MusicPlaybackService : MediaSessionService() {
     }
 
     private fun downloadItem(item: androidx.media3.common.MediaItem): Boolean {
+        if (item.mediaId.startsWith("soundcloud:tracks:")) return false
         val id = item.mediaId
         val lock = transferLock(id)
         lock.lockInterruptibly()
