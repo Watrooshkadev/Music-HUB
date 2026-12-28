@@ -16,7 +16,10 @@ android {
         versionName = "0.4.0"
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        resValues = true
+    }
 
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
