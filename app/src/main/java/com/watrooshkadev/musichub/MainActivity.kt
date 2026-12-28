@@ -1,5 +1,14 @@
 package com.watrooshkadev.musichub
 
+import android.content.SharedPreferences
+import androidx.core.content.edit
+import androidx.core.graphics.get
+import androidx.core.net.toUri
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Intent
@@ -55,10 +64,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -92,13 +99,12 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Delete
    import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
@@ -106,9 +112,6 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -116,14 +119,11 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.DisposableEffect
@@ -181,9 +181,9 @@ private val LocalHubAppearance = androidx.compose.runtime.compositionLocalOf { H
 private fun appearanceInk() = if (LocalHubAppearance.current == HubAppearance.PEARL) Color(0xFF151515) else Color.White
 @androidx.compose.runtime.Composable
 private fun appearanceAccent() = if (LocalHubAppearance.current == HubAppearance.GLASS) com.watrooshkadev.musichub.ui.theme.HubAccent else MaterialTheme.colorScheme.primary
-private fun offlineFile(context: android.content.Context, id: String, extension: String = "audio"): java.io.File {
+private fun offlineCoverFile(context: android.content.Context, id: String): java.io.File {
     val safeId = java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
-    return java.io.File(java.io.File(context.filesDir, "offline_cache").apply { mkdirs() }, "$safeId.$extension")
+    return java.io.File(java.io.File(context.filesDir, "offline_cache").apply { mkdirs() }, "$safeId.cover")
 }
 private fun readOfflineTracks(context: android.content.Context): List<YouTubeTrack> = runCatching {
     val raw = context.getSharedPreferences("offline_library_v2", 0).getString("tracks", "[]") ?: "[]"
@@ -193,7 +193,7 @@ private fun readOfflineTracks(context: android.content.Context): List<YouTubeTra
             val item = array.getJSONObject(i)
             val id = item.getString("id")
             
-            val cover = offlineFile(context, id, "cover")
+            val cover = offlineCoverFile(context, id)
             add(YouTubeTrack(id, item.optString("title"), item.optString("artist"), item.optLong("durationSeconds"),
                 if (cover.isFile) android.net.Uri.fromFile(cover).toString() else null, item.getString("pageUrl")))
         }
@@ -205,7 +205,7 @@ private fun writeOfflineTracks(context: android.content.Context, tracks: List<Yo
         array.put(JSONObject().put("id", track.id).put("title", track.title).put("artist", track.artist)
             .put("durationSeconds", track.durationSeconds).put("pageUrl", track.pageUrl))
     }
-    context.getSharedPreferences("offline_library_v2", 0).edit().putString("tracks", array.toString()).apply()
+    context.getSharedPreferences("offline_library_v2", 0).edit { putString("tracks", array.toString()) }
 }
 private fun localAudioPermission(): String =
     if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_AUDIO
@@ -223,7 +223,7 @@ private fun readLocalAudioTracks(context: android.content.Context): List<YouTube
         }
     } else listOf(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
     val columns = arrayOf("_id", "title", "artist", "duration", "_display_name")
-    return buildList<YouTubeTrack> {
+    return buildList {
         for (collection in volumes) {
             context.contentResolver.query(collection, columns,
                 "duration > 0 AND is_ringtone = 0 AND is_alarm = 0 AND is_notification = 0",
@@ -241,21 +241,22 @@ private fun readLocalAudioTracks(context: android.content.Context): List<YouTube
     }.distinctBy { it.id }.sortedBy { it.title.lowercase(java.util.Locale.getDefault()) }
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private fun offlineMediaItem(context: android.content.Context, track: YouTubeTrack): MediaItem? {
     if (track.isLocalAudio()) {
         if (!hasLocalAudioPermission(context)) return null
-        return MediaItem.Builder().setMediaId(track.id).setUri(android.net.Uri.parse(track.pageUrl))
+        return MediaItem.Builder().setMediaId(track.id).setUri(track.pageUrl.toUri())
             .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist).build())
             .build()
     }
     val item = MusicPlaybackService.savedMediaItem(track.id) ?: return null
-    val cover = offlineFile(context, track.id, "cover")
+    val cover = offlineCoverFile(context, track.id)
     return item.buildUpon().setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist)
         .setArtworkUri(if (cover.isFile) android.net.Uri.fromFile(cover) else null).build()).build()
 }
 private data class PlaybackSnapshot(val queue: List<YouTubeTrack>, val queueIndex: Int, val positionMs: Long, val playWhenReady: Boolean)
 
-private fun loadPlaybackSnapshot(prefs: android.content.SharedPreferences): PlaybackSnapshot? = runCatching {
+private fun loadPlaybackSnapshot(prefs: SharedPreferences): PlaybackSnapshot? = runCatching {
     val raw = prefs.getString("queue", null) ?: return null
     val array = JSONArray(raw)
     val tracks = buildList {
@@ -274,7 +275,7 @@ private fun loadPlaybackSnapshot(prefs: android.content.SharedPreferences): Play
         prefs.getLong("position_ms", 0L).coerceAtLeast(0L), prefs.getBoolean("play_when_ready", false))
 }.getOrNull()
 
-private fun savePlaybackSnapshot(prefs: android.content.SharedPreferences, queue: List<YouTubeTrack>,
+private fun savePlaybackSnapshot(prefs: SharedPreferences, queue: List<YouTubeTrack>,
     queueIndex: Int, positionMs: Long, playWhenReady: Boolean) {
     if (queue.isEmpty() || queueIndex !in queue.indices) return
     val array = JSONArray()
@@ -283,8 +284,10 @@ private fun savePlaybackSnapshot(prefs: android.content.SharedPreferences, queue
         put("durationSeconds", track.durationSeconds); put("thumbnailUrl", track.thumbnailUrl)
         put("pageUrl", track.pageUrl)
     }) }
-    prefs.edit().putString("queue", array.toString()).putInt("queue_index", queueIndex)
-        .putLong("position_ms", positionMs.coerceAtLeast(0L)).putBoolean("play_when_ready", playWhenReady).apply()
+    prefs.edit {
+        putString("queue", array.toString()).putInt("queue_index", queueIndex)
+        putLong("position_ms", positionMs.coerceAtLeast(0L)).putBoolean("play_when_ready", playWhenReady)
+    }
 }
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -322,7 +325,7 @@ class MainActivity : ComponentActivity() {
                             else Box(Modifier.fillMaxSize().background(palette.background))
                             MusicHubApp(appearance, onArtworkColor = { artworkColor = it }) { next ->
                                 appearance = next
-                                prefs.edit().putString("appearance", next.name).apply()
+                                prefs.edit { putString("appearance", next.name) }
                             }
                         }
                     }
@@ -336,8 +339,8 @@ class MainActivity : ComponentActivity() {
 // in the large Scaffold content lambdas. DEX invoke-range has a limited
 // argument count; independent state captures can produce invalid bytecode.
 private class MusicHubUiState(context: android.content.Context) {
-    val libraryDisplayPrefs = context.getSharedPreferences("music_hub_settings", 0)
-    val playbackPrefs = context.getSharedPreferences("music_hub_playback", 0)
+    val libraryDisplayPrefs: SharedPreferences = context.getSharedPreferences("music_hub_settings", 0)
+    val playbackPrefs: SharedPreferences = context.getSharedPreferences("music_hub_playback", 0)
     val repository = YouTubeMusicRepository()
     val accountRepository = YouTubeMusicAccountRepository()
     val downloadingTracks = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
@@ -348,7 +351,7 @@ private class MusicHubUiState(context: android.content.Context) {
     val fallbackItemsByTrack = mutableMapOf<String, List<MediaItem>>()
 
     var glassListView by mutableStateOf(libraryDisplayPrefs.getBoolean("library_list_view", false))
-    var crossfadeSeconds by mutableStateOf(libraryDisplayPrefs.getInt("crossfade_seconds", 0).coerceIn(0, 12))
+    var crossfadeSeconds by mutableIntStateOf(libraryDisplayPrefs.getInt("crossfade_seconds", 0).coerceIn(0, 12))
     var query by mutableStateOf("")
     var results by mutableStateOf(emptyList<YouTubeTrack>())
     var popularTracks by mutableStateOf(emptyList<YouTubeTrack>())
@@ -362,7 +365,7 @@ private class MusicHubUiState(context: android.content.Context) {
     var showAllMusicCategories by mutableStateOf(false)
     var suggestions by mutableStateOf(emptyList<String>())
     var suppressedSuggestionQuery by mutableStateOf<String?>(null)
-    var selectedTab by mutableStateOf(0)
+    var selectedTab by mutableIntStateOf(0)
     var youtubeExpanded by mutableStateOf(libraryDisplayPrefs.getBoolean("library_youtube_expanded", true))
     var spotifyExpanded by mutableStateOf(libraryDisplayPrefs.getBoolean("library_spotify_expanded", true))
     var yandexExpanded by mutableStateOf(libraryDisplayPrefs.getBoolean("library_yandex_expanded", true))
@@ -375,7 +378,7 @@ private class MusicHubUiState(context: android.content.Context) {
     var yandexShowLogin by mutableStateOf(false)
     var yandexCode by mutableStateOf<YandexDeviceCode?>(null)
     var yandexLoginError by mutableStateOf<String?>(null)
-    var yandexLoginAttempt by mutableStateOf(0)
+    var yandexLoginAttempt by mutableIntStateOf(0)
     var yandexRefreshJob by mutableStateOf<kotlinx.coroutines.Job?>(null)
     var yandexPlaybackJob by mutableStateOf<kotlinx.coroutines.Job?>(null)
     var localExpanded by mutableStateOf(libraryDisplayPrefs.getBoolean("library_local_expanded", true))
@@ -384,12 +387,12 @@ private class MusicHubUiState(context: android.content.Context) {
     var localAudioTracks by mutableStateOf(emptyList<YouTubeTrack>())
     var localAudioLoading by mutableStateOf(false)
     var localAudioError by mutableStateOf<String?>(null)
-    var localRefresh by mutableStateOf(0)
+    var localRefresh by mutableIntStateOf(0)
     var offlineTracks by mutableStateOf(readOfflineTracks(context))
     var offlinePlaybackError by mutableStateOf<String?>(null)
     var favoritesDownloadRunning by mutableStateOf(false)
-    var favoritesDownloadTotal by mutableStateOf(0)
-    var favoritesDownloadProcessed by mutableStateOf(0)
+    var favoritesDownloadTotal by mutableIntStateOf(0)
+    var favoritesDownloadProcessed by mutableIntStateOf(0)
     var favoritesDownloadCurrentId by mutableStateOf<String?>(null)
     var favoriteTracks by mutableStateOf(emptyList<YouTubeTrack>())
     var accountCookie by mutableStateOf("")
@@ -399,7 +402,7 @@ private class MusicHubUiState(context: android.content.Context) {
     var accountPlaylists by mutableStateOf(emptyList<YouTubeMusicLibraryItem>())
     var accountAlbums by mutableStateOf(emptyList<YouTubeMusicLibraryItem>())
     var selectedSpotifyPlaylist by mutableStateOf<SpotifyPlaylist?>(null)
-    var spotifyPlaylistTracks by mutableStateOf(emptyList<com.music.spotify.models.SpotifyTrack>())
+    var spotifyPlaylistTracks by mutableStateOf(emptyList<SpotifyTrack>())
     var spotifyPlaylistLoading by mutableStateOf(false)
     var selectedLibraryPlaylist by mutableStateOf<YouTubeMusicLibraryItem?>(null)
     var libraryPlaylistTracks by mutableStateOf(emptyList<YouTubeTrack>())
@@ -418,7 +421,7 @@ private class MusicHubUiState(context: android.content.Context) {
     var activeSpotifyCollectionKey by mutableStateOf<String?>(null)
     var spotifyAlbumTracks by mutableStateOf(emptyList<SpotifyTrack>())
     var spotifyAlbumLoading by mutableStateOf(false)
-    var spotifyLikedSongsCount by mutableStateOf(0)
+    var spotifyLikedSongsCount by mutableIntStateOf(0)
     var spotifyLoading by mutableStateOf(false)
     var spotifyIndexingProgress by mutableStateOf<String?>(null)
     var spotifyError by mutableStateOf<String?>(null)
@@ -439,22 +442,21 @@ private class MusicHubUiState(context: android.content.Context) {
     var currentVideoUrl by mutableStateOf<String?>(null)
     var videoEnabled by mutableStateOf(true)
     var playbackQueue by mutableStateOf(emptyList<YouTubeTrack>())
-    var queueIndex by mutableStateOf(-1)
+    var queueIndex by mutableIntStateOf(-1)
     var restoredSnapshot by mutableStateOf(loadPlaybackSnapshot(playbackPrefs))
     var restorationHandled by mutableStateOf(false)
     var showFullPlayer by mutableStateOf(false)
-    var currentPosition by mutableStateOf(0L)
-    var duration by mutableStateOf(0L)
-    var bufferedPosition by mutableStateOf(0L)
-    var cacheProgress by mutableStateOf(0f)
+    var currentPosition by mutableLongStateOf(0L)
+    var duration by mutableLongStateOf(0L)
+    var bufferedPosition by mutableLongStateOf(0L)
+    var cacheProgress by mutableFloatStateOf(0f)
     var cacheProgressTrackId by mutableStateOf("")
-    var seekPosition by mutableStateOf(0f)
+    var seekPosition by mutableFloatStateOf(0f)
     var isSeeking by mutableStateOf(false)
     var fallbackMediaItems by mutableStateOf(emptyList<MediaItem>())
     var fallbackTrackId by mutableStateOf("")
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @androidx.compose.runtime.Composable
 private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Unit, onAppearanceChange: (HubAppearance) -> Unit) {
     val context = LocalContext.current
@@ -462,7 +464,8 @@ private fun MusicHubApp(appearance: HubAppearance, onArtworkColor: (Color) -> Un
     state.MusicHubAppContent(appearance, onArtworkColor, onAppearanceChange)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@OptIn(ExperimentalMaterial3Api::class, coil.annotation.ExperimentalCoilApi::class)
 @androidx.compose.runtime.Composable
 private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtworkColor: (Color) -> Unit, onAppearanceChange: (HubAppearance) -> Unit) {
     val context = LocalContext.current
@@ -534,7 +537,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         if (!localAudioGranted) {
             localAudioTracks = emptyList()
             if (!libraryDisplayPrefs.getBoolean("local_audio_permission_requested", false)) {
-                libraryDisplayPrefs.edit().putBoolean("local_audio_permission_requested", true).apply()
+                libraryDisplayPrefs.edit { putBoolean("local_audio_permission_requested", true) }
                 localPermissionLauncher.launch(localAudioPermission())
             }
             return@LaunchedEffect
@@ -572,7 +575,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
             var best = -1f
             var hue = 180f
             for (y in 0 until bitmap.height step 3) for (x in 0 until bitmap.width step 3) {
-                android.graphics.Color.colorToHSV(bitmap.getPixel(x, y), hsv)
+                android.graphics.Color.colorToHSV(bitmap[x, y], hsv)
                 val score = hsv[1] * hsv[2]
                 if (score > best) { best = score; hue = hsv[0] }
             }
@@ -614,7 +617,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         }
     }
 
-    // Audio remains on the session player. This muted player renders the muxed clip
+    // Audio remains on the session player. This muted player renders the combined audio and video clip
     // only while the expanded player is open, keeping the mini-player artwork-only.
     val clipPlayer = remember(currentVideoUrl, showFullPlayer, videoEnabled, videoUnavailable) {
         if (showFullPlayer && videoEnabled && !videoUnavailable && !currentVideoUrl.isNullOrBlank()) {
@@ -644,7 +647,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
             if (kotlin.math.abs(clip.currentPosition - target) > 900L && clip.playbackState != Player.STATE_BUFFERING) clip.seekTo(target)
             if (audio.isPlaying && !clip.isPlaying) clip.play()
             else if (!audio.isPlaying && clip.isPlaying) clip.pause()
-            delay(650)
+            delay(650.milliseconds)
         }
     }
 
@@ -729,8 +732,9 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 val name = accountRepository.validateSession(accountCookie, accountVisitorData, accountDataSyncId)
                 val data = accountRepository.loadAccountData(accountCookie, accountVisitorData, accountDataSyncId)
                 name to data
-            }.onSuccess { (name, data) ->
-                accountDisplayName = name
+            }.onSuccess { result ->
+                val data = result.second
+                accountDisplayName = result.first
                 accountPlaylists = data.playlists
                 accountAlbums = data.albums
                 favoriteTracks = data.likedTracks
@@ -748,7 +752,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
             suggestions = emptyList()
             return@LaunchedEffect
         }
-        delay(350)
+        delay(350.milliseconds)
         if (query.trim() != searchQuery) return@LaunchedEffect
         if (suppressedSuggestionQuery == searchQuery) suggestions = emptyList() else {
             runCatching { repository.getSuggestions(searchQuery) }.onSuccess {
@@ -791,7 +795,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         }
     }
 
-    fun preloadMetadata(track: YouTubeTrack, url: String?, metadata: MediaMetadata): MediaMetadata = metadata.buildUpon().setExtras(android.os.Bundle().apply {
+    fun preloadMetadata(track: YouTubeTrack, url: String?, metadata: MediaMetadata): MediaMetadata = metadata.buildUpon().setExtras(Bundle().apply {
         putLong("hub_preload_duration", track.durationSeconds)
         putString("hub_preload_url", url)
     }).build()
@@ -853,7 +857,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 val candidates = mutableListOf<MediaItem>()
                 if (activeItem != null) candidates.add(activeItem)
                 if (activeItem == null) {
-                    val stream = resolvedStreamsByTrack[track.id] ?: kotlinx.coroutines.withTimeout(45_000L) {
+                    val stream = resolvedStreamsByTrack[track.id] ?: kotlinx.coroutines.withTimeout(45.seconds) {
                         repository.resolveAudioStream(track.pageUrl)
                     }.also { resolvedStreamsByTrack[track.id] = it }
                     candidates.add(buildPrimaryMediaItem(track, stream, metadata))
@@ -868,7 +872,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 var lastError: Exception? = null
                 for (item in candidates.distinctBy { it.localConfiguration?.uri }) {
                     try {
-                        savedSuccessfully = kotlinx.coroutines.withTimeout(180_000L) {
+                        savedSuccessfully = kotlinx.coroutines.withTimeout(180.seconds) {
                             kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
                                 MusicPlaybackService.downloadAudio(item)
                             }
@@ -881,7 +885,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     }
                 }
                 if (!savedSuccessfully) throw lastError ?: IllegalStateException("Нет доступного источника аудио")
-                val cover = offlineFile(context, track.id, "cover")
+                val cover = offlineCoverFile(context, track.id)
                 val saved = YouTubeTrack(track.id, track.title, track.artist, track.durationSeconds,
                     if (cover.isFile) android.net.Uri.fromFile(cover).toString() else track.thumbnailUrl, track.pageUrl)
                 offlineTracks = listOf(saved) + offlineTracks.filterNot { it.id == track.id }
@@ -891,32 +895,32 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 scope.launch {
                     track.thumbnailUrl?.let { coverUrl ->
                         try {
-                            kotlinx.coroutines.withTimeout(8_000L) {
+                            kotlinx.coroutines.withTimeout(8.seconds) {
                                 val request = coil.request.ImageRequest.Builder(context).data(coverUrl)
                                     .size(512).allowHardware(false).build()
                                 val result = context.imageLoader.execute(request) as? coil.request.SuccessResult
                                 val bitmap = (result?.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
                                 if (bitmap != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    offlineFile(context, track.id, "cover").outputStream().use {
+                                    offlineCoverFile(context, track.id).outputStream().use {
                                         bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it)
                                     }
                                 }
                             }
-                        } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+                        } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
                             Log.w("MusicHubOffline", "Cover download timed out")
                         } catch (error: Exception) {
                             if (error is kotlinx.coroutines.CancellationException) throw error
                             Log.w("MusicHubOffline", "Cover unavailable", error)
                         }
                     }
-                        val cover = offlineFile(context, track.id, "cover")
+                        val cover = offlineCoverFile(context, track.id)
                     if (cover.isFile && offlineTracks.any { it.id == track.id }) {
                         offlineTracks = offlineTracks.map {
                             if (it.id == track.id) YouTubeTrack(it.id, it.title, it.artist, it.durationSeconds, android.net.Uri.fromFile(cover).toString(), it.pageUrl) else it
                         }
                     }
                 }
-            } catch (error: kotlinx.coroutines.TimeoutCancellationException) {
+            } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
                 if (!quiet) Toast.makeText(context, "Время загрузки истекло. Повторите попытку.", Toast.LENGTH_LONG).show()
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
@@ -945,7 +949,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     // Reuse the individual download path, including DASH/HLS
                     // selection, metadata, progress and persistent offline storage.
                     // If the user already started this track, wait rather than duplicate it.
-                    while (downloadingTracks[track.id] == true) delay(150)
+                    while (downloadingTracks[track.id] == true) delay(150.milliseconds)
                     if (offlineTracks.none { it.id == track.id }) {
                         downloadTrack(track, quiet = true)?.join()
                     }
@@ -1233,7 +1237,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             launch {
                             try {
                                 val local = offlineMediaItem(context, match)
-                                val item = if (local != null) local else {
+                                val item = local ?: run {
                                     val stream = resolvedStreamsByTrack[match.id] ?: repository.resolveAudioStream(match.pageUrl).also { resolvedStreamsByTrack[match.id] = it }
                                     val metadata = MediaMetadata.Builder().setTitle(match.title).setArtist(match.artist)
                                         .setArtworkUri(match.thumbnailUrl?.let(android.net.Uri::parse)).build()
@@ -1280,7 +1284,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
             val activePlayer = controller
             if (activePlayer != null) {
                 currentPosition = activePlayer.currentPosition.coerceAtLeast(0L)
-                duration = activePlayer.duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET } ?: 0L
+                duration = activePlayer.duration.takeIf { it > 0L } ?: 0L
                 bufferedPosition = activePlayer.bufferedPosition.coerceAtLeast(0L)
                 isPlaying = activePlayer.isPlaying
                 val now = android.os.SystemClock.elapsedRealtime()
@@ -1293,16 +1297,16 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 }
             }
             // Update the seek bar frequently; persistence remains throttled to every 3 seconds.
-            delay(100)
+            delay(100.milliseconds)
         }
     }
 
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: android.content.Context?, intent: Intent?) {
-                if (intent?.action != "com.watrooshkadev.musichub.CACHE_PROGRESS") return
-                cacheProgressTrackId = intent.getStringExtra("track_id").orEmpty()
-                cacheProgress = intent.getFloatExtra("progress", 0f).coerceIn(0f, 1f)
+                if (intent?.action != MusicPlaybackService.ACTION_CACHE_PROGRESS) return
+                cacheProgressTrackId = intent.getStringExtra(MusicPlaybackService.EXTRA_TRACK_ID).orEmpty()
+                cacheProgress = intent.getFloatExtra(MusicPlaybackService.EXTRA_PROGRESS, 0f).coerceIn(0f, 1f)
                 if (cacheProgressTrackId.isNotBlank()) {
                     if (downloadingTracks[cacheProgressTrackId] == true) offlineProgress[cacheProgressTrackId] = cacheProgress.coerceAtMost(0.99f)
                 }
@@ -1311,7 +1315,9 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         ContextCompat.registerReceiver(
             context,
             receiver,
-            IntentFilter("com.watrooshkadev.musichub.CACHE_PROGRESS"),
+            IntentFilter(MusicPlaybackService.ACTION_CACHE_PROGRESS),
+            null,
+            null,
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         onDispose { context.unregisterReceiver(receiver) }
@@ -1431,7 +1437,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
             currentArtwork = currentItem.mediaMetadata.artworkUri?.toString()
             isPlaying = activeController.isPlaying
             currentPosition = activeController.currentPosition.coerceAtLeast(0L)
-            duration = activeController.duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET } ?: 0L
+            duration = activeController.duration.takeIf { it > 0L } ?: 0L
             bufferedPosition = activeController.bufferedPosition.coerceAtLeast(0L)
             val activeId = currentItem.mediaId
             val savedIndex = snapshot?.queue?.indexOfFirst { it.id == activeId } ?: -1
@@ -1539,11 +1545,6 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex, controller?.currentPosition ?: currentPosition, controller?.playWhenReady ?: isPlaying)
     }
 
-    fun clearUpcomingQueue() {
-        playbackQueue = playbackQueue.take((queueIndex + 1).coerceAtLeast(0))
-        refreshUpcomingQueue()
-    }
-
     fun playQueueOffset(offset: Int) {
         val nextIndex = queueIndex + offset
         val nextTrack = playbackQueue.getOrNull(nextIndex) ?: return
@@ -1569,7 +1570,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         controller?.clearMediaItems()
         if (!activeTrackId.isNullOrBlank()) {
             context.startService(
-                Intent(context, com.watrooshkadev.musichub.core.player.MusicPlaybackService::class.java)
+                Intent(context, MusicPlaybackService::class.java)
                     .setAction("com.watrooshkadev.musichub.CLEAR_TRACK_CACHE")
                     .putExtra("track_id", activeTrackId)
             )
@@ -1577,7 +1578,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
             fallbackItemsByTrack.remove(activeTrackId)
         }
 
-        playbackPrefs.edit().clear().apply()
+        playbackPrefs.edit { clear() }
         restoredSnapshot = null
         restorationHandled = true
         playbackQueue = emptyList()
@@ -1630,7 +1631,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
             dismissButton = {
                 TextButton(onClick = {
                     val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Music HUB", details))
+                    clipboard.primaryClip = android.content.ClipData.newPlainText("Music HUB", details)
                 }) { Text("Копировать") }
             }
         )
@@ -1918,8 +1919,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                         singleLine = true,
                         shape = RoundedCornerShape(18.dp),
                         colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = ink.copy(alpha = 0.1803921568627451f),
-                            unfocusedContainerColor = ink.copy(alpha = 0.12156862745098039f),
+                            focusedContainerColor = ink.copy(alpha = 46f / 255f),
+                            unfocusedContainerColor = ink.copy(alpha = 31f / 255f),
                             focusedBorderColor = accent,
                             unfocusedBorderColor = ink.copy(alpha = 0.2f),
                             focusedLabelColor = accent,
@@ -1956,7 +1957,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             Modifier.fillMaxWidth().padding(top = 6.dp),
                             shape = RoundedCornerShape(16.dp),
                             backgroundColor = if (classic) panel else Color(0xF21C202C),
-                            borderColor = ink.copy(alpha = 0.26666666666666666f)
+                            borderColor = ink.copy(alpha = 68f / 255f)
                         ) {
                             Column(Modifier.padding(vertical = 4.dp)) {
                                 suggestions.forEach { suggestion ->
@@ -1980,7 +1981,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             .background(
                                 if (query.trim().length >= 2 && !isSearching)
                                     Brush.horizontalGradient(listOf(Color(0xFFFF2D55), Color(0xFFFF5277)))
-                                else Brush.horizontalGradient(listOf(ink.copy(alpha = 0.2f), ink.copy(alpha = 0.13333333333333333f)))
+                                else Brush.horizontalGradient(listOf(ink.copy(alpha = 0.2f), ink.copy(alpha = 34f / 255f)))
                             )
                             .pressClickable(enabled = query.trim().length >= 2 && !isSearching) { performSearch() },
                         contentAlignment = Alignment.Center
@@ -2031,7 +2032,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                                 GlassCard(
                                                     modifier = Modifier.weight(1f),
                                                     shape = RoundedCornerShape(18.dp),
-                                                    backgroundColor = ink.copy(alpha = 0.1411764705882353f),
+                                                    backgroundColor = ink.copy(alpha = 36f / 255f),
                                                     borderColor = ink.copy(alpha = 0.2f),
                                                     onClick = {
                                                         showAllMusicCategories = false
@@ -2100,7 +2101,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                         val active = selectedMusicCategory?.params == category.params
                                         Box(
                                             Modifier.clip(RoundedCornerShape(18.dp))
-                                                .background(if (active) accent else ink.copy(alpha = 0.1803921568627451f))
+                                                .background(if (active) accent else ink.copy(alpha = 46f / 255f))
                                                 .border(1.dp, if (active) accent else ink.copy(alpha = 0.2f), RoundedCornerShape(18.dp))
                                                 .clickable {
                                                     selectedMusicCategory = category
@@ -2145,7 +2146,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                         categoryPlaylists.forEach { playlist ->
                                             Column(
                                                 Modifier.width(138.dp).clip(RoundedCornerShape(16.dp))
-                                                    .background(ink.copy(alpha = 0.13333333333333333f))
+                                                    .background(ink.copy(alpha = 34f / 255f))
                                                     .clickable {
                                                         categoryLoading = true
                                                         scope.launch {
@@ -2303,7 +2304,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                                         }
                                         IconButton(onClick = { addTrackToQueue(track) }, enabled = !alreadyQueued, modifier = Modifier.size(48.dp)) {
-                                            Icon(if (alreadyQueued) Icons.Rounded.Check else Icons.Rounded.QueueMusic,
+                                            Icon(if (alreadyQueued) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.QueueMusic,
                                                 contentDescription = if (alreadyQueued) "В очереди" else "Добавить в очередь",
                                                 tint = if (alreadyQueued) accent else ink, modifier = Modifier.size(20.dp))
                                         }
@@ -2321,8 +2322,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 GlassCard(
                                     modifier = Modifier.fillMaxWidth().fadeInOnAppear(index),
                                     shape = RoundedCornerShape(16.dp),
-                                    backgroundColor = ink.copy(alpha = 0.12156862745098039f),
-                                    borderColor = ink.copy(alpha = 0.14901960784313725f),
+                                    backgroundColor = ink.copy(alpha = 31f / 255f),
+                                    borderColor = ink.copy(alpha = 38f / 255f),
                                     onClick = {
                                         if (resolvingTrackId == null) {
                                             suggestions = emptyList()
@@ -2389,8 +2390,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                     GlassCard(
                                         modifier = Modifier.weight(1f).fadeInOnAppear(index),
                                         shape = RoundedCornerShape(20.dp),
-                                        backgroundColor = ink.copy(alpha = 0.12156862745098039f),
-                                        borderColor = ink.copy(alpha = 0.14901960784313725f),
+                                        backgroundColor = ink.copy(alpha = 31f / 255f),
+                                        borderColor = ink.copy(alpha = 38f / 255f),
                                         onClick = {
                                             if (resolvingTrackId == null) {
                                                 suggestions = emptyList()
@@ -2471,7 +2472,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                         try {
                                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                                 MusicPlaybackService.deleteOfflineAudio(track.id)
-                                                offlineFile(context, track.id, "cover").delete()
+                                                offlineCoverFile(context, track.id).delete()
                                             }
                                             offlineTracks = offlineTracks.filterNot { it.id == track.id }
                                             writeOfflineTracks(context, offlineTracks)
@@ -2492,12 +2493,12 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     crossfadeSeconds = crossfadeSeconds,
                     onCrossfadeChange = { seconds ->
                         crossfadeSeconds = seconds
-                        libraryDisplayPrefs.edit().putInt("crossfade_seconds", seconds).apply()
+                        libraryDisplayPrefs.edit { putInt("crossfade_seconds", seconds) }
                     },
                     libraryListView = libraryListView,
                     onLibraryListViewChange = { enabled ->
                         glassListView = enabled
-                        libraryDisplayPrefs.edit().putBoolean("library_list_view", enabled).apply()
+                        libraryDisplayPrefs.edit { putBoolean("library_list_view", enabled) }
                     },
                     yandexConnected = yandexConnected,
                     yandexLibrary = yandexLibrary,
@@ -2582,7 +2583,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                         }
                     },
                     onLogoutYouTubeMusic = {
-                        context.getSharedPreferences("youtube_music_account", 0).edit().clear().apply()
+                        context.getSharedPreferences("youtube_music_account", 0).edit { clear() }
                         accountCookie = ""
                         accountVisitorData = ""
                         accountDataSyncId = ""
@@ -2669,7 +2670,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             if (favoritesDownloadRunning) {
                                 val currentProgress = favoritesDownloadCurrentId?.let { offlineProgress[it] } ?: 0f
                                 val progress = ((favoritesDownloadProcessed + currentProgress) / favoritesDownloadTotal.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                Text("Загрузка: ${favoritesDownloadProcessed} из ${favoritesDownloadTotal} · ${(progress * 100).toInt()}%",
+                                Text("Загрузка: $favoritesDownloadProcessed из $favoritesDownloadTotal · ${(progress * 100).toInt()}%",
                                     color = accent, style = MaterialTheme.typography.labelSmall)
                             } else if (downloadedCount > 0) {
                                 Text("Загружено: $downloadedCount из ${downloadableFavorites.size}", color = accent,
@@ -2689,7 +2690,11 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                         contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
                                 }
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (favoritesDownloadRunning) "Загрузка…" else if (allSaved) "Скачано" else "Скачать всё",
+                                Text(when {
+                                    favoritesDownloadRunning -> "Загрузка…"
+                                    allSaved -> "Скачано"
+                                    else -> "Скачать всё"
+                                },
                                     color = accent, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
                         }
@@ -2768,9 +2773,11 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 if (displayedTracks.isEmpty() && selectedTab != 1) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
-                            if (selectedTab == 1 && accountCookie.isBlank()) "Войдите в YouTube Music, чтобы загрузить свои плейлисты."
-                            else if (selectedTab == 1) "В подключённых аккаунтах пока нет плейлистов, альбомов или сохранённых треков."
-                            else "Здесь появятся треки, добавленные в избранное.",
+                            when {
+                                selectedTab == 1 && accountCookie.isBlank() -> "Войдите в YouTube Music, чтобы загрузить свои плейлисты."
+                                selectedTab == 1 -> "В подключённых аккаунтах пока нет плейлистов, альбомов или сохранённых треков."
+                                else -> "Здесь появятся треки, добавленные в избранное."
+                            },
                             color = ink.copy(alpha = 0.70f)
                         )
                     }
@@ -2842,7 +2849,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                             style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     IconButton(onClick = { addTrackToQueue(track) }, enabled = !queued) {
-                                        Icon(if (queued) Icons.Rounded.Check else Icons.Rounded.QueueMusic,
+                                        Icon(if (queued) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.QueueMusic,
                                             contentDescription = if (queued) "Уже в очереди" else "Добавить в очередь", tint = if (queued) accent else ink)
                                     }
                                 }
@@ -2860,7 +2867,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 GlassCard(
                                     modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(index),
                                     shape = RoundedCornerShape(18.dp),
-                                    backgroundColor = if (isCurrentTrack) Color(0x3DFF2D55) else ink.copy(alpha = 0.1411764705882353f),
+                                    backgroundColor = if (isCurrentTrack) Color(0x3DFF2D55) else ink.copy(alpha = 36f / 255f),
                                     borderColor = if (isCurrentTrack) accent else ink.copy(alpha = 0.2f),
                                     onClick = {
                                         if (resolvingTrackId == null && !isCurrentTrack) {
@@ -2925,7 +2932,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                             enabled = !alreadyQueued
                                         ) {
                                             Icon(
-                                                if (alreadyQueued) Icons.Rounded.Check else Icons.Rounded.QueueMusic,
+                                                if (alreadyQueued) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.QueueMusic,
                                                 contentDescription = if (alreadyQueued) "Уже в очереди" else "Добавить в очередь",
                                                 tint = if (alreadyQueued) accent else ink
                                             )
@@ -2946,7 +2953,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             item(key = "youtube_library_header", span = { GridItemSpan(maxLineSpan) }) {
                                 LibrarySectionHeader("YouTube Music", youtubeExpanded) {
                                     youtubeExpanded = !youtubeExpanded
-                                    libraryDisplayPrefs.edit().putBoolean("library_youtube_expanded", youtubeExpanded).apply()
+                                    libraryDisplayPrefs.edit { putBoolean("library_youtube_expanded", youtubeExpanded) }
                                 }
                             }
                             if (youtubeExpanded) {
@@ -2961,8 +2968,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 GlassCard(
                                     modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
                                     shape = RoundedCornerShape(20.dp),
-                                    backgroundColor = if (selectedLibraryPlaylist?.id == item.id) Color(0x3DFF2D55) else ink.copy(alpha = 0.12156862745098039f),
-                                    borderColor = if (selectedLibraryPlaylist?.id == item.id) accent else ink.copy(alpha = 0.14901960784313725f),
+                                    backgroundColor = if (selectedLibraryPlaylist?.id == item.id) Color(0x3DFF2D55) else ink.copy(alpha = 31f / 255f),
+                                    borderColor = if (selectedLibraryPlaylist?.id == item.id) accent else ink.copy(alpha = 38f / 255f),
                                     onClick = {
                                         if (!libraryPlaylistLoading) {
                                             selectedLibraryPlaylist = item
@@ -2988,8 +2995,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             }
                             items(accountAlbums, key = { "account_album_${it.id}" }) { item ->
                                 GlassCard(modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
-                                    shape = RoundedCornerShape(20.dp), backgroundColor = ink.copy(alpha = 0.12156862745098039f),
-                                    borderColor = ink.copy(alpha = 0.14901960784313725f),
+                                    shape = RoundedCornerShape(20.dp), backgroundColor = ink.copy(alpha = 31f / 255f),
+                                    borderColor = ink.copy(alpha = 38f / 255f),
                                     onClick = {
                                         if (!libraryPlaylistLoading && accountCookie.isNotBlank()) {
                                             selectedLibraryPlaylist = item
@@ -3016,7 +3023,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             item(key = "spotify_library_header", span = { GridItemSpan(maxLineSpan) }) {
                                 LibrarySectionHeader("Spotify", spotifyExpanded) {
                                     spotifyExpanded = !spotifyExpanded
-                                    libraryDisplayPrefs.edit().putBoolean("library_spotify_expanded", spotifyExpanded).apply()
+                                    libraryDisplayPrefs.edit { putBoolean("library_spotify_expanded", spotifyExpanded) }
                                 }
                             }
                             if (spotifyExpanded) {
@@ -3031,8 +3038,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                     GlassCard(
                                         modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
                                         shape = RoundedCornerShape(20.dp),
-                                        backgroundColor = ink.copy(alpha = 0.12156862745098039f),
-                                        borderColor = ink.copy(alpha = 0.14901960784313725f),
+                                        backgroundColor = ink.copy(alpha = 31f / 255f),
+                                        borderColor = ink.copy(alpha = 38f / 255f),
                                         onClick = {
                                             selectedSpotifyPlaylist = null
                                             selectedSpotifyAlbum = null
@@ -3046,8 +3053,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             }
                             items(spotifyPlaylists.distinctBy { it.id }, key = { "spotify_playlist_${it.id}" }) { playlist ->
                                 GlassCard(modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
-                                    shape = RoundedCornerShape(20.dp), backgroundColor = ink.copy(alpha = 0.12156862745098039f),
-                                    borderColor = ink.copy(alpha = 0.14901960784313725f),
+                                    shape = RoundedCornerShape(20.dp), backgroundColor = ink.copy(alpha = 31f / 255f),
+                                    borderColor = ink.copy(alpha = 38f / 255f),
                                     onClick = {
                                         if (!spotifyPlaylistLoading) {
                                             selectedSpotifyPlaylist = playlist
@@ -3071,8 +3078,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 GlassCard(
                                     modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
                                     shape = RoundedCornerShape(20.dp),
-                                    backgroundColor = if (selectedSpotifyAlbum?.id == album.id) Color(0x3DFF2D55) else ink.copy(alpha = 0.12156862745098039f),
-                                    borderColor = if (selectedSpotifyAlbum?.id == album.id) accent else ink.copy(alpha = 0.14901960784313725f),
+                                    backgroundColor = if (selectedSpotifyAlbum?.id == album.id) Color(0x3DFF2D55) else ink.copy(alpha = 31f / 255f),
+                                    borderColor = if (selectedSpotifyAlbum?.id == album.id) accent else ink.copy(alpha = 38f / 255f),
                                     onClick = {
                                         if (!spotifyAlbumLoading) {
                                             selectedSpotifyAlbum = album
@@ -3098,7 +3105,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 item(key = "yandex_library_header", span = { GridItemSpan(maxLineSpan) }) {
                                     LibrarySectionHeader("Яндекс Музыка", yandexExpanded) {
                                         yandexExpanded = !yandexExpanded
-                                        libraryDisplayPrefs.edit().putBoolean("library_yandex_expanded", yandexExpanded).apply()
+                                        libraryDisplayPrefs.edit { putBoolean("library_yandex_expanded", yandexExpanded) }
                                     }
                                 }
                                 if (yandexExpanded) {
@@ -3124,7 +3131,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             item(key = "local_library_header", span = { GridItemSpan(maxLineSpan) }) {
                                 LibrarySectionHeader("Локальные файлы", localExpanded) {
                                     localExpanded = !localExpanded
-                                    libraryDisplayPrefs.edit().putBoolean("library_local_expanded", localExpanded).apply()
+                                    libraryDisplayPrefs.edit { putBoolean("library_local_expanded", localExpanded) }
                                 }
                             }
                             if (localExpanded) {
@@ -3138,7 +3145,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                                 }
                                                 TextButton(onClick = {
                                                     context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                                        android.net.Uri.parse("package:" + context.packageName)))
+                                                        "package:${context.packageName}".toUri()))
                                                 }) { Text("Настройки доступа", color = ink) }
                                             }
                                         }
@@ -3211,7 +3218,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             items(libraryPlaylistTracks, key = { "youtube_library_track_${it.id}" },
                                 span = { GridItemSpan(maxLineSpan) }) { track ->
                                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                    .background(ink.copy(alpha = 0.13333333333333333f))
+                                    .background(ink.copy(alpha = 34f / 255f))
                                     .clickable { startTrack(track, libraryPlaylistTracks, libraryPlaylistTracks.indexOf(track)) }
                                     .padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
@@ -3246,7 +3253,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                     span = { GridItemSpan(maxLineSpan) }) { track ->
                                     val trackPlaying = isPlaying && currentTitle.equals(track.name, ignoreCase = true)
                                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                        .background(if (trackPlaying) Color(0x35FF2D55) else ink.copy(alpha = 0.13333333333333333f))
+                                        .background(if (trackPlaying) Color(0x35FF2D55) else ink.copy(alpha = 34f / 255f))
                                         .clickable { playSpotifyTrack(track) }
                                         .padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
@@ -3285,7 +3292,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 items(spotifyPlaylistTracks, key = { "spotify_playlist_track_${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { track ->
                                     val trackPlaying = isPlaying && currentTitle.equals(track.name, ignoreCase = true)
                                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                        .background(if (trackPlaying) Color(0x35FF2D55) else ink.copy(alpha = 0.13333333333333333f))
+                                        .background(if (trackPlaying) Color(0x35FF2D55) else ink.copy(alpha = 34f / 255f))
                                         .clickable { playSpotifyPlaylistTrack(track) }.padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
                                         AsyncImage(
@@ -3332,7 +3339,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                     val trackPlaying = isPlaying && currentTitle.equals(track.name, ignoreCase = true)
                                     Row(
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                            .background(if (trackPlaying) Color(0x35FF2D55) else ink.copy(alpha = 0.13333333333333333f))
+                                            .background(if (trackPlaying) Color(0x35FF2D55) else ink.copy(alpha = 34f / 255f))
                                             .clickable { playSpotifyAlbumTrack(track) }
                                             .padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
@@ -3357,114 +3364,13 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                     }
                                 }
                             }
-                            if (false) {
-                                item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Text("СОХРАНЁННЫЕ ТРЕКИ SPOTIFY",
-                                        color = ink, fontWeight = FontWeight.Bold,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        modifier = Modifier.padding(top = 14.dp, bottom = 2.dp))
-                                }
-                                items(spotifySavedTracks, key = { "spotify_saved_track_${it.id}" },
-                                    span = { GridItemSpan(maxLineSpan) }) { track ->
-                                    Row(
-                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                            .background(ink.copy(alpha = 0.13333333333333333f))
-                                            .clickable { playSpotifyTrack(track) }
-                                            .padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        AsyncImage(
-                                            model = track.album?.images?.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
-                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                        )
-                                        Column(Modifier.weight(1f).padding(start = 11.dp)) {
-                                            Text(track.name, color = ink,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(track.artists.joinToString(", ") { it.name },
-                                                color = ink.copy(alpha = 0.68f),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Найти на YouTube Music",
-                                            tint = accent)
-                                    }
-                                }
-                            }
-                        }
-                        if (false) {
-                            if (accountPlaylists.isNotEmpty()) {
-                                items(accountPlaylists, key = { "account_playlist_${it.id}" }) { item ->
-                                    GlassCard(
-                                        modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
-                                        shape = RoundedCornerShape(20.dp),
-                                        backgroundColor = if (selectedLibraryPlaylist?.id == item.id) Color(0x3DFF2D55) else ink.copy(alpha = 0.12156862745098039f),
-                                        borderColor = if (selectedLibraryPlaylist?.id == item.id) accent else ink.copy(alpha = 0.14901960784313725f),
-                                        onClick = {
-                                            if (!libraryPlaylistLoading) {
-                                                selectedLibraryPlaylist = item
-                                                libraryPlaylistTracks = emptyList()
-                                                scope.launch {
-                                                    libraryPlaylistLoading = true
-                                                    accountError = null
-                                                    runCatching {
-                                                        accountRepository.loadPlaylistTracks(item.id, accountCookie, accountVisitorData, accountDataSyncId)
-                                                    }.onSuccess { tracks ->
-                                                        libraryPlaylistTracks = tracks
-                                                        if (tracks.isEmpty()) accountError = "В плейлисте «${item.title}» не удалось найти композиции."
-                                                    }.onFailure { error ->
-                                                        accountError = error.message ?: "Не удалось загрузить плейлист."
-                                                    }
-                                                    libraryPlaylistLoading = false
-                                                }
-                                            }
-                                        }
-                                    ) {
-                                        Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                                            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
-                                                AsyncImage(
-                                                    model = item.thumbnailUrl, contentDescription = null,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                                )
-                                            }
-                                            Text(item.title, maxLines = 1, color = ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp), overflow = TextOverflow.Ellipsis)
-                                            Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.72f), modifier = Modifier.padding(top = 2.dp), overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                }
-                            }
-                            if (accountAlbums.isNotEmpty()) {
-                                items(accountAlbums, key = { "account_album_${it.id}" }) { item ->
-                                    GlassCard(
-                                        modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
-                                        shape = RoundedCornerShape(20.dp),
-                                        backgroundColor = ink.copy(alpha = 0.12156862745098039f),
-                                        borderColor = ink.copy(alpha = 0.14901960784313725f)
-                                    ) {
-                                        Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                                            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
-                                                AsyncImage(
-                                                    model = item.thumbnailUrl, contentDescription = null,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                                )
-                                            }
-                                            Text(item.title, maxLines = 1, color = ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp), overflow = TextOverflow.Ellipsis)
-                                            Text(item.subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.72f), modifier = Modifier.padding(top = 2.dp), overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                }
-                            }
                         }
                         itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
                             GlassCard(
                                 modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(index),
                                 shape = RoundedCornerShape(20.dp),
-                                backgroundColor = if (selectedTab == 2) ink.copy(alpha = 0.16470588235294117f) else ink.copy(alpha = 0.12156862745098039f),
-                                borderColor = if (selectedTab == 2) ink.copy(alpha = 0.25098039215686274f) else ink.copy(alpha = 0.14901960784313725f),
+                                backgroundColor = if (selectedTab == 2) ink.copy(alpha = 42f / 255f) else ink.copy(alpha = 31f / 255f),
+                                borderColor = if (selectedTab == 2) ink.copy(alpha = 64f / 255f) else ink.copy(alpha = 38f / 255f),
                                 onClick = {
                                     if (resolvingTrackId == null) {
                                         startTrack(track, displayedTracks, index)
@@ -3522,11 +3428,11 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 accountError = null
                 try {
                     val displayName = accountRepository.validateSession(cookie, visitorData, dataSyncId)
-                    context.getSharedPreferences("youtube_music_account", 0).edit()
-                        .putString("cookie", cookie)
-                        .putString("visitor_data", visitorData)
-                        .putString("data_sync_id", dataSyncId)
-                        .apply()
+                    context.getSharedPreferences("youtube_music_account", 0).edit {
+                        putString("cookie", cookie)
+                        putString("visitor_data", visitorData)
+                        putString("data_sync_id", dataSyncId)
+                    }
                     accountCookie = cookie
                     accountVisitorData = visitorData
                     accountDataSyncId = dataSyncId
@@ -3573,7 +3479,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                         Text(code.code, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                         TextButton(onClick = {
                             val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Яндекс", code.code))
+                            clipboard.primaryClip = android.content.ClipData.newPlainText("Яндекс", code.code)
                         }) { Text("Копировать код") }
                         Text("Ожидаем подтверждение…")
                     }
@@ -3581,7 +3487,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
             },
             confirmButton = {
                 TextButton(enabled = yandexCode != null, onClick = {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://ya.ru/device")))
+                    context.startActivity(Intent(Intent.ACTION_VIEW, "https://ya.ru/device".toUri()))
                 }) { Text("Открыть Яндекс") }
             },
             dismissButton = { TextButton(onClick = { yandexShowLogin = false }) { Text("Отмена") } }
@@ -3795,7 +3701,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 }
                             } else Spacer(Modifier.size(44.dp))
                             PlayerIconButton(onClick = { showQueueDialog = true }, size = 44.dp) {
-                                Icon(Icons.Rounded.QueueMusic, contentDescription = "Очередь воспроизведения",
+                                Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Очередь воспроизведения",
                                     tint = ink, modifier = Modifier.size(26.dp))
                             }
                         }
@@ -4021,7 +3927,7 @@ private fun SettingsContent(
         "Deezer" to "Музыка и рекомендации",
         "SoundCloud" to "Независимая музыка и миксы"
     )
-    val glassBackground = ink.copy(alpha = 0.1411764705882353f)
+    val glassBackground = ink.copy(alpha = 36f / 255f)
     val glassBorder = ink.copy(alpha = 0.2f)
 
     Column(Modifier.fillMaxSize().padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -4037,7 +3943,7 @@ private fun SettingsContent(
                         Surface(
                             modifier = Modifier.fillMaxWidth().clickable { onAppearanceChange(option) },
                             shape = RoundedCornerShape(16.dp),
-                            color = if (appearance == HubAppearance.GLASS) ink.copy(alpha = 0.1411764705882353f) else MaterialTheme.colorScheme.surface,
+                            color = if (appearance == HubAppearance.GLASS) ink.copy(alpha = 36f / 255f) else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, if (appearance == option) accent else ink.copy(alpha = 0.15f))
                         ) {
                             Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -4060,9 +3966,10 @@ private fun SettingsContent(
                         Text("Выберите, как показывать плейлисты и альбомы", color = ink.copy(alpha = 0.66f),
                             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 3.dp, bottom = 10.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(false to "Плитки", true to "Список").forEach { (mode, label) ->
+                            listOf(false, true).forEach { mode ->
+                                val label = if (mode) "Список" else "Плитки"
                                 Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                                    .background(if (libraryListView == mode) ink.copy(alpha = 0.2f) else ink.copy(alpha = 0.0784313725490196f))
+                                    .background(if (libraryListView == mode) ink.copy(alpha = 0.2f) else ink.copy(alpha = 20f / 255f))
                                     .border(1.dp, if (libraryListView == mode) accent else glassBorder, RoundedCornerShape(12.dp))
                                     .pressClickable { onLibraryListViewChange(mode) }.padding(vertical = 12.dp),
                                     contentAlignment = Alignment.Center) {
@@ -4082,7 +3989,7 @@ private fun SettingsContent(
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("Crossfade", color = ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            Text(if (crossfadeSeconds == 0) "Выкл." else "${crossfadeSeconds} сек.", color = accent)
+                            Text(if (crossfadeSeconds == 0) "Выкл." else "$crossfadeSeconds сек.", color = accent)
                         }
                         Text("Плавное наложение конца трека на начало следующего",
                             style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.68f))
@@ -4094,7 +4001,7 @@ private fun SettingsContent(
                                         .border(1.dp, if (crossfadeSeconds == seconds) accent else glassBorder, RoundedCornerShape(12.dp))
                                         .pressClickable { onCrossfadeChange(seconds) }.padding(vertical = 10.dp),
                                         contentAlignment = Alignment.Center) {
-                                        Text(if (seconds == 0) "Выкл." else "${seconds} с", color = ink,
+                                        Text(if (seconds == 0) "Выкл." else "$seconds с", color = ink,
                                             style = MaterialTheme.typography.labelMedium, maxLines = 1)
                                     }
                                 }
@@ -4145,7 +4052,7 @@ private fun SettingsContent(
                             Box(
                                 Modifier.fillMaxWidth().padding(top = 10.dp).height(42.dp)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(ink.copy(alpha = 0.14901960784313725f))
+                                    .background(ink.copy(alpha = 38f / 255f))
                                     .border(1.dp, glassBorder, RoundedCornerShape(14.dp))
                                     .pressClickable(onClick = onConnectYouTubeMusic),
                                 contentAlignment = Alignment.Center
@@ -4326,7 +4233,7 @@ private fun SettingsContent(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("Music HUB", color = ink, fontWeight = FontWeight.SemiBold)
-                                Text("Установлена версия " + appVersion,
+                                Text("Установлена версия $appVersion",
                                     style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.66f))
                             }
                             Text(if (updateAvailable != null) "Доступно" else "Актуально",
@@ -4383,105 +4290,6 @@ private fun SettingsContent(
 }
 
 @androidx.compose.runtime.Composable
-private fun GlassIconControl(
-    image: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-    size: androidx.compose.ui.unit.Dp = 54.dp,
-    iconSize: androidx.compose.ui.unit.Dp = 28.dp
-) {
-    Box(Modifier.size(size)) {
-        // Soft refracted halo outside the glass surface.
-        Box(
-            Modifier.fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        listOf(
-                            Color(0xFFB8E8FF).copy(alpha = 0.34f),
-                            Color(0xFF8B9DFF).copy(alpha = 0.16f),
-                            Color.Transparent
-                        )
-                    ),
-                    CircleShape
-                )
-                .blur(16.dp)
-        )
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            shape = CircleShape,
-            color = Color.White.copy(alpha = 0.075f),
-            border = BorderStroke(
-                1.dp,
-                Brush.linearGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.72f),
-                        Color(0xFFB8E8FF).copy(alpha = 0.30f),
-                        Color.White.copy(alpha = 0.12f)
-                    )
-                )
-            ),
-            shadowElevation = 10.dp
-        ) {
-            Box(Modifier.fillMaxSize()) {
-                // Thin specular highlight, like light catching a curved glass edge.
-                Box(
-                    Modifier.fillMaxWidth().fillMaxHeight(0.48f)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.White.copy(alpha = 0.19f), Color.White.copy(alpha = 0.035f), Color.Transparent)
-                            ),
-                            CircleShape
-                        )
-                )
-                IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxSize()) {
-                    Icon(
-                        image,
-                        contentDescription = contentDescription,
-                        tint = if (enabled) Color.White else Color.White.copy(alpha = 0.38f),
-                        modifier = Modifier.size(iconSize)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@androidx.compose.runtime.Composable
-private fun LightFlowIndicator() {
-    val transition = rememberInfiniteTransition(label = "track-light-flow")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1050), repeatMode = RepeatMode.Restart),
-        label = "track-light-phase"
-    )
-    Canvas(Modifier.size(width = 42.dp, height = 26.dp).blur(5.dp)) {
-        val centerY = size.height / 2f
-        val streakWidth = size.width * 0.34f
-        val startX = phase * (size.width + streakWidth) - streakWidth
-        drawLine(
-            color = Color.White.copy(alpha = 0.18f),
-            start = Offset(2.dp.toPx(), centerY),
-            end = Offset(size.width - 2.dp.toPx(), centerY),
-            strokeWidth = 2.dp.toPx(),
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            brush = Brush.linearGradient(
-                colors = listOf(Color.Transparent, Color(0xFF8CCBFF), Color.White, Color(0xFFB7A2FF), Color.Transparent),
-                start = Offset(startX, centerY),
-                end = Offset(startX + streakWidth, centerY)
-            ),
-            start = Offset(startX, centerY),
-            end = Offset(startX + streakWidth, centerY),
-            strokeWidth = 5.dp.toPx(),
-            cap = StrokeCap.Round
-        )
-    }
-}
-
-@androidx.compose.runtime.Composable
 private fun PlaybackProgressBar(
     progress: Float,
     buffered: Float,
@@ -4504,7 +4312,6 @@ private fun PlaybackProgressBar(
         animationSpec = infiniteRepeatable(tween(850), repeatMode = RepeatMode.Reverse),
         label = "seek-thumb-pulse"
     )
-    val animatedLoaded = loaded
     Canvas(
         modifier = modifier.height(24.dp)
             .pointerInput(enabled) {
@@ -4535,7 +4342,7 @@ private fun PlaybackProgressBar(
         drawRoundRect(
             color = ink.copy(alpha = 0.48f),
             topLeft = Offset(0f, top),
-            size = Size(size.width * animatedLoaded, thickness),
+            size = Size(size.width * loaded, thickness),
             cornerRadius = CornerRadius(thickness / 2f)
         )
         drawRoundRect(
