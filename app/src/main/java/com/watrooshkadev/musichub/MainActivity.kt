@@ -9,10 +9,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Intent
-import android.content.IntentFilter
 import androidx.compose.material3.AlertDialog
 import android.os.Bundle
 import android.util.Log
@@ -449,8 +447,6 @@ private class MusicHubUiState(context: android.content.Context) {
     var currentPosition by mutableLongStateOf(0L)
     var duration by mutableLongStateOf(0L)
     var bufferedPosition by mutableLongStateOf(0L)
-    var cacheProgress by mutableFloatStateOf(0f)
-    var cacheProgressTrackId by mutableStateOf("")
     var seekPosition by mutableFloatStateOf(0f)
     var isSeeking by mutableStateOf(false)
     var fallbackMediaItems by mutableStateOf(emptyList<MediaItem>())
@@ -1296,31 +1292,14 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     lastSnapshotSaveAt = now
                 }
             }
+            for (id in downloadingTracks.keys) {
+                offlineProgress[id] = MusicPlaybackService.downloadProgress(id).coerceIn(0f, 0.99f)
+            }
             // Update the seek bar frequently; persistence remains throttled to every 3 seconds.
             delay(100.milliseconds)
         }
     }
 
-    DisposableEffect(context) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: android.content.Context?, intent: Intent?) {
-                if (intent?.action != MusicPlaybackService.ACTION_CACHE_PROGRESS) return
-                cacheProgressTrackId = intent.getStringExtra(MusicPlaybackService.EXTRA_TRACK_ID).orEmpty()
-                cacheProgress = intent.getFloatExtra(MusicPlaybackService.EXTRA_PROGRESS, 0f).coerceIn(0f, 1f)
-                if (cacheProgressTrackId.isNotBlank()) {
-                    if (downloadingTracks[cacheProgressTrackId] == true) offlineProgress[cacheProgressTrackId] = cacheProgress.coerceAtMost(0.99f)
-                }
-            }
-        }
-        val filter = IntentFilter(MusicPlaybackService.ACTION_CACHE_PROGRESS)
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            context.registerReceiver(receiver, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            // Older Android versions use a signature permission to restrict senders.
-            context.registerReceiver(receiver, filter, "${context.packageName}.permission.CACHE_PROGRESS", null)
-        }
-        onDispose { context.unregisterReceiver(receiver) }
-    }
 
     DisposableEffect(controller) {
         val mediaController = controller
@@ -1589,8 +1568,6 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         currentPosition = 0L
         duration = 0L
         bufferedPosition = 0L
-        cacheProgress = 0f
-        cacheProgressTrackId = ""
         fallbackMediaItems = emptyList()
         fallbackTrackId = ""
         showFullPlayer = false

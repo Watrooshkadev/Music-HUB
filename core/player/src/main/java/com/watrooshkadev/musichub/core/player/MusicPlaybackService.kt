@@ -218,7 +218,7 @@ class MusicPlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 val item = mediaItem ?: return
                 if (item.localConfiguration != null && storedItem(item.mediaId) == null) currentSources[item.mediaId] = item
-                publishCacheProgress(item.mediaId, if (storedItem(item.mediaId) != null) 1f else 0f, false)
+                preloadProgress[item.mediaId] = if (storedItem(item.mediaId) != null) 1f else 0f
             }
         }
         val exoPlayer = newPlayer()
@@ -269,17 +269,17 @@ class MusicPlaybackService : MediaSessionService() {
             } else item
             val downloader = makeDownloader(selectedItem)
             activeDownloads[id] = downloader
-            publishCacheProgress(id, 0f, true)
+            preloadProgress[id] = 0f
             try {
                 downloader.download { _, _, percent ->
-                    if (percent >= 0f) publishCacheProgress(id, (percent / 100f).coerceIn(0f, 0.99f), true)
+                    if (percent >= 0f) preloadProgress[id] = (percent / 100f).coerceIn(0f, 0.99f)
                 }
                 persistItem(selectedItem)
-                publishCacheProgress(id, 1f, false)
+                preloadProgress[id] = 1f
                 Log.i(TAG, "Offline Media3 download verified: track=$id type=$type")
                 return true
             } catch (error: Exception) {
-                publishCacheProgress(id, 0f, false)
+                preloadProgress[id] = 0f
                 throw error
             } finally { activeDownloads.remove(id, downloader) }
         } finally { lock.unlock() }
@@ -327,17 +327,6 @@ class MusicPlaybackService : MediaSessionService() {
             failure.get()?.let { throw it }
             return result.get() ?: error("Нет аудиодорожек")
         } finally { handler.post { helperRef.get()?.release() } }
-    }
-
-    private fun publishCacheProgress(trackId: String, progress: Float, active: Boolean) {
-        preloadProgress[trackId] = progress
-        sendBroadcast(
-            Intent(ACTION_CACHE_PROGRESS)
-                .setPackage(packageName)
-                .putExtra(EXTRA_TRACK_ID, trackId)
-                .putExtra(EXTRA_PROGRESS, progress.coerceIn(0f, 1f))
-                .putExtra(EXTRA_ACTIVE, active)
-        )
     }
 
     private fun createHttpDataSourceFactory(): androidx.media3.datasource.DataSource.Factory {
@@ -404,15 +393,11 @@ class MusicPlaybackService : MediaSessionService() {
                 val item = service.storedItem(id) ?: return
                 service.makeDownloader(item).remove()
                 service.savedSources.edit().remove(id).commit()
-                service.publishCacheProgress(id, 0f, false)
+                service.preloadProgress[id] = 0f
             } finally { lock.unlock() }
         }
 
-        const val ACTION_CACHE_PROGRESS = "com.watrooshkadev.musichub.CACHE_PROGRESS"
         const val ACTION_CLEAR_TRACK_CACHE = "com.watrooshkadev.musichub.CLEAR_TRACK_CACHE"
-        const val EXTRA_TRACK_ID = "track_id"
-        const val EXTRA_PROGRESS = "progress"
-        const val EXTRA_ACTIVE = "active"
         const val TAG = "MusicHubNetwork"
         const val USER_AGENT = "Music HUB/0.4.0 (Android)"
         val cronetExecutor = Executors.newFixedThreadPool(4) { runnable ->
