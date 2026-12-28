@@ -31,7 +31,6 @@ import java.util.concurrent.ConcurrentHashMap
 @OptIn(UnstableApi::class)
 class MusicPlaybackService : MediaSessionService() {
 
-    private val waveforms = java.util.WeakHashMap<ExoPlayer, PlaybackWaveform>()
     private var player: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
     private var crossfadeController: CrossfadeController? = null
@@ -217,7 +216,6 @@ class MusicPlaybackService : MediaSessionService() {
                 .setHandleAudioBecomingNoisy(true)
                 .build()
             instance.addListener(waveform)
-            waveforms[instance] = waveform
             return instance
         }
 
@@ -390,13 +388,6 @@ class MusicPlaybackService : MediaSessionService() {
 
         fun savedMediaItem(id: String): androidx.media3.common.MediaItem? = runningService?.storedItem(id)
         fun activeMediaItem(id: String): androidx.media3.common.MediaItem? = runningService?.currentSources?.get(id)
-        @androidx.annotation.MainThread
-        fun waveformLevels(id: String): IntArray? {
-            val service = runningService ?: return null
-            val active = service.player ?: return null
-            return service.waveforms[active]?.snapshot(id)
-        }
-
         fun downloadProgress(id: String): Float = runningService?.preloadProgress?.get(id) ?: 0f
         fun downloadAudio(item: androidx.media3.common.MediaItem): Boolean = runningService?.downloadItem(item) ?: false
         fun deleteOfflineAudio(id: String) {

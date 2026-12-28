@@ -17,6 +17,8 @@ android {
 }
 
 dependencies {
+    implementation(libs.kotlinx.coroutines.android)
+    testImplementation("junit:junit:4.13.2")
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.media3.database)

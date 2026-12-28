@@ -9,17 +9,12 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.concurrent.atomic.AtomicIntegerArray
 import kotlin.math.sqrt
 
 // Each player has its own timeline, including the incoming player during crossfade.
 @UnstableApi
 internal class PlaybackWaveform(context: Context) : DefaultRenderersFactory(context), Player.Listener {
-    private class Timeline(val id: String, val durationMs: Long) {
-        val levels = AtomicIntegerArray(256)
-    }
-
-    @Volatile private var timeline: Timeline? = null
+    @Volatile private var timeline: TrackWaveform? = null
 
     override fun onEvents(player: Player, events: Player.Events) {
         val id = player.currentMediaItem?.mediaId
@@ -27,13 +22,8 @@ internal class PlaybackWaveform(context: Context) : DefaultRenderersFactory(cont
         if (id == null || duration <= 0) {
             timeline = null
         } else if (timeline?.id != id || timeline?.durationMs != duration) {
-            timeline = Timeline(id, duration)
+            timeline = TrackWaveform.forTrack(id, duration)
         }
-    }
-
-    fun snapshot(id: String): IntArray? {
-        val data = timeline?.takeIf { it.id == id } ?: return null
-        return IntArray(data.levels.length()) { data.levels.get(it) }
     }
 
     override fun buildAudioSink(
@@ -58,12 +48,7 @@ internal class PlaybackWaveform(context: Context) : DefaultRenderersFactory(cont
                 // Absolute reads leave the original buffer and its cursor intact.
                 val data = timeline
                 if (data != null && encoding == C.ENCODING_PCM_16BIT && buffer.order() == ByteOrder.LITTLE_ENDIAN) {
-                    val ms = (presentationTimeUs - offsetUs) / 1000L
-                    if (ms in 0 until data.durationMs) {
-                        val index = (ms * data.levels.length() / data.durationMs).toInt()
-                        val level = pcmLevel(buffer)
-                        if (level > data.levels.get(index)) data.levels.set(index, level)
-                    }
+                    data.record((presentationTimeUs - offsetUs) / 1000L, buffer)
                 }
                 return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
             }

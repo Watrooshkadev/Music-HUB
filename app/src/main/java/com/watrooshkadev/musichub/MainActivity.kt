@@ -167,6 +167,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.imageLoader
 import com.watrooshkadev.musichub.core.player.MusicPlaybackService
+import com.watrooshkadev.musichub.core.player.TrackWaveform
+import com.watrooshkadev.musichub.core.player.analyzeLocal
 import com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicRepository
 import com.watrooshkadev.musichub.integrations.youtube.ResolvedAudioStream
 import com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack
@@ -4282,7 +4284,16 @@ private fun WaveformSeekBar(
     val ink = appearanceInk()
     val accent = appearanceAccent()
     val seek by rememberUpdatedState(onSeek)
-    val levels = remember(trackId, position, duration) { MusicPlaybackService.waveformLevels(trackId) }
+    val context = LocalContext.current
+    val waveform = remember(trackId, duration) { TrackWaveform.forTrack(trackId, duration) }
+    var analysisFinished by remember(waveform) { mutableStateOf(false) }
+    LaunchedEffect(waveform) {
+        if (trackId.startsWith("local:") && duration > 0) {
+            waveform.analyzeLocal(context.applicationContext)
+            analysisFinished = true
+        }
+    }
+    val levels = remember(waveform, position, analysisFinished) { waveform.snapshot() }
     var preview by remember(trackId, duration, enabled) { mutableFloatStateOf(-1f) }
     val played = if (preview >= 0f) preview else if (duration > 0) {
         (position.toFloat() / duration).coerceIn(0f, 1f)
@@ -4321,10 +4332,8 @@ private fun WaveformSeekBar(
         val middle = size.height / 2f
         for (i in 0 until count) {
             var peak = 0
-            if (levels != null) {
-                for (j in i * levels.size / count until (i + 1) * levels.size / count) {
-                    peak = maxOf(peak, levels[j])
-                }
+            for (j in i * levels.size / count until (i + 1) * levels.size / count) {
+                peak = maxOf(peak, levels[j])
             }
             val x = pitch * (i + 0.5f)
             val half = 1.5.dp.toPx() + peak * 0.18.dp.toPx()
