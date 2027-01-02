@@ -1,6 +1,5 @@
 package com.watrooshkadev.musichub
 
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -9,7 +8,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -26,6 +24,8 @@ internal fun FlowPanel(active: FlowOptions?, loading: Boolean, artist: String,
     var expanded by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp).clip(RoundedCornerShape(24.dp))
         .background(flowGradient)
+        .then(if (LocalHubAppearance.current == HubAppearance.FLOW)
+            Modifier.border(1.dp, FlowAqua.copy(alpha = 0.32f), RoundedCornerShape(24.dp)) else Modifier)
         .padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("HUB Flow", Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.headlineSmall)
@@ -74,23 +74,6 @@ internal fun FlowPanel(active: FlowOptions?, loading: Boolean, artist: String,
     }
 }
 
-private val flowGradient = Brush.linearGradient(listOf(Color(0xff202054), Color(0xff6327ab), Color(0xff135474)))
-
-@Composable
-private fun FlowWave() {
-    val wave = rememberInfiniteTransition(label = "flow")
-    val phase by wave.animateFloat(0f, 2f * PI.toFloat(),
-        infiniteRepeatable(tween(4200, easing = LinearEasing)), label = "wave")
-    Canvas(Modifier.fillMaxWidth().height(46.dp)) {
-        for (i in 0..59) {
-            val x = size.width * (i + 0.5f) / 60
-            val h = size.height * (0.05f + 0.39f * abs(sin(i * 0.18f + phase) * cos(i * 0.09f - phase)))
-            drawLine(Color(0xffb5faff), Offset(x, center.y - h), Offset(x, center.y + h),
-                size.width / 105, StrokeCap.Round)
-        }
-    }
-}
-
 @Composable
 internal fun FlowNowPlaying(options: FlowOptions, title: String, artist: String,
                             waiting: Boolean, dismiss: () -> Unit, leave: () -> Unit) {
@@ -100,7 +83,7 @@ internal fun FlowNowPlaying(options: FlowOptions, title: String, artist: String,
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("HUB Flow", color = Color.White, style = MaterialTheme.typography.headlineMedium)
-            Text(options.mode.label, color = Color(0xffb5faff), style = MaterialTheme.typography.labelLarge)
+            Text(options.mode.label, color = FlowAqua, style = MaterialTheme.typography.labelLarge)
             FlowWave()
             if (title.isNotBlank()) {
                 Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge,
@@ -111,7 +94,7 @@ internal fun FlowNowPlaying(options: FlowOptions, title: String, artist: String,
             Text("HUB Flow подбирает музыку по мере прослушивания, учитывая ваши предпочтения и пропуски.",
                 color = Color.White, style = MaterialTheme.typography.bodyMedium,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            if (waiting) Text("Подбираем следующий трек…", color = Color(0xffb5faff))
+            if (waiting) Text("Подбираем следующий трек…", color = FlowAqua)
             Button(onClick = dismiss, modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xff382371))) {
                 Text("К плееру")

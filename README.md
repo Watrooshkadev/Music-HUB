@@ -28,7 +28,7 @@ Music HUB is an independent Android music player built with Kotlin and Jetpack C
 - Dedicated Home, Library, Favorites and Settings screens.
 - Separate library sections for YouTube Music and Spotify.
 - Favorite tracks and current-track indicators.
-- Tile and list views in the Glass theme.
+- Tile and list views in the Glass and Flow themes.
 
 ### Unified library and history
 - Opening **Библиотека** shows **Все треки** by default. Switch to **Сервисы** for individual collections. Search device audio, downloads, YouTube Music favorites, Spotify saved tracks and loaded Yandex Music collections. Local files require audio access.
@@ -53,6 +53,7 @@ Music HUB is an independent Android music player built with Kotlin and Jetpack C
 | Theme | Style |
 | --- | --- |
 | **Glass** | Translucent surfaces, blurred backgrounds and customizable tile or list views. |
+| **Flow** | HUB Flow’s indigo, violet and deep teal gradient with aqua highlights, animated waves and a matching player. |
 | **Obsidian** | Dark interface with red accents, compact layouts and grouped track lists. |
 | **Pearl** | Light interface with red accents, subtle shadows and compact layouts. |
 

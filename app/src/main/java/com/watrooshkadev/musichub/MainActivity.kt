@@ -179,14 +179,10 @@ import com.watrooshkadev.musichub.ui.theme.MusicHubTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class HubAppearance(val label: String) {
-    GLASS("Glass — Стеклянная"), OBSIDIAN("Obsidian — Тёмная"), PEARL("Pearl — Светлая"), CHAMELEON("Chameleon — Динамическая")
-}
-private val LocalHubAppearance = androidx.compose.runtime.compositionLocalOf { HubAppearance.GLASS }
 @androidx.compose.runtime.Composable
 private fun appearanceInk() = if (LocalHubAppearance.current == HubAppearance.PEARL) Color(0xFF151515) else Color.White
 @androidx.compose.runtime.Composable
-private fun appearanceAccent() = if (LocalHubAppearance.current == HubAppearance.GLASS) com.watrooshkadev.musichub.ui.theme.HubAccent else MaterialTheme.colorScheme.primary
+private fun appearanceAccent() = MaterialTheme.colorScheme.primary
 private fun offlineCoverFile(context: android.content.Context, id: String): java.io.File {
     val safeId = java.security.MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
     return java.io.File(java.io.File(context.filesDir, "offline_cache").apply { mkdirs() }, "$safeId.cover")
@@ -318,7 +314,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val prefs = remember { getSharedPreferences("music_hub_settings", 0) }
-            var appearance by remember { mutableStateOf(HubAppearance.entries.firstOrNull { it.name == prefs.getString("appearance", "GLASS") } ?: HubAppearance.GLASS) }
+            var appearance by remember { mutableStateOf(HubAppearance.fromPreference(prefs.getString("appearance", null))) }
             val light = appearance == HubAppearance.PEARL
             var artworkColor by remember { mutableStateOf(Color(0xFF76B7B2)) }
             val dynamicAccent = artworkColor
@@ -330,14 +326,21 @@ class MainActivity : ComponentActivity() {
             }
             MusicHubTheme {
                 val original = MaterialTheme.colorScheme
-                val palette = if (appearance == HubAppearance.GLASS) original else if (appearance == HubAppearance.CHAMELEON) androidx.compose.material3.darkColorScheme(primary = dynamicAccent, onPrimary = Color.Black, secondary = dynamicAccent, background = androidx.compose.ui.graphics.lerp(Color(0xFF09090D), dynamicAccent, 0.13f), surface = androidx.compose.ui.graphics.lerp(Color(0xFF141418), dynamicAccent, 0.18f), onSurface = Color.White, surfaceVariant = androidx.compose.ui.graphics.lerp(Color(0xFF222222), dynamicAccent, 0.22f), onSurfaceVariant = Color(0xFFDDDDDD)) else if (light)
-                    androidx.compose.material3.lightColorScheme(primary = Color(0xFFE50914), onPrimary = Color.White, background = Color(0xFFFAFAFA), surface = Color.White, onSurface = Color(0xFF151515), surfaceVariant = Color(0xFFF2EEEE), onSurfaceVariant = Color(0xFF555555), secondary = Color(0xFFE50914))
-                else androidx.compose.material3.darkColorScheme(primary = Color(0xFFE50914), onPrimary = Color.White, background = Color.Black, surface = Color(0xFF111111), onSurface = Color.White, surfaceVariant = Color(0xFF222222), onSurfaceVariant = Color(0xFFBBBBBB), secondary = Color(0xFFE50914))
+                val palette = when (appearance) {
+                    HubAppearance.GLASS -> original
+                    HubAppearance.FLOW -> flowPalette
+                    HubAppearance.CHAMELEON -> androidx.compose.material3.darkColorScheme(primary = dynamicAccent, onPrimary = Color.Black, secondary = dynamicAccent, background = androidx.compose.ui.graphics.lerp(Color(0xFF09090D), dynamicAccent, 0.13f), surface = androidx.compose.ui.graphics.lerp(Color(0xFF141418), dynamicAccent, 0.18f), onSurface = Color.White, surfaceVariant = androidx.compose.ui.graphics.lerp(Color(0xFF222222), dynamicAccent, 0.22f), onSurfaceVariant = Color(0xFFDDDDDD))
+                    HubAppearance.PEARL -> androidx.compose.material3.lightColorScheme(primary = Color(0xFFE50914), onPrimary = Color.White, background = Color(0xFFFAFAFA), surface = Color.White, onSurface = Color(0xFF151515), surfaceVariant = Color(0xFFF2EEEE), onSurfaceVariant = Color(0xFF555555), secondary = Color(0xFFE50914))
+                    HubAppearance.OBSIDIAN -> androidx.compose.material3.darkColorScheme(primary = Color(0xFFE50914), onPrimary = Color.White, background = Color.Black, surface = Color(0xFF111111), onSurface = Color.White, surfaceVariant = Color(0xFF222222), onSurfaceVariant = Color(0xFFBBBBBB), secondary = Color(0xFFE50914))
+                }
                 androidx.compose.runtime.CompositionLocalProvider(LocalHubAppearance provides appearance) {
                     MaterialTheme(colorScheme = palette, typography = MaterialTheme.typography) {
                         Box(Modifier.fillMaxSize()) {
-                            if (appearance == HubAppearance.GLASS) AmbientMusicBackground()
-                            else Box(Modifier.fillMaxSize().background(palette.background))
+                            when (appearance) {
+                                HubAppearance.GLASS -> AmbientMusicBackground()
+                                HubAppearance.FLOW -> FlowBackdrop()
+                                else -> Box(Modifier.fillMaxSize().background(palette.background))
+                            }
                             MusicHubApp(appearance, onArtworkColor = { artworkColor = it }) { next ->
                                 appearance = next
                                 prefs.edit { putString("appearance", next.name) }
@@ -365,7 +368,6 @@ private class MusicHubUiState(context: android.content.Context) {
     val spotifyCollectionIndexJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
     val fallbackItemsByTrack = mutableMapOf<String, List<MediaItem>>()
 
-    var glassListView by mutableStateOf(libraryDisplayPrefs.getBoolean("library_list_view", false))
     var crossfadeSeconds by mutableIntStateOf(libraryDisplayPrefs.getInt("crossfade_seconds", 0).coerceIn(0, 12))
     var query by mutableStateOf("")
     var results by mutableStateOf(emptyList<YouTubeTrack>())
@@ -509,11 +511,21 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     var history by remember(historyPrefs) { mutableStateOf(loadPlaybackSnapshot(historyPrefs)?.queue.orEmpty()) }
     var lastHeard by remember { mutableStateOf<String?>(null) }
 
-    val libraryListView = appearance != HubAppearance.GLASS || glassListView
+    val viewKey = if (appearance == HubAppearance.FLOW) "flow_library_list_view" else "library_list_view"
+    var listView by remember(viewKey) {
+        mutableStateOf(libraryDisplayPrefs.getBoolean(viewKey, libraryDisplayPrefs.getBoolean("library_list_view", false)))
+    }
+    val libraryListView = appearance.classic || listView
     val ink = appearanceInk()
     val accent = appearanceAccent()
     val panel = MaterialTheme.colorScheme.surface
-    val classic = appearance != HubAppearance.GLASS
+    val classic = appearance.classic
+    val flowTheme = appearance == HubAppearance.FLOW
+    val actionGradient = remember(flowTheme) {
+        if (flowTheme) flowGradient else Brush.horizontalGradient(listOf(Color(0xFFFF2D55), Color(0xFFFF5277)))
+    }
+    val selectedTint = if (flowTheme) FlowAqua.copy(alpha = 0.18f) else Color(0x3DFF2D55)
+    val playingTint = if (flowTheme) FlowAqua.copy(alpha = 0.18f) else Color(0x35FF2D55)
 
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -1906,7 +1918,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             }
                             .pressClickable(pressedScale = 0.98f, ripple = false) { showFullPlayer = true }
                             .clip(RoundedCornerShape(26.dp))
-                            .background(if (classic) panel else Color(0xE6141722))
+                            .then(if (flowTheme) Modifier.background(flowGradient)
+                                else Modifier.background(if (classic) panel else Color(0xE6141722)))
                             .border(
                                 1.dp,
                                 Brush.linearGradient(
@@ -1915,7 +1928,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 RoundedCornerShape(26.dp)
                             )
                     ) {
-                        if (!classic) Crossfade(targetState = currentArtwork, animationSpec = tween(600), label = "mini-backdrop") { art ->
+                        if (appearance == HubAppearance.GLASS) Crossfade(targetState = currentArtwork, animationSpec = tween(600), label = "mini-backdrop") { art ->
                             AsyncImage(
                                 model = art,
                                 contentDescription = null,
@@ -1924,7 +1937,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 alpha = 0.55f
                             )
                         }
-                        if (!classic) Box(
+                        if (appearance == HubAppearance.GLASS) Box(
                             Modifier.fillMaxSize().background(
                                 Brush.verticalGradient(
                                     listOf(
@@ -1969,7 +1982,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                     onClick = { if (controller?.isPlaying == true) controller?.pause() else controller?.play() },
                                     modifier = Modifier.size(44.dp).then(if (classic) Modifier.background(accent, CircleShape) else Modifier)
                                 ) {
-                                    AnimatedPlayPauseIcon(isPlaying, if (classic) Color.White else ink, 28.dp)
+                                    AnimatedPlayPauseIcon(isPlaying, if (flowTheme) FlowAqua else if (classic) Color.White else ink, 28.dp)
                                 }
                                 IconButton(
                                     onClick = { playQueueOffset(1) },
@@ -2158,7 +2171,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                         GlassCard(
                             Modifier.fillMaxWidth().padding(top = 6.dp),
                             shape = RoundedCornerShape(16.dp),
-                            backgroundColor = if (classic) panel else Color(0xF21C202C),
+                            backgroundColor = if (classic || flowTheme) panel else Color(0xF21C202C),
                             borderColor = ink.copy(alpha = 68f / 255f)
                         ) {
                             Column(Modifier.padding(vertical = 4.dp)) {
@@ -2182,7 +2195,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             .clip(RoundedCornerShape(24.dp))
                             .background(
                                 if (query.trim().length >= 2 && !isSearching)
-                                    Brush.horizontalGradient(listOf(Color(0xFFFF2D55), Color(0xFFFF5277)))
+                                    actionGradient
                                 else Brush.horizontalGradient(listOf(ink.copy(alpha = 0.2f), ink.copy(alpha = 34f / 255f)))
                             )
                             .pressClickable(enabled = query.trim().length >= 2 && !isSearching) { performSearch() },
@@ -2326,7 +2339,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                                     }
                                                 }.padding(horizontal = if (classic) 10.dp else 14.dp, vertical = if (classic) 5.dp else 9.dp)
                                         ) {
-                                            Text(category.title, color = if (classic && active) Color.White else ink,
+                                            Text(category.title, color = if (flowTheme && active) FlowInk else if (classic && active) Color.White else ink,
                                                 style = MaterialTheme.typography.labelLarge, maxLines = 1)
                                         }
                                     }
@@ -2703,8 +2716,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     },
                     libraryListView = libraryListView,
                     onLibraryListViewChange = { enabled ->
-                        glassListView = enabled
-                        libraryDisplayPrefs.edit { putBoolean("library_list_view", enabled) }
+                        listView = enabled
+                        libraryDisplayPrefs.edit { putBoolean(viewKey, enabled) }
                     },
                     yandexConnected = yandexConnected,
                     yandexLibrary = yandexLibrary,
@@ -2919,7 +2932,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 .padding(bottom = 16.dp)
                                 .height(48.dp)
                                 .clip(RoundedCornerShape(24.dp))
-                                .background(Brush.horizontalGradient(listOf(Color(0xFFFF2D55), Color(0xFFFF5277))))
+                                .background(actionGradient)
                                 .pressClickable { showGoogleLogin = true },
                             contentAlignment = Alignment.Center
                         ) {
@@ -3115,7 +3128,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 GlassCard(
                                     modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(index),
                                     shape = RoundedCornerShape(18.dp),
-                                    backgroundColor = if (isCurrentTrack) Color(0x3DFF2D55) else ink.copy(alpha = 36f / 255f),
+                                    backgroundColor = if (isCurrentTrack) selectedTint else ink.copy(alpha = 36f / 255f),
                                     borderColor = if (isCurrentTrack) accent else ink.copy(alpha = 0.2f),
                                     onClick = {
                                         if (resolvingTrackId == null && !isCurrentTrack) {
@@ -3216,7 +3229,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 GlassCard(
                                     modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
                                     shape = RoundedCornerShape(20.dp),
-                                    backgroundColor = if (selectedLibraryPlaylist?.id == item.id) Color(0x3DFF2D55) else ink.copy(alpha = 31f / 255f),
+                                    backgroundColor = if (selectedLibraryPlaylist?.id == item.id) selectedTint else ink.copy(alpha = 31f / 255f),
                                     borderColor = if (selectedLibraryPlaylist?.id == item.id) accent else ink.copy(alpha = 38f / 255f),
                                     onClick = {
                                         if (!libraryPlaylistLoading) {
@@ -3326,7 +3339,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 GlassCard(
                                     modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
                                     shape = RoundedCornerShape(20.dp),
-                                    backgroundColor = if (selectedSpotifyAlbum?.id == album.id) Color(0x3DFF2D55) else ink.copy(alpha = 31f / 255f),
+                                    backgroundColor = if (selectedSpotifyAlbum?.id == album.id) selectedTint else ink.copy(alpha = 31f / 255f),
                                     borderColor = if (selectedSpotifyAlbum?.id == album.id) accent else ink.copy(alpha = 38f / 255f),
                                     onClick = {
                                         if (!spotifyAlbumLoading) {
@@ -3501,7 +3514,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                     span = { GridItemSpan(maxLineSpan) }) { track ->
                                     val trackPlaying = isPlaying && currentTitle.equals(track.name, ignoreCase = true)
                                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                        .background(if (trackPlaying) Color(0x35FF2D55) else ink.copy(alpha = 34f / 255f))
+                                        .background(if (trackPlaying) playingTint else ink.copy(alpha = 34f / 255f))
                                         .clickable { playSpotifyTrack(track) }
                                         .padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
@@ -3540,7 +3553,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 items(spotifyPlaylistTracks, key = { "spotify_playlist_track_${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { track ->
                                     val trackPlaying = isPlaying && currentTitle.equals(track.name, ignoreCase = true)
                                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                        .background(if (trackPlaying) Color(0x35FF2D55) else ink.copy(alpha = 34f / 255f))
+                                        .background(if (trackPlaying) playingTint else ink.copy(alpha = 34f / 255f))
                                         .clickable { playSpotifyPlaylistTrack(track) }.padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
                                         AsyncImage(
@@ -3587,7 +3600,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                     val trackPlaying = isPlaying && currentTitle.equals(track.name, ignoreCase = true)
                                     Row(
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                            .background(if (trackPlaying) Color(0x35FF2D55) else ink.copy(alpha = 34f / 255f))
+                                            .background(if (trackPlaying) playingTint else ink.copy(alpha = 34f / 255f))
                                             .clickable { playSpotifyAlbumTrack(track) }
                                             .padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
@@ -3750,7 +3763,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 shape = RoundedCornerShape(20.dp),
-                color = if (classic) panel else Color(0xFF111318)
+                color = if (classic || flowTheme) panel else Color(0xFF111318)
             ) {
                 Column(Modifier.fillMaxSize()) {
                     Row(
@@ -3929,7 +3942,11 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         enter = fadeIn(tween(380)),
         exit = fadeOut(tween(320))
     ) {
-        if (classic) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) else PlayerBackdrop(currentArtwork, Modifier.fillMaxSize())
+        when {
+            flowTheme -> FlowBackdrop(player = true, playing = isPlaying)
+            classic -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+            else -> PlayerBackdrop(currentArtwork, Modifier.fillMaxSize())
+        }
     }
 
     if (showFullPlayer && currentTitle.isNotBlank()) {
@@ -4112,7 +4129,7 @@ private fun LibrarySectionHeader(label: String, expanded: Boolean, onToggle: () 
 private fun LibraryCollectionContent(imageUrl: String?, title: String, subtitle: String, typeLabel: String, listMode: Boolean) {
     val ink = appearanceInk()
     val accent = appearanceAccent()
-    val classic = LocalHubAppearance.current != HubAppearance.GLASS
+    val classic = LocalHubAppearance.current.classic
     if (listMode) {
         Row(Modifier.fillMaxWidth().padding(horizontal = if (classic) 8.dp else 10.dp, vertical = if (classic) 4.dp else 9.dp), verticalAlignment = Alignment.CenterVertically) {
             AsyncImage(model = imageUrl, contentDescription = null, modifier = (if (classic) Modifier.size(width = 66.dp, height = 46.dp) else Modifier.size(64.dp)).clip(RoundedCornerShape(11.dp)),
@@ -4204,11 +4221,14 @@ private fun SettingsContent(
                         Surface(
                             modifier = Modifier.fillMaxWidth().clickable { onAppearanceChange(option) },
                             shape = RoundedCornerShape(16.dp),
-                            color = if (appearance == HubAppearance.GLASS) ink.copy(alpha = 36f / 255f) else MaterialTheme.colorScheme.surface,
+                            color = if (!appearance.classic) ink.copy(alpha = 36f / 255f) else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, if (appearance == option) accent else ink.copy(alpha = 0.15f))
                         ) {
-                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(option.label, color = ink, modifier = Modifier.weight(1f))
+                            val preview = option == HubAppearance.FLOW
+                            Row(Modifier.then(if (preview) Modifier.background(flowGradient) else Modifier)
+                                .padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(option.label, color = if (preview) Color.White else ink, modifier = Modifier.weight(1f))
+                                if (preview) FlowWave(Modifier.padding(end = 10.dp).size(72.dp, 24.dp), bars = 24)
                                 if (appearance == option) Icon(Icons.Rounded.Check, null, tint = accent)
                             }
                         }
@@ -4216,7 +4236,7 @@ private fun SettingsContent(
                 }
             }
             item { LauncherIconPicker(ink, accent) }
-            if (appearance == HubAppearance.GLASS) item {
+            if (!appearance.classic) item {
                 Text("ВИД БИБЛИОТЕКИ", style = MaterialTheme.typography.labelMedium,
                     color = ink.copy(alpha = 0.62f), fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(bottom = 8.dp))
@@ -4563,6 +4583,7 @@ private fun WaveformSeekBar(
     val accent = appearanceAccent()
     val seek by rememberUpdatedState(onSeek)
     val context = LocalContext.current
+    val flowTheme = LocalHubAppearance.current == HubAppearance.FLOW
     val waveform = remember(trackId, duration) { TrackWaveform.forTrack(trackId, duration) }
     var analysisFinished by remember(waveform) { mutableStateOf(false) }
     LaunchedEffect(waveform) {
@@ -4616,6 +4637,8 @@ private fun WaveformSeekBar(
             val x = pitch * (i + 0.5f)
             val half = 1.5.dp.toPx() + peak * 0.18.dp.toPx()
             val color = when {
+                flowTheme && x <= played * size.width ->
+                    androidx.compose.ui.graphics.lerp(FlowLilac, FlowAqua, x / size.width)
                 x <= played * size.width -> accent
                 x <= loaded * size.width -> ink.copy(alpha = 0.58f)
                 else -> ink.copy(alpha = 0.24f)
@@ -4645,9 +4668,10 @@ private fun PlaybackProgressBar(
     onSeek: (Float) -> Unit,
     onSeekFinished: () -> Unit = {}
 ) {
-    val classic = LocalHubAppearance.current != HubAppearance.GLASS
+    val classic = LocalHubAppearance.current.classic
     val ink = appearanceInk()
     val accent = appearanceAccent()
+    val useAccent = classic || LocalHubAppearance.current == HubAppearance.FLOW
     val played = progress.coerceIn(0f, 1f)
     val loaded = buffered.coerceIn(played, 1f)
     // Never tween the played position: while dragging, the thumb must be under the finger
@@ -4693,7 +4717,7 @@ private fun PlaybackProgressBar(
             cornerRadius = CornerRadius(thickness / 2f)
         )
         drawRoundRect(
-            color = if (classic) accent else Color.White,
+            color = if (useAccent) accent else Color.White,
             topLeft = Offset(0f, top),
             size = Size(size.width * played, thickness),
             cornerRadius = CornerRadius(thickness / 2f)

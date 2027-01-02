@@ -113,6 +113,7 @@ internal fun PlayerIconButton(
 /** White play/pause button in Apple style: shape morphs circle <-> soft square with drop shadow. */
 @Composable
 internal fun PlayPauseButton(isPlaying: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val flowTheme = LocalHubAppearance.current == HubAppearance.FLOW
     val corner by animateIntAsState(
         targetValue = if (isPlaying) 34 else 50,
         animationSpec = tween(320, easing = FastOutSlowInEasing),
@@ -137,7 +138,8 @@ internal fun PlayPauseButton(isPlaying: Boolean, onClick: () -> Unit, modifier: 
                 ambientShadowColor = Color.Black.copy(alpha = 0.6f)
                 spotShadowColor = Color.Black.copy(alpha = 0.6f)
             }
-            .background(Color.White)
+            .then(if (flowTheme) Modifier.background(Brush.linearGradient(listOf(FlowAqua, FlowLilac)))
+                else Modifier.background(Color.White))
             .clickable(
                 interactionSource = source,
                 indication = null,
@@ -157,18 +159,18 @@ internal fun PlayPauseButton(isPlaying: Boolean, onClick: () -> Unit, modifier: 
             Icon(
                 if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 contentDescription = if (playing) "Пауза" else "Продолжить",
-                tint = Color.Black,
+                tint = if (flowTheme) FlowInk else Color.Black,
                 modifier = Modifier.size(44.dp)
             )
         }
     }
 }
 
-/** Heart with Apple Music signature coral red fill and a bouncy "pop" when liked. */
+/** Animate the active heart in the current theme. */
 @Composable
 internal fun LikeButton(liked: Boolean, onClick: () -> Unit) {
     val tint by animateColorAsState(
-        targetValue = if (liked) HubAccent else Color.White,
+        targetValue = if (!liked) Color.White else if (LocalHubAppearance.current == HubAppearance.FLOW) FlowAqua else HubAccent,
         animationSpec = tween(260),
         label = "like-tint"
     )
@@ -392,7 +394,7 @@ internal fun NavIcon(icon: ImageVector, selected: Boolean) {
     Icon(
         icon,
         contentDescription = null,
-        tint = if (selected) HubAccent else Color.White,
+        tint = if (selected) MaterialTheme.colorScheme.primary else Color.White,
         modifier = Modifier.graphicsLayer {
             scaleX = scale
             scaleY = scale
@@ -439,7 +441,8 @@ internal fun FloatingGlassNavigationBar(
             .padding(horizontal = 24.dp, vertical = 12.dp)
             .height(66.dp)
             .clip(RoundedCornerShape(33.dp))
-            .background(Color(0xE6141722))
+            .background(if (LocalHubAppearance.current == HubAppearance.FLOW)
+                MaterialTheme.colorScheme.surface else Color(0xE6141722))
             .border(
                 1.dp,
                 Brush.linearGradient(
@@ -464,7 +467,7 @@ internal fun FloatingGlassNavigationBar(
                         .fillMaxHeight()
                         .padding(vertical = 6.dp)
                         .clip(RoundedCornerShape(24.dp))
-                        .background(HubAccent.copy(alpha = activeBgAlpha))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = activeBgAlpha))
                         .clickable { onTabSelected(index) },
                     contentAlignment = Alignment.Center
                 ) {
@@ -477,7 +480,7 @@ internal fun FloatingGlassNavigationBar(
                         Text(
                             label,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) HubAccent else Color.White,
+                            color = if (selected) MaterialTheme.colorScheme.primary else Color.White,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                         )
                     }
