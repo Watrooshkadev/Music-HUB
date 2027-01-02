@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -130,6 +131,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -2207,19 +2209,13 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 2 -> favoriteTracks
                 else -> if (query.trim().length >= 2) results else categoryTracks.ifEmpty { popularTracks }
             }
-            val tabEnter = remember { Animatable(1f) }
-            LaunchedEffect(selectedTab) {
-                tabEnter.snapTo(0f)
-                tabEnter.animateTo(1f, tween(360, easing = FastOutSlowInEasing))
-            }
-            Column(Modifier.fillMaxSize()
-                .graphicsLayer {
-                    alpha = tabEnter.value
-                    translationY = (1f - tabEnter.value) * 28.dp.toPx()
-                }
-                .padding(horizontal = if (classic) 12.dp else 20.dp)
-                .then(if (selectedTab == 0) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
-                if (selectedTab == 0) {
+
+            // Keep each screen in its own DEX method. Inlining all tabs into the
+            // Scaffold content lambda can make ART reject MainActivityKt at startup.
+            @Composable
+            fun ColumnScope.HomeTab() {
+                @Composable
+                fun HomeSearch() {
                     Spacer(Modifier.size(if (classic) 10.dp else 24.dp))
                     if (classic) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2321,89 +2317,92 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             }
                         }
                     }
-                    if (query.trim().length < 2) {
-                        if (!showAllMusicCategories && selectedMusicCategory == null) {
-                            FlowPanel(activeFlow, flowJob != null, resolvingTrackId != null || controller == null, currentArtist,
-                                start = { launchFlow(it) },
-                                stop = {
-                                    if (flowJob != null) {
-                                        flowJob?.cancel()
-                                        flowJob = null
-                                    } else exitFlow()
-                                })
-                            PersonalHome(ink, history, favoriteTracks, repository, wave = { seedFlow(it) }) { tracks, index ->
-                                startTrack(tracks[index], tracks, index)
-                            }
+                }
+
+                @Composable
+                fun HomeDiscovery() {
+                    if (!showAllMusicCategories && selectedMusicCategory == null) {
+                        FlowPanel(activeFlow, flowJob != null, resolvingTrackId != null || controller == null, currentArtist,
+                            start = { launchFlow(it) },
+                            stop = {
+                                if (flowJob != null) {
+                                    flowJob?.cancel()
+                                    flowJob = null
+                                } else exitFlow()
+                            })
+                        PersonalHome(ink, history, favoriteTracks, repository, wave = { seedFlow(it) }) { tracks, index ->
+                            startTrack(tracks[index], tracks, index)
                         }
-                        if (showAllMusicCategories) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TextButton(onClick = { showAllMusicCategories = false }) {
-                                    Text("Назад", color = accent)
-                                }
-                                Text("Все категории", color = ink,
-                                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                    if (showAllMusicCategories) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(onClick = { showAllMusicCategories = false }) {
+                                Text("Назад", color = accent)
                             }
-                            if (categoryLoading && musicCategories.isEmpty()) {
-                                Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(color = ink)
-                                }
-                            } else if (musicCategories.isEmpty()) {
-                                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                                    Text("Категории пока недоступны", color = ink.copy(alpha = 0.7f))
-                                }
-                            } else {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    musicCategories.chunked(2).forEach { categoryRow ->
-                                        Row(
-                                            Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            categoryRow.forEach { category ->
-                                                GlassCard(
-                                                    modifier = Modifier.weight(1f),
-                                                    shape = RoundedCornerShape(18.dp),
-                                                    backgroundColor = ink.copy(alpha = 36f / 255f),
-                                                    borderColor = ink.copy(alpha = 0.2f),
-                                                    onClick = {
-                                                        showAllMusicCategories = false
-                                                        selectedMusicCategory = category
-                                                        categoryFolderStack = emptyList()
-                                                        categoryPlaylists = emptyList()
-                                                        categoryTracks = emptyList()
-                                                        categoryTrackTitle = ""
-                                                        categoryLoading = true
-                                                        scope.launch {
-                                                            runCatching {
-                                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                                    repository.getCategoryPlaylists(category, null)
-                                                                }
-                                                            }.onSuccess { categoryPlaylists = it }
-                                                                .onFailure { Log.w("MusicHubCategories", "Failed to load category ${category.title}", it) }
-                                                            categoryLoading = false
-                                                        }
-                                                    }
-                                                ) {
-                                                    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 18.dp),
-                                                        contentAlignment = Alignment.Center) {
-                                                        Text(category.title, color = ink,
-                                                            style = MaterialTheme.typography.titleSmall,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            Text("Все категории", color = ink,
+                                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                        if (categoryLoading && musicCategories.isEmpty()) {
+                            Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = ink)
+                            }
+                        } else if (musicCategories.isEmpty()) {
+                            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                                Text("Категории пока недоступны", color = ink.copy(alpha = 0.7f))
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                musicCategories.chunked(2).forEach { categoryRow ->
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        categoryRow.forEach { category ->
+                                            GlassCard(
+                                                modifier = Modifier.weight(1f),
+                                                shape = RoundedCornerShape(18.dp),
+                                                backgroundColor = ink.copy(alpha = 36f / 255f),
+                                                borderColor = ink.copy(alpha = 0.2f),
+                                                onClick = {
+                                                    showAllMusicCategories = false
+                                                    selectedMusicCategory = category
+                                                    categoryFolderStack = emptyList()
+                                                    categoryPlaylists = emptyList()
+                                                    categoryTracks = emptyList()
+                                                    categoryTrackTitle = ""
+                                                    categoryLoading = true
+                                                    scope.launch {
+                                                        runCatching {
+                                                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                                repository.getCategoryPlaylists(category, null)
+                                                            }
+                                                        }.onSuccess { categoryPlaylists = it }
+                                                            .onFailure { Log.w("MusicHubCategories", "Failed to load category ${category.title}", it) }
+                                                        categoryLoading = false
                                                     }
                                                 }
+                                            ) {
+                                                Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 18.dp),
+                                                    contentAlignment = Alignment.Center) {
+                                                    Text(category.title, color = ink,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                                }
                                             }
-                                            if (categoryRow.size == 1) Spacer(Modifier.weight(1f))
                                         }
+                                        if (categoryRow.size == 1) Spacer(Modifier.weight(1f))
                                     }
                                 }
                             }
-                        } else {
+                        }
+                    } else {
                         Column(Modifier.fillMaxWidth().padding(top = if (classic) 2.dp else 8.dp, bottom = 4.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text("Настроения и жанры", color = ink,
@@ -2539,9 +2538,11 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 }
                             }
                         }
-                        }
                     }
-                    if (!showAllMusicCategories) {
+                }
+
+                @Composable
+                fun HomeTracks() {
                     AnimatedContent(
                         targetState = status,
                         modifier = Modifier.padding(vertical = if (classic) 3.dp else 10.dp),
@@ -2712,76 +2713,83 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             }
                         }
                     } else {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        displayedTracks.chunked(2).forEachIndexed { rowIndex, trackRow ->
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                trackRow.forEachIndexed { columnIndex, track ->
-                                    val index = rowIndex * 2 + columnIndex
-                                    GlassCard(
-                                        modifier = Modifier.weight(1f).fadeInOnAppear(index),
-                                        shape = RoundedCornerShape(20.dp),
-                                        backgroundColor = ink.copy(alpha = 31f / 255f),
-                                        borderColor = ink.copy(alpha = 38f / 255f),
-                                        onClick = {
-                                            if (resolvingTrackId == null) {
-                                                suggestions = emptyList()
-                                                suppressedSuggestionQuery = query.trim()
-                                                keyboard?.hide()
-                                                focusManager.clearFocus()
-                                                startTrack(track, displayedTracks, index)
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            displayedTracks.chunked(2).forEachIndexed { rowIndex, trackRow ->
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    trackRow.forEachIndexed { columnIndex, track ->
+                                        val index = rowIndex * 2 + columnIndex
+                                        GlassCard(
+                                            modifier = Modifier.weight(1f).fadeInOnAppear(index),
+                                            shape = RoundedCornerShape(20.dp),
+                                            backgroundColor = ink.copy(alpha = 31f / 255f),
+                                            borderColor = ink.copy(alpha = 38f / 255f),
+                                            onClick = {
+                                                if (resolvingTrackId == null) {
+                                                    suggestions = emptyList()
+                                                    suppressedSuggestionQuery = query.trim()
+                                                    keyboard?.hide()
+                                                    focusManager.clearFocus()
+                                                    startTrack(track, displayedTracks, index)
+                                                }
                                             }
-                                        }
-                                    ) {
-                                        Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                                            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
-                                                AsyncImage(
-                                                    model = track.thumbnailUrl, contentDescription = "Обложка ${track.title}",
-                                                    modifier = Modifier.fillMaxSize(),
-                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                        ) {
+                                            Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                                Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
+                                                    AsyncImage(
+                                                        model = track.thumbnailUrl, contentDescription = "Обложка ${track.title}",
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                                    )
+                                                }
+                                                Text(
+                                                    track.title, modifier = Modifier.padding(top = 10.dp), color = ink,
+                                                    fontWeight = FontWeight.Bold, maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    style = MaterialTheme.typography.titleSmall
                                                 )
-                                            }
-                                            Text(
-                                                track.title, modifier = Modifier.padding(top = 10.dp), color = ink,
-                                                fontWeight = FontWeight.Bold, maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                style = MaterialTheme.typography.titleSmall
-                                            )
-                                            Text(
-                                                track.artist, modifier = Modifier.padding(top = 2.dp),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = ink.copy(alpha = 0.72f), maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            val alreadyQueued = playbackQueue.any { it.id == track.id }
-                                            if (activeFlow == null) TextButton(
-                                                onClick = { addTrackToQueue(track) },
-                                                enabled = !alreadyQueued,
-                                                modifier = Modifier.padding(top = 2.dp)
-                                            ) {
-                                                if (alreadyQueued) {
-                                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-                                                    Spacer(Modifier.width(4.dp))
-                                                    Text("В очереди", color = accent, style = MaterialTheme.typography.labelMedium)
-                                                } else {
-                                                    Text("＋ В очередь", color = accent, style = MaterialTheme.typography.labelMedium)
+                                                Text(
+                                                    track.artist, modifier = Modifier.padding(top = 2.dp),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = ink.copy(alpha = 0.72f), maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                val alreadyQueued = playbackQueue.any { it.id == track.id }
+                                                if (activeFlow == null) TextButton(
+                                                    onClick = { addTrackToQueue(track) },
+                                                    enabled = !alreadyQueued,
+                                                    modifier = Modifier.padding(top = 2.dp)
+                                                ) {
+                                                    if (alreadyQueued) {
+                                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text("В очереди", color = accent, style = MaterialTheme.typography.labelMedium)
+                                                    } else {
+                                                        Text("＋ В очередь", color = accent, style = MaterialTheme.typography.labelMedium)
+                                                    }
                                                 }
                                             }
                                         }
                                     }
+                                    if (trackRow.size == 1) Spacer(Modifier.weight(1f))
                                 }
-                                if (trackRow.size == 1) Spacer(Modifier.weight(1f))
                             }
                         }
                     }
-                    }
-                    }
-            } else if (selectedTab == 4) {
+                }
+
+                HomeSearch()
+                if (query.trim().length < 2) HomeDiscovery()
+                if (!showAllMusicCategories) HomeTracks()
+            }
+
+            @Composable
+            fun ColumnScope.DownloadsTab() {
                 Spacer(Modifier.size(if (classic) 10.dp else 24.dp))
                 Text("Загруженные", color = ink, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text("${offlineTracks.size} треков · доступны без интернета", color = ink.copy(alpha = 0.7f),
@@ -2822,7 +2830,10 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                         }
                     }
                 }
-            } else if (selectedTab == 3) {
+            }
+
+            @Composable
+            fun ColumnScope.SettingsTab() {
                 SettingsContent(
                     appearance = appearance,
                     onAppearanceChange = onAppearanceChange,
@@ -2987,7 +2998,648 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                         }
                     }
                 )
-            } else {
+            }
+
+            @Composable
+            fun ColumnScope.LibraryTab() {
+                @Composable
+                fun CollectionTracks() {
+                    if (selectedTab == 1 && selectedYandexCollection != null) {
+                        val collection = selectedYandexCollection!!
+                        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(collection.title, color = ink, fontWeight = FontWeight.Bold)
+                                Text("${collection.tracks.size} треков", color = ink.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall)
+                            }
+                            TextButton(onClick = { selectedYandexCollection = null }) { Text("Закрыть", color = ink) }
+                        }
+                        yandexProgress?.let { Text(it, color = accent, style = MaterialTheme.typography.bodySmall) }
+                        if (collection.tracks.isEmpty()) Text("В этом разделе пока нет треков.", color = ink.copy(alpha = 0.7f))
+                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (classic) 4.dp else 8.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)) {
+                            itemsIndexed(collection.tracks, key = { index, track -> "yandex_${track.id}_$index" }) { _, track ->
+                                val match = YandexConnectionManager.match(context, track.id)
+                                val current = match != null && controller?.currentMediaItem?.mediaId == match.id
+                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                    .background(if (current) accent.copy(alpha = 0.18f) else ink.copy(alpha = 0.12f))
+                                    .clickable { if (current && activeSpotifyCollectionKey == "yandex:${collection.id}") showFullPlayer = true else playYandexTrack(track, collection) }
+                                    .padding(horizontal = 10.dp, vertical = if (classic) 4.dp else 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    AsyncImage(model = track.cover, contentDescription = null,
+                                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                    Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                                        Text(track.title, color = if (current) accent else ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(track.artist, color = ink.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Icon(if (current && isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Воспроизвести на YouTube Music", tint = accent)
+                                }
+                            }
+                        }
+                    } else if (selectedTab == 1 && selectedLocalFiles) {
+                        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Локальная музыка", color = ink, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { selectedLocalFiles = false }) { Text("Закрыть", color = ink) }
+                        }
+                        if (localAudioLoading) CircularProgressIndicator(Modifier.size(20.dp), color = accent, strokeWidth = 2.dp)
+                        if (!localAudioGranted) {
+                            TextButton(onClick = { localPermissionLauncher.launch(localAudioPermission()) }) { Text("Разрешить доступ к музыке", color = accent) }
+                        } else if (localAudioTracks.isEmpty() && !localAudioLoading) {
+                            Text(localAudioError ?: "На устройстве не найдено аудиофайлов.", color = ink.copy(alpha = 0.7f))
+                        }
+                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (classic) 4.dp else 8.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)) {
+                            itemsIndexed(localAudioTracks, key = { _, track -> track.id }) { index, track ->
+                                val current = controller?.currentMediaItem?.mediaId == track.id
+                                val queued = playbackQueue.any { it.id == track.id }
+                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                    .background(if (current) accent.copy(alpha = 0.18f) else ink.copy(alpha = 0.12f))
+                                    .clickable {
+                                        if (current) showFullPlayer = true
+                                        else if (resolvingTrackId == null) startTrack(track, localAudioTracks, index)
+                                    }.padding(horizontal = 10.dp, vertical = if (classic) 4.dp else 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)).background(ink.copy(alpha = 0.08f)),
+                                        contentAlignment = Alignment.Center) {
+                                        if (current) AnimatedPlayPauseIcon(isPlaying, accent, 24.dp)
+                                        else Icon(Icons.Rounded.MusicNote, null, tint = accent)
+                                    }
+                                    Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                                        Text(track.title, color = if (current) accent else ink, fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(track.artist + " · " + formatDuration(track.durationSeconds), color = ink.copy(alpha = 0.68f),
+                                            style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (activeFlow == null) IconButton(onClick = { addTrackToQueue(track) }, enabled = !queued) {
+                                        Icon(if (queued) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.QueueMusic,
+                                            contentDescription = if (queued) "Уже в очереди" else "Добавить в очередь", tint = if (queued) accent else ink)
+                                    }
+                                }
+                            }
+                        }
+                    } else if (selectedTab == 2) {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(if (classic) 4.dp else 10.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
+                        ) {
+                            itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
+                                val isCurrentTrack = controller?.currentMediaItem?.mediaId == track.id
+                                val alreadyQueued = playbackQueue.any { it.id == track.id }
+                                GlassCard(
+                                    modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(index),
+                                    shape = RoundedCornerShape(18.dp),
+                                    backgroundColor = if (isCurrentTrack) selectedTint else ink.copy(alpha = 36f / 255f),
+                                    borderColor = if (isCurrentTrack) accent else ink.copy(alpha = 0.2f),
+                                    onClick = {
+                                        if (resolvingTrackId == null && !isCurrentTrack) {
+                                            startTrack(track, displayedTracks, index)
+                                        } else if (isCurrentTrack) {
+                                            showFullPlayer = true
+                                        }
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = if (classic) 4.dp else 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            Modifier.size(if (classic) 46.dp else 58.dp).clip(RoundedCornerShape(12.dp))
+                                                .background(ink.copy(alpha = 0.08f))
+                                        ) {
+                                            AsyncImage(
+                                                model = track.thumbnailUrl,
+                                                contentDescription = "Обложка ${track.title}",
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                            )
+                                            if (isCurrentTrack) {
+                                                Box(
+                                                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    AnimatedPlayPauseIcon(isPlaying, ink, 26.dp)
+                                                }
+                                            }
+                                        }
+                                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                            Text(
+                                                track.title,
+                                                color = ink,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.titleSmall
+                                            )
+                                            Text(
+                                                track.artist,
+                                                color = ink.copy(alpha = 0.70f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                modifier = Modifier.padding(top = 2.dp)
+                                            )
+                                            if (isCurrentTrack) {
+                                                Text(
+                                                    if (isPlaying) "Сейчас играет" else "Сейчас выбрано",
+                                                    color = accent,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.padding(top = 3.dp)
+                                                )
+                                            }
+                                        }
+                                        if (activeFlow == null) IconButton(
+                                            onClick = { addTrackToQueue(track) },
+                                            enabled = !alreadyQueued
+                                        ) {
+                                            Icon(
+                                                if (alreadyQueued) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.QueueMusic,
+                                                contentDescription = if (alreadyQueued) "Уже в очереди" else "Добавить в очередь",
+                                                tint = if (alreadyQueued) accent else ink
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(if (selectedTab == 1 && libraryListView) 1 else 2),
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (classic) 4.dp else 8.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
+                        ) {
+                            if (selectedTab == 1 && selectedLibraryPlaylist == null && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && !selectedSpotifySavedTracks) {
+                                item(key = "youtube_library_header", span = { GridItemSpan(maxLineSpan) }) {
+                                    LibrarySectionHeader("YouTube Music", youtubeExpanded) {
+                                        youtubeExpanded = !youtubeExpanded
+                                        libraryDisplayPrefs.edit { putBoolean("library_youtube_expanded", youtubeExpanded) }
+                                    }
+                                }
+                                if (youtubeExpanded) {
+                                if (accountCookie.isBlank()) {
+                                    item(key = "youtube_connect_hint", span = { GridItemSpan(maxLineSpan) }) {
+                                        Text("Подключите YouTube Music, чтобы увидеть плейлисты и альбомы.",
+                                            color = ink.copy(alpha = 0.65f),
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                                items(accountPlaylists, key = { "account_playlist_${it.id}" }) { item ->
+                                    GlassCard(
+                                        modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
+                                        shape = RoundedCornerShape(20.dp),
+                                        backgroundColor = if (selectedLibraryPlaylist?.id == item.id) selectedTint else ink.copy(alpha = 31f / 255f),
+                                        borderColor = if (selectedLibraryPlaylist?.id == item.id) accent else ink.copy(alpha = 38f / 255f),
+                                        onClick = {
+                                            if (!libraryPlaylistLoading) {
+                                                selectedLibraryPlaylist = item
+                                                libraryPlaylistTracks = emptyList()
+                                                scope.launch {
+                                                    libraryPlaylistLoading = true
+                                                    accountError = null
+                                                    runCatching {
+                                                        accountRepository.loadPlaylistTracks(item.id, accountCookie, accountVisitorData, accountDataSyncId)
+                                                    }.onSuccess { tracks ->
+                                                        libraryPlaylistTracks = tracks
+                                                        if (tracks.isEmpty()) accountError = "В плейлисте «${item.title}» не удалось найти композиции."
+                                                    }.onFailure { error ->
+                                                        accountError = error.message ?: "Не удалось загрузить плейлист."
+                                                    }
+                                                    libraryPlaylistLoading = false
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        LibraryCollectionContent(item.thumbnailUrl, item.title, item.subtitle, "Плейлист", libraryListView)
+                                    }
+                                }
+                                items(accountAlbums, key = { "account_album_${it.id}" }) { item ->
+                                    GlassCard(modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
+                                        shape = RoundedCornerShape(20.dp), backgroundColor = ink.copy(alpha = 31f / 255f),
+                                        borderColor = ink.copy(alpha = 38f / 255f),
+                                        onClick = {
+                                            if (!libraryPlaylistLoading && accountCookie.isNotBlank()) {
+                                                selectedLibraryPlaylist = item
+                                                libraryPlaylistTracks = emptyList()
+                                                scope.launch {
+                                                    libraryPlaylistLoading = true
+                                                    accountError = null
+                                                    runCatching {
+                                                        accountRepository.loadPlaylistTracks(item.id, accountCookie, accountVisitorData, accountDataSyncId)
+                                                    }.onSuccess { tracks ->
+                                                        libraryPlaylistTracks = tracks
+                                                        if (tracks.isEmpty()) accountError = "В альбоме «${item.title}» не удалось найти композиции."
+                                                    }.onFailure { error ->
+                                                        accountError = error.message ?: "Не удалось загрузить альбом."
+                                                    }
+                                                    libraryPlaylistLoading = false
+                                                }
+                                            }
+                                        }) {
+                                        LibraryCollectionContent(item.thumbnailUrl, item.title, item.trackCount?.let { "$it треков" } ?: item.subtitle, "Альбом", libraryListView)
+                                    }
+                                }
+                                }
+                                item(key = "spotify_library_header", span = { GridItemSpan(maxLineSpan) }) {
+                                    LibrarySectionHeader("Spotify", spotifyExpanded) {
+                                        spotifyExpanded = !spotifyExpanded
+                                        libraryDisplayPrefs.edit { putBoolean("library_spotify_expanded", spotifyExpanded) }
+                                    }
+                                }
+                                if (spotifyExpanded) {
+                                if (spotifyAccountName.isBlank()) {
+                                    item(key = "spotify_connect_hint", span = { GridItemSpan(maxLineSpan) }) {
+                                        Text("Подключите Spotify, чтобы увидеть плейлисты и альбомы.",
+                                            color = ink.copy(alpha = 0.65f), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                                if (spotifySavedTracks.isNotEmpty()) {
+                                    item(key = "spotify_saved_tracks_folder") {
+                                        GlassCard(
+                                            modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
+                                            shape = RoundedCornerShape(20.dp),
+                                            backgroundColor = ink.copy(alpha = 31f / 255f),
+                                            borderColor = ink.copy(alpha = 38f / 255f),
+                                            onClick = {
+                                                selectedSpotifyPlaylist = null
+                                                selectedSpotifyAlbum = null
+                                                selectedSpotifySavedTracks = true
+                                            }
+                                        ) {
+                                            LibraryCollectionContent(spotifySavedTracks.firstOrNull()?.album?.images?.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
+                                                "Сохранённые треки", "${spotifySavedTracks.size} треков", "Сохранённые треки", libraryListView)
+                                        }
+                                    }
+                                }
+                                items(spotifyPlaylists.distinctBy { it.id }, key = { "spotify_playlist_${it.id}" }) { playlist ->
+                                    GlassCard(modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
+                                        shape = RoundedCornerShape(20.dp), backgroundColor = ink.copy(alpha = 31f / 255f),
+                                        borderColor = ink.copy(alpha = 38f / 255f),
+                                        onClick = {
+                                            if (!spotifyPlaylistLoading) {
+                                                selectedSpotifyPlaylist = playlist
+                                                selectedSpotifyAlbum = null
+                                                libraryPlaylistTracks = emptyList()
+                                                spotifyPlaylistTracks = emptyList()
+                                                scope.launch {
+                                                    spotifyPlaylistLoading = true
+                                                    runCatching { SpotifyConnectionManager.loadPlaylist(context, playlist.id) }
+                                                        .onSuccess { spotifyPlaylistTracks = it }
+                                                        .onFailure { spotifyError = it.message ?: "Не удалось загрузить плейлист Spotify." }
+                                                    spotifyPlaylistLoading = false
+                                                }
+                                            }
+                                        }) {
+                                        LibraryCollectionContent(playlist.images.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
+                                            playlist.name, "${playlist.tracks?.total ?: 0} треков", "Плейлист", libraryListView)
+                                    }
+                                }
+                                items(spotifyAlbums.distinctBy { it.id }, key = { "spotify_album_${it.id}" }) { album ->
+                                    GlassCard(
+                                        modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
+                                        shape = RoundedCornerShape(20.dp),
+                                        backgroundColor = if (selectedSpotifyAlbum?.id == album.id) selectedTint else ink.copy(alpha = 31f / 255f),
+                                        borderColor = if (selectedSpotifyAlbum?.id == album.id) accent else ink.copy(alpha = 38f / 255f),
+                                        onClick = {
+                                            if (!spotifyAlbumLoading) {
+                                                selectedSpotifyAlbum = album
+                                                spotifyAlbumTracks = emptyList()
+                                                spotifyAlbumLoading = true
+                                                scope.launch {
+                                                    runCatching { SpotifyConnectionManager.loadAlbum(context, album.id) }
+                                                        .onSuccess { loaded -> spotifyAlbumTracks = loaded.tracks }
+                                                        .onFailure { error ->
+                                                            spotifyError = error.message ?: "Не удалось загрузить альбом Spotify."
+                                                        }
+                                                    spotifyAlbumLoading = false
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        LibraryCollectionContent(album.images.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
+                                            album.name, "${album.totalTracks} треков", "Альбом", libraryListView)
+                                    }
+                                }
+                                }
+                                if (yandexConnected) {
+                                    item(key = "yandex_library_header", span = { GridItemSpan(maxLineSpan) }) {
+                                        LibrarySectionHeader("Яндекс Музыка", yandexExpanded) {
+                                            yandexExpanded = !yandexExpanded
+                                            libraryDisplayPrefs.edit { putBoolean("library_yandex_expanded", yandexExpanded) }
+                                        }
+                                    }
+                                    if (yandexExpanded) {
+                                        if (yandexLoading) item(key = "yandex_loading", span = { GridItemSpan(maxLineSpan) }) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                CircularProgressIndicator(Modifier.size(18.dp), color = accent, strokeWidth = 2.dp)
+                                                Spacer(Modifier.width(8.dp))
+                                                Text("Синхронизация Яндекс Музыки…", color = ink, style = MaterialTheme.typography.bodySmall)
+                                            }
+                                        }
+                                        items(yandexLibrary?.collections.orEmpty(), key = { "yandex_collection_${it.id}" }) { collection ->
+                                            GlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+                                                backgroundColor = ink.copy(alpha = 0.12f), borderColor = ink.copy(alpha = 0.15f),
+                                                onClick = { selectedYandexCollection = collection }) {
+                                                LibraryCollectionContent(collection.cover, collection.title, "${collection.tracks.size} треков", collection.type, libraryListView)
+                                            }
+                                        }
+                                        if (!yandexLoading && yandexLibrary?.collections.isNullOrEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                                            TextButton(onClick = { refreshYandex() }) { Text("Обновить библиотеку", color = accent) }
+                                        }
+                                    }
+                                }
+                                item(key = "local_library_header", span = { GridItemSpan(maxLineSpan) }) {
+                                    LibrarySectionHeader("Локальные файлы", localExpanded) {
+                                        localExpanded = !localExpanded
+                                        libraryDisplayPrefs.edit { putBoolean("library_local_expanded", localExpanded) }
+                                    }
+                                }
+                                if (localExpanded) {
+                                    if (!localAudioGranted) {
+                                        item(key = "local_permission", span = { GridItemSpan(maxLineSpan) }) {
+                                            Column {
+                                                Text("Разрешите доступ к аудиофайлам на устройстве.", color = ink.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall)
+                                                Row {
+                                                    TextButton(onClick = { localPermissionLauncher.launch(localAudioPermission()) }) {
+                                                        Text("Разрешить", color = accent)
+                                                    }
+                                                    TextButton(onClick = {
+                                                        context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                            "package:${context.packageName}".toUri()))
+                                                    }) { Text("Настройки доступа", color = ink) }
+                                                }
+                                            }
+                                        }
+                                    } else if (localAudioLoading) {
+                                        item(key = "local_loading", span = { GridItemSpan(maxLineSpan) }) {
+                                            CircularProgressIndicator(Modifier.size(20.dp), color = accent, strokeWidth = 2.dp)
+                                        }
+                                    } else if (localAudioTracks.isNotEmpty()) {
+                                        item(key = "local_collection") {
+                                            GlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
+                                                backgroundColor = ink.copy(alpha = 0.12f), borderColor = ink.copy(alpha = 0.15f),
+                                                onClick = { selectedLocalFiles = true }) {
+                                                if (libraryListView) {
+                                                    Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                        Box(Modifier.size(width = 66.dp, height = 46.dp).clip(RoundedCornerShape(10.dp))
+                                                            .background(accent.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+                                                            Icon(Icons.Rounded.LibraryMusic, null, tint = accent, modifier = Modifier.size(26.dp))
+                                                        }
+                                                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                                            Text("Музыка на устройстве", color = ink, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            Text("${localAudioTracks.size} треков", color = ink.copy(alpha = 0.72f), style = MaterialTheme.typography.bodySmall)
+                                                        }
+                                                    }
+                                                } else {
+                                                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))
+                                                            .background(accent.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+                                                            Icon(Icons.Rounded.LibraryMusic, null, tint = accent, modifier = Modifier.size(44.dp))
+                                                        }
+                                                        Text("Музыка на устройстве", color = ink, fontWeight = FontWeight.Bold, maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+                                                        Text("${localAudioTracks.size} треков", color = ink.copy(alpha = 0.72f), style = MaterialTheme.typography.bodySmall)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        item(key = "local_empty", span = { GridItemSpan(maxLineSpan) }) {
+                                            Text(localAudioError ?: "На устройстве не найдено аудиофайлов.", color = ink.copy(alpha = 0.68f),
+                                                style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
+                            }
+                            if (selectedTab == 1 && selectedLibraryPlaylist != null) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Text(selectedLibraryPlaylist?.title.orEmpty(), color = ink,
+                                            fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall,
+                                            modifier = Modifier.weight(1f))
+                                        TextButton(onClick = {
+                                            selectedLibraryPlaylist = null
+                                            libraryPlaylistTracks = emptyList()
+                                            accountError = null
+                                        }) { Text("Закрыть", color = ink) }
+                                    }
+                                }
+                                if (libraryPlaylistLoading) item(span = { GridItemSpan(maxLineSpan) }) {
+                                    CircularProgressIndicator(Modifier.size(20.dp), color = ink, strokeWidth = 2.dp)
+                                }
+                                if (!libraryPlaylistLoading && libraryPlaylistTracks.isEmpty()) {
+                                    item(span = { GridItemSpan(maxLineSpan) }) {
+                                        Text(accountError ?: "В этом разделе пока нет треков.",
+                                            color = ink.copy(alpha = 0.72f),
+                                            modifier = Modifier.padding(vertical = 12.dp))
+                                    }
+                                }
+                                items(libraryPlaylistTracks, key = { "youtube_library_track_${it.id}" },
+                                    span = { GridItemSpan(maxLineSpan) }) { track ->
+                                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                        .background(ink.copy(alpha = 34f / 255f))
+                                        .clickable { startTrack(track, libraryPlaylistTracks, libraryPlaylistTracks.indexOf(track)) }
+                                        .padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        AsyncImage(model = track.thumbnailUrl, contentDescription = null,
+                                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                        Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                                            Text(track.title, color = ink, fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(track.artist, color = ink.copy(alpha = 0.68f),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Воспроизвести",
+                                            tint = accent)
+                                    }
+                                }
+                            }
+                            if (selectedTab == 1 && selectedLibraryPlaylist == null && (spotifyAccountName.isNotBlank() || selectedSpotifyAlbum != null || selectedSpotifyPlaylist != null || selectedSpotifySavedTracks || spotifySavedTracks.isNotEmpty())) {
+                                if (selectedSpotifySavedTracks) {
+                                    item(span = { GridItemSpan(maxLineSpan) }) {
+                                        Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically) {
+                                            Text("Сохранённые треки", color = ink, fontWeight = FontWeight.Bold,
+                                                style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                            TextButton(onClick = { selectedSpotifySavedTracks = false }) {
+                                                Text("Закрыть", color = ink)
+                                            }
+                                        }
+                                    }
+                                    items(spotifySavedTracks, key = { "spotify_saved_track_detail_${it.id}" },
+                                        span = { GridItemSpan(maxLineSpan) }) { track ->
+                                        val trackPlaying = isPlaying && currentTitle.equals(track.name, ignoreCase = true)
+                                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                            .background(if (trackPlaying) playingTint else ink.copy(alpha = 34f / 255f))
+                                            .clickable { playSpotifyTrack(track) }
+                                            .padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically) {
+                                            AsyncImage(
+                                                model = track.album?.images?.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                            )
+                                            Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                                                Text(track.name, color = if (trackPlaying) accent else ink,
+                                                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(if (trackPlaying) "СЕЙЧАС ИГРАЕТ · " + track.artists.joinToString(", ") { it.name }
+                                                    else track.artists.joinToString(", ") { it.name },
+                                                    color = ink.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Icon(if (trackPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                contentDescription = if (trackPlaying) "Сейчас играет" else "Найти на YouTube Music",
+                                                tint = accent)
+                                        }
+                                    }
+                                } else if (selectedSpotifyPlaylist != null) {
+                                    item(span = { GridItemSpan(maxLineSpan) }) {
+                                        Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(selectedSpotifyPlaylist?.name.orEmpty(), color = ink, fontWeight = FontWeight.Bold,
+                                                style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                            TextButton(onClick = { selectedSpotifyPlaylist = null; spotifyPlaylistTracks = emptyList() }) {
+                                                Text("Закрыть", color = ink)
+                                            }
+                                        }
+                                    }
+                                    if (spotifyPlaylistLoading) item(span = { GridItemSpan(maxLineSpan) }) {
+                                        CircularProgressIndicator(Modifier.size(20.dp), color = ink, strokeWidth = 2.dp)
+                                    }
+                                    items(spotifyPlaylistTracks, key = { "spotify_playlist_track_${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { track ->
+                                        val trackPlaying = isPlaying && currentTitle.equals(track.name, ignoreCase = true)
+                                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                            .background(if (trackPlaying) playingTint else ink.copy(alpha = 34f / 255f))
+                                            .clickable { playSpotifyPlaylistTrack(track) }.padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically) {
+                                            AsyncImage(
+                                                model = track.album?.images?.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                            )
+                                            Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                                                Text(track.name, color = if (trackPlaying) accent else ink,
+                                                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(if (trackPlaying) "СЕЙЧАС ИГРАЕТ · " + track.artists.joinToString(", ") { it.name }
+                                                    else track.artists.joinToString(", ") { it.name },
+                                                    color = ink.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Icon(if (trackPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                contentDescription = if (trackPlaying) "Сейчас играет" else "Найти на YouTube Music",
+                                                tint = accent)
+                                        }
+                                    }
+                                } else if (selectedSpotifyAlbum != null) {
+                                    item(span = { GridItemSpan(maxLineSpan) }) {
+                                        Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically) {
+                                            Text(selectedSpotifyAlbum?.name.orEmpty(), color = ink,
+                                                fontWeight = FontWeight.Bold,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                modifier = Modifier.weight(1f))
+                                            TextButton(onClick = {
+                                                selectedSpotifyAlbum = null
+                                                spotifyAlbumTracks = emptyList()
+                                            }) { Text("Закрыть", color = ink) }
+                                        }
+                                    }
+                                    if (spotifyAlbumLoading) {
+                                        item(span = { GridItemSpan(maxLineSpan) }) {
+                                            CircularProgressIndicator(Modifier.size(20.dp), color = ink,
+                                                strokeWidth = 2.dp)
+                                        }
+                                    }
+                                    items(spotifyAlbumTracks, key = { "spotify_album_track_${it.id}" },
+                                        span = { GridItemSpan(maxLineSpan) }) { track ->
+                                        val trackPlaying = isPlaying && currentTitle.equals(track.name, ignoreCase = true)
+                                        Row(
+                                            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                                                .background(if (trackPlaying) playingTint else ink.copy(alpha = 34f / 255f))
+                                                .clickable { playSpotifyAlbumTrack(track) }
+                                                .padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            AsyncImage(
+                                                model = track.album?.images?.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                            )
+                                            Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                                                Text(track.name, color = if (trackPlaying) accent else ink,
+                                                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(if (trackPlaying) "СЕЙЧАС ИГРАЕТ · " + track.artists.joinToString(", ") { it.name }
+                                                    else track.artists.joinToString(", ") { it.name },
+                                                    color = ink.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Icon(if (trackPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                contentDescription = if (trackPlaying) "Сейчас играет" else "Найти на YouTube Music",
+                                                tint = accent)
+                                        }
+                                    }
+                                }
+                            }
+                            itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
+                                GlassCard(
+                                    modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(index),
+                                    shape = RoundedCornerShape(20.dp),
+                                    backgroundColor = if (selectedTab == 2) ink.copy(alpha = 42f / 255f) else ink.copy(alpha = 31f / 255f),
+                                    borderColor = if (selectedTab == 2) ink.copy(alpha = 64f / 255f) else ink.copy(alpha = 38f / 255f),
+                                    onClick = {
+                                        if (resolvingTrackId == null) {
+                                            startTrack(track, displayedTracks, index)
+                                        }
+                                    }
+                                ) {
+                                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
+                                            AsyncImage(
+                                                model = track.thumbnailUrl, contentDescription = "Обложка ${track.title}",
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                            )
+                                        }
+                                        Text(
+                                            track.title, modifier = Modifier.padding(top = 10.dp), color = ink,
+                                            fontWeight = FontWeight.Bold, maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        Text(
+                                            track.artist, modifier = Modifier.padding(top = 2.dp),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = ink.copy(alpha = 0.72f), maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val alreadyQueued = playbackQueue.any { it.id == track.id }
+                                        if (activeFlow == null) TextButton(
+                                            onClick = { addTrackToQueue(track) },
+                                            enabled = !alreadyQueued,
+                                            modifier = Modifier.padding(top = 2.dp)
+                                        ) {
+                                            if (alreadyQueued) {
+                                                Icon(Icons.Rounded.Check, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("В очереди", color = accent, style = MaterialTheme.typography.labelMedium)
+                                            } else {
+                                                Text("＋ В очередь", color = accent, style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Spacer(Modifier.size(24.dp))
                 Text(if (selectedTab == 1) "МОЯ МУЗЫКА" else "КОЛЛЕКЦИЯ",
                     color = accent,
@@ -3160,643 +3812,29 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                         )
                     }
                 } else {
-                    if (selectedTab == 1 && selectedYandexCollection != null) {
-                        val collection = selectedYandexCollection!!
-                        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(collection.title, color = ink, fontWeight = FontWeight.Bold)
-                                Text("${collection.tracks.size} треков", color = ink.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall)
-                            }
-                            TextButton(onClick = { selectedYandexCollection = null }) { Text("Закрыть", color = ink) }
-                        }
-                        yandexProgress?.let { Text(it, color = accent, style = MaterialTheme.typography.bodySmall) }
-                        if (collection.tracks.isEmpty()) Text("В этом разделе пока нет треков.", color = ink.copy(alpha = 0.7f))
-                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (classic) 4.dp else 8.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)) {
-                            itemsIndexed(collection.tracks, key = { index, track -> "yandex_${track.id}_$index" }) { _, track ->
-                                val match = YandexConnectionManager.match(context, track.id)
-                                val current = match != null && controller?.currentMediaItem?.mediaId == match.id
-                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                    .background(if (current) accent.copy(alpha = 0.18f) else ink.copy(alpha = 0.12f))
-                                    .clickable { if (current && activeSpotifyCollectionKey == "yandex:${collection.id}") showFullPlayer = true else playYandexTrack(track, collection) }
-                                    .padding(horizontal = 10.dp, vertical = if (classic) 4.dp else 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    AsyncImage(model = track.cover, contentDescription = null,
-                                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
-                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                    Column(Modifier.weight(1f).padding(start = 11.dp)) {
-                                        Text(track.title, color = if (current) accent else ink, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(track.artist, color = ink.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    Icon(if (current && isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Воспроизвести на YouTube Music", tint = accent)
-                                }
-                            }
-                        }
-                    } else if (selectedTab == 1 && selectedLocalFiles) {
-                        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Локальная музыка", color = ink, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { selectedLocalFiles = false }) { Text("Закрыть", color = ink) }
-                        }
-                        if (localAudioLoading) CircularProgressIndicator(Modifier.size(20.dp), color = accent, strokeWidth = 2.dp)
-                        if (!localAudioGranted) {
-                            TextButton(onClick = { localPermissionLauncher.launch(localAudioPermission()) }) { Text("Разрешить доступ к музыке", color = accent) }
-                        } else if (localAudioTracks.isEmpty() && !localAudioLoading) {
-                            Text(localAudioError ?: "На устройстве не найдено аудиофайлов.", color = ink.copy(alpha = 0.7f))
-                        }
-                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (classic) 4.dp else 8.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)) {
-                            itemsIndexed(localAudioTracks, key = { _, track -> track.id }) { index, track ->
-                                val current = controller?.currentMediaItem?.mediaId == track.id
-                                val queued = playbackQueue.any { it.id == track.id }
-                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                    .background(if (current) accent.copy(alpha = 0.18f) else ink.copy(alpha = 0.12f))
-                                    .clickable {
-                                        if (current) showFullPlayer = true
-                                        else if (resolvingTrackId == null) startTrack(track, localAudioTracks, index)
-                                    }.padding(horizontal = 10.dp, vertical = if (classic) 4.dp else 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Box(Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)).background(ink.copy(alpha = 0.08f)),
-                                        contentAlignment = Alignment.Center) {
-                                        if (current) AnimatedPlayPauseIcon(isPlaying, accent, 24.dp)
-                                        else Icon(Icons.Rounded.MusicNote, null, tint = accent)
-                                    }
-                                    Column(Modifier.weight(1f).padding(start = 11.dp)) {
-                                        Text(track.title, color = if (current) accent else ink, fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(track.artist + " · " + formatDuration(track.durationSeconds), color = ink.copy(alpha = 0.68f),
-                                            style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    if (activeFlow == null) IconButton(onClick = { addTrackToQueue(track) }, enabled = !queued) {
-                                        Icon(if (queued) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.QueueMusic,
-                                            contentDescription = if (queued) "Уже в очереди" else "Добавить в очередь", tint = if (queued) accent else ink)
-                                    }
-                                }
-                            }
-                        }
-                    } else if (selectedTab == 2) {
-                        LazyColumn(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(if (classic) 4.dp else 10.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
-                        ) {
-                            itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
-                                val isCurrentTrack = controller?.currentMediaItem?.mediaId == track.id
-                                val alreadyQueued = playbackQueue.any { it.id == track.id }
-                                GlassCard(
-                                    modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(index),
-                                    shape = RoundedCornerShape(18.dp),
-                                    backgroundColor = if (isCurrentTrack) selectedTint else ink.copy(alpha = 36f / 255f),
-                                    borderColor = if (isCurrentTrack) accent else ink.copy(alpha = 0.2f),
-                                    onClick = {
-                                        if (resolvingTrackId == null && !isCurrentTrack) {
-                                            startTrack(track, displayedTracks, index)
-                                        } else if (isCurrentTrack) {
-                                            showFullPlayer = true
-                                        }
-                                    }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = if (classic) 4.dp else 9.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            Modifier.size(if (classic) 46.dp else 58.dp).clip(RoundedCornerShape(12.dp))
-                                                .background(ink.copy(alpha = 0.08f))
-                                        ) {
-                                            AsyncImage(
-                                                model = track.thumbnailUrl,
-                                                contentDescription = "Обложка ${track.title}",
-                                                modifier = Modifier.fillMaxSize(),
-                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                            )
-                                            if (isCurrentTrack) {
-                                                Box(
-                                                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    AnimatedPlayPauseIcon(isPlaying, ink, 26.dp)
-                                                }
-                                            }
-                                        }
-                                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                            Text(
-                                                track.title,
-                                                color = ink,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                style = MaterialTheme.typography.titleSmall
-                                            )
-                                            Text(
-                                                track.artist,
-                                                color = ink.copy(alpha = 0.70f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                modifier = Modifier.padding(top = 2.dp)
-                                            )
-                                            if (isCurrentTrack) {
-                                                Text(
-                                                    if (isPlaying) "Сейчас играет" else "Сейчас выбрано",
-                                                    color = accent,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    modifier = Modifier.padding(top = 3.dp)
-                                                )
-                                            }
-                                        }
-                                        if (activeFlow == null) IconButton(
-                                            onClick = { addTrackToQueue(track) },
-                                            enabled = !alreadyQueued
-                                        ) {
-                                            Icon(
-                                                if (alreadyQueued) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.QueueMusic,
-                                                contentDescription = if (alreadyQueued) "Уже в очереди" else "Добавить в очередь",
-                                                tint = if (alreadyQueued) accent else ink
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(if (selectedTab == 1 && libraryListView) 1 else 2),
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (classic) 4.dp else 8.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
-                    ) {
-                        if (selectedTab == 1 && selectedLibraryPlaylist == null && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && !selectedSpotifySavedTracks) {
-                            item(key = "youtube_library_header", span = { GridItemSpan(maxLineSpan) }) {
-                                LibrarySectionHeader("YouTube Music", youtubeExpanded) {
-                                    youtubeExpanded = !youtubeExpanded
-                                    libraryDisplayPrefs.edit { putBoolean("library_youtube_expanded", youtubeExpanded) }
-                                }
-                            }
-                            if (youtubeExpanded) {
-                            if (accountCookie.isBlank()) {
-                                item(key = "youtube_connect_hint", span = { GridItemSpan(maxLineSpan) }) {
-                                    Text("Подключите YouTube Music, чтобы увидеть плейлисты и альбомы.",
-                                        color = ink.copy(alpha = 0.65f),
-                                        style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                            items(accountPlaylists, key = { "account_playlist_${it.id}" }) { item ->
-                                GlassCard(
-                                    modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
-                                    shape = RoundedCornerShape(20.dp),
-                                    backgroundColor = if (selectedLibraryPlaylist?.id == item.id) selectedTint else ink.copy(alpha = 31f / 255f),
-                                    borderColor = if (selectedLibraryPlaylist?.id == item.id) accent else ink.copy(alpha = 38f / 255f),
-                                    onClick = {
-                                        if (!libraryPlaylistLoading) {
-                                            selectedLibraryPlaylist = item
-                                            libraryPlaylistTracks = emptyList()
-                                            scope.launch {
-                                                libraryPlaylistLoading = true
-                                                accountError = null
-                                                runCatching {
-                                                    accountRepository.loadPlaylistTracks(item.id, accountCookie, accountVisitorData, accountDataSyncId)
-                                                }.onSuccess { tracks ->
-                                                    libraryPlaylistTracks = tracks
-                                                    if (tracks.isEmpty()) accountError = "В плейлисте «${item.title}» не удалось найти композиции."
-                                                }.onFailure { error ->
-                                                    accountError = error.message ?: "Не удалось загрузить плейлист."
-                                                }
-                                                libraryPlaylistLoading = false
-                                            }
-                                        }
-                                    }
-                                ) {
-                                    LibraryCollectionContent(item.thumbnailUrl, item.title, item.subtitle, "Плейлист", libraryListView)
-                                }
-                            }
-                            items(accountAlbums, key = { "account_album_${it.id}" }) { item ->
-                                GlassCard(modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
-                                    shape = RoundedCornerShape(20.dp), backgroundColor = ink.copy(alpha = 31f / 255f),
-                                    borderColor = ink.copy(alpha = 38f / 255f),
-                                    onClick = {
-                                        if (!libraryPlaylistLoading && accountCookie.isNotBlank()) {
-                                            selectedLibraryPlaylist = item
-                                            libraryPlaylistTracks = emptyList()
-                                            scope.launch {
-                                                libraryPlaylistLoading = true
-                                                accountError = null
-                                                runCatching {
-                                                    accountRepository.loadPlaylistTracks(item.id, accountCookie, accountVisitorData, accountDataSyncId)
-                                                }.onSuccess { tracks ->
-                                                    libraryPlaylistTracks = tracks
-                                                    if (tracks.isEmpty()) accountError = "В альбоме «${item.title}» не удалось найти композиции."
-                                                }.onFailure { error ->
-                                                    accountError = error.message ?: "Не удалось загрузить альбом."
-                                                }
-                                                libraryPlaylistLoading = false
-                                            }
-                                        }
-                                    }) {
-                                    LibraryCollectionContent(item.thumbnailUrl, item.title, item.trackCount?.let { "$it треков" } ?: item.subtitle, "Альбом", libraryListView)
-                                }
-                            }
-                            }
-                            item(key = "spotify_library_header", span = { GridItemSpan(maxLineSpan) }) {
-                                LibrarySectionHeader("Spotify", spotifyExpanded) {
-                                    spotifyExpanded = !spotifyExpanded
-                                    libraryDisplayPrefs.edit { putBoolean("library_spotify_expanded", spotifyExpanded) }
-                                }
-                            }
-                            if (spotifyExpanded) {
-                            if (spotifyAccountName.isBlank()) {
-                                item(key = "spotify_connect_hint", span = { GridItemSpan(maxLineSpan) }) {
-                                    Text("Подключите Spotify, чтобы увидеть плейлисты и альбомы.",
-                                        color = ink.copy(alpha = 0.65f), style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                            if (spotifySavedTracks.isNotEmpty()) {
-                                item(key = "spotify_saved_tracks_folder") {
-                                    GlassCard(
-                                        modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
-                                        shape = RoundedCornerShape(20.dp),
-                                        backgroundColor = ink.copy(alpha = 31f / 255f),
-                                        borderColor = ink.copy(alpha = 38f / 255f),
-                                        onClick = {
-                                            selectedSpotifyPlaylist = null
-                                            selectedSpotifyAlbum = null
-                                            selectedSpotifySavedTracks = true
-                                        }
-                                    ) {
-                                        LibraryCollectionContent(spotifySavedTracks.firstOrNull()?.album?.images?.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
-                                            "Сохранённые треки", "${spotifySavedTracks.size} треков", "Сохранённые треки", libraryListView)
-                                    }
-                                }
-                            }
-                            items(spotifyPlaylists.distinctBy { it.id }, key = { "spotify_playlist_${it.id}" }) { playlist ->
-                                GlassCard(modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
-                                    shape = RoundedCornerShape(20.dp), backgroundColor = ink.copy(alpha = 31f / 255f),
-                                    borderColor = ink.copy(alpha = 38f / 255f),
-                                    onClick = {
-                                        if (!spotifyPlaylistLoading) {
-                                            selectedSpotifyPlaylist = playlist
-                                            selectedSpotifyAlbum = null
-                                            libraryPlaylistTracks = emptyList()
-                                            spotifyPlaylistTracks = emptyList()
-                                            scope.launch {
-                                                spotifyPlaylistLoading = true
-                                                runCatching { SpotifyConnectionManager.loadPlaylist(context, playlist.id) }
-                                                    .onSuccess { spotifyPlaylistTracks = it }
-                                                    .onFailure { spotifyError = it.message ?: "Не удалось загрузить плейлист Spotify." }
-                                                spotifyPlaylistLoading = false
-                                            }
-                                        }
-                                    }) {
-                                    LibraryCollectionContent(playlist.images.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
-                                        playlist.name, "${playlist.tracks?.total ?: 0} треков", "Плейлист", libraryListView)
-                                }
-                            }
-                            items(spotifyAlbums.distinctBy { it.id }, key = { "spotify_album_${it.id}" }) { album ->
-                                GlassCard(
-                                    modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(0),
-                                    shape = RoundedCornerShape(20.dp),
-                                    backgroundColor = if (selectedSpotifyAlbum?.id == album.id) selectedTint else ink.copy(alpha = 31f / 255f),
-                                    borderColor = if (selectedSpotifyAlbum?.id == album.id) accent else ink.copy(alpha = 38f / 255f),
-                                    onClick = {
-                                        if (!spotifyAlbumLoading) {
-                                            selectedSpotifyAlbum = album
-                                            spotifyAlbumTracks = emptyList()
-                                            spotifyAlbumLoading = true
-                                            scope.launch {
-                                                runCatching { SpotifyConnectionManager.loadAlbum(context, album.id) }
-                                                    .onSuccess { loaded -> spotifyAlbumTracks = loaded.tracks }
-                                                    .onFailure { error ->
-                                                        spotifyError = error.message ?: "Не удалось загрузить альбом Spotify."
-                                                    }
-                                                spotifyAlbumLoading = false
-                                            }
-                                        }
-                                    }
-                                ) {
-                                    LibraryCollectionContent(album.images.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
-                                        album.name, "${album.totalTracks} треков", "Альбом", libraryListView)
-                                }
-                            }
-                            }
-                            if (yandexConnected) {
-                                item(key = "yandex_library_header", span = { GridItemSpan(maxLineSpan) }) {
-                                    LibrarySectionHeader("Яндекс Музыка", yandexExpanded) {
-                                        yandexExpanded = !yandexExpanded
-                                        libraryDisplayPrefs.edit { putBoolean("library_yandex_expanded", yandexExpanded) }
-                                    }
-                                }
-                                if (yandexExpanded) {
-                                    if (yandexLoading) item(key = "yandex_loading", span = { GridItemSpan(maxLineSpan) }) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            CircularProgressIndicator(Modifier.size(18.dp), color = accent, strokeWidth = 2.dp)
-                                            Spacer(Modifier.width(8.dp))
-                                            Text("Синхронизация Яндекс Музыки…", color = ink, style = MaterialTheme.typography.bodySmall)
-                                        }
-                                    }
-                                    items(yandexLibrary?.collections.orEmpty(), key = { "yandex_collection_${it.id}" }) { collection ->
-                                        GlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
-                                            backgroundColor = ink.copy(alpha = 0.12f), borderColor = ink.copy(alpha = 0.15f),
-                                            onClick = { selectedYandexCollection = collection }) {
-                                            LibraryCollectionContent(collection.cover, collection.title, "${collection.tracks.size} треков", collection.type, libraryListView)
-                                        }
-                                    }
-                                    if (!yandexLoading && yandexLibrary?.collections.isNullOrEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                                        TextButton(onClick = { refreshYandex() }) { Text("Обновить библиотеку", color = accent) }
-                                    }
-                                }
-                            }
-                            item(key = "local_library_header", span = { GridItemSpan(maxLineSpan) }) {
-                                LibrarySectionHeader("Локальные файлы", localExpanded) {
-                                    localExpanded = !localExpanded
-                                    libraryDisplayPrefs.edit { putBoolean("library_local_expanded", localExpanded) }
-                                }
-                            }
-                            if (localExpanded) {
-                                if (!localAudioGranted) {
-                                    item(key = "local_permission", span = { GridItemSpan(maxLineSpan) }) {
-                                        Column {
-                                            Text("Разрешите доступ к аудиофайлам на устройстве.", color = ink.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall)
-                                            Row {
-                                                TextButton(onClick = { localPermissionLauncher.launch(localAudioPermission()) }) {
-                                                    Text("Разрешить", color = accent)
-                                                }
-                                                TextButton(onClick = {
-                                                    context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                                        "package:${context.packageName}".toUri()))
-                                                }) { Text("Настройки доступа", color = ink) }
-                                            }
-                                        }
-                                    }
-                                } else if (localAudioLoading) {
-                                    item(key = "local_loading", span = { GridItemSpan(maxLineSpan) }) {
-                                        CircularProgressIndicator(Modifier.size(20.dp), color = accent, strokeWidth = 2.dp)
-                                    }
-                                } else if (localAudioTracks.isNotEmpty()) {
-                                    item(key = "local_collection") {
-                                        GlassCard(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp),
-                                            backgroundColor = ink.copy(alpha = 0.12f), borderColor = ink.copy(alpha = 0.15f),
-                                            onClick = { selectedLocalFiles = true }) {
-                                            if (libraryListView) {
-                                                Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                    Box(Modifier.size(width = 66.dp, height = 46.dp).clip(RoundedCornerShape(10.dp))
-                                                        .background(accent.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
-                                                        Icon(Icons.Rounded.LibraryMusic, null, tint = accent, modifier = Modifier.size(26.dp))
-                                                    }
-                                                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                                        Text("Музыка на устройстве", color = ink, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                        Text("${localAudioTracks.size} треков", color = ink.copy(alpha = 0.72f), style = MaterialTheme.typography.bodySmall)
-                                                    }
-                                                }
-                                            } else {
-                                                Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                                                    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))
-                                                        .background(accent.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
-                                                        Icon(Icons.Rounded.LibraryMusic, null, tint = accent, modifier = Modifier.size(44.dp))
-                                                    }
-                                                    Text("Музыка на устройстве", color = ink, fontWeight = FontWeight.Bold, maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
-                                                    Text("${localAudioTracks.size} треков", color = ink.copy(alpha = 0.72f), style = MaterialTheme.typography.bodySmall)
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    item(key = "local_empty", span = { GridItemSpan(maxLineSpan) }) {
-                                        Text(localAudioError ?: "На устройстве не найдено аудиофайлов.", color = ink.copy(alpha = 0.68f),
-                                            style = MaterialTheme.typography.bodySmall)
-                                    }
-                                }
-                            }
-                        }
-                        if (selectedTab == 1 && selectedLibraryPlaylist != null) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Text(selectedLibraryPlaylist?.title.orEmpty(), color = ink,
-                                        fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall,
-                                        modifier = Modifier.weight(1f))
-                                    TextButton(onClick = {
-                                        selectedLibraryPlaylist = null
-                                        libraryPlaylistTracks = emptyList()
-                                        accountError = null
-                                    }) { Text("Закрыть", color = ink) }
-                                }
-                            }
-                            if (libraryPlaylistLoading) item(span = { GridItemSpan(maxLineSpan) }) {
-                                CircularProgressIndicator(Modifier.size(20.dp), color = ink, strokeWidth = 2.dp)
-                            }
-                            if (!libraryPlaylistLoading && libraryPlaylistTracks.isEmpty()) {
-                                item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Text(accountError ?: "В этом разделе пока нет треков.",
-                                        color = ink.copy(alpha = 0.72f),
-                                        modifier = Modifier.padding(vertical = 12.dp))
-                                }
-                            }
-                            items(libraryPlaylistTracks, key = { "youtube_library_track_${it.id}" },
-                                span = { GridItemSpan(maxLineSpan) }) { track ->
-                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                    .background(ink.copy(alpha = 34f / 255f))
-                                    .clickable { startTrack(track, libraryPlaylistTracks, libraryPlaylistTracks.indexOf(track)) }
-                                    .padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    AsyncImage(model = track.thumbnailUrl, contentDescription = null,
-                                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
-                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                                    Column(Modifier.weight(1f).padding(start = 11.dp)) {
-                                        Text(track.title, color = ink, fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(track.artist, color = ink.copy(alpha = 0.68f),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Воспроизвести",
-                                        tint = accent)
-                                }
-                            }
-                        }
-                        if (selectedTab == 1 && selectedLibraryPlaylist == null && (spotifyAccountName.isNotBlank() || selectedSpotifyAlbum != null || selectedSpotifyPlaylist != null || selectedSpotifySavedTracks || spotifySavedTracks.isNotEmpty())) {
-                            if (selectedSpotifySavedTracks) {
-                                item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically) {
-                                        Text("Сохранённые треки", color = ink, fontWeight = FontWeight.Bold,
-                                            style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                                        TextButton(onClick = { selectedSpotifySavedTracks = false }) {
-                                            Text("Закрыть", color = ink)
-                                        }
-                                    }
-                                }
-                                items(spotifySavedTracks, key = { "spotify_saved_track_detail_${it.id}" },
-                                    span = { GridItemSpan(maxLineSpan) }) { track ->
-                                    val trackPlaying = isPlaying && currentTitle.equals(track.name, ignoreCase = true)
-                                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                        .background(if (trackPlaying) playingTint else ink.copy(alpha = 34f / 255f))
-                                        .clickable { playSpotifyTrack(track) }
-                                        .padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically) {
-                                        AsyncImage(
-                                            model = track.album?.images?.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
-                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                        )
-                                        Column(Modifier.weight(1f).padding(start = 11.dp)) {
-                                            Text(track.name, color = if (trackPlaying) accent else ink,
-                                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(if (trackPlaying) "СЕЙЧАС ИГРАЕТ · " + track.artists.joinToString(", ") { it.name }
-                                                else track.artists.joinToString(", ") { it.name },
-                                                color = ink.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall,
-                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        Icon(if (trackPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            contentDescription = if (trackPlaying) "Сейчас играет" else "Найти на YouTube Music",
-                                            tint = accent)
-                                    }
-                                }
-                            } else if (selectedSpotifyPlaylist != null) {
-                                item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(selectedSpotifyPlaylist?.name.orEmpty(), color = ink, fontWeight = FontWeight.Bold,
-                                            style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                                        TextButton(onClick = { selectedSpotifyPlaylist = null; spotifyPlaylistTracks = emptyList() }) {
-                                            Text("Закрыть", color = ink)
-                                        }
-                                    }
-                                }
-                                if (spotifyPlaylistLoading) item(span = { GridItemSpan(maxLineSpan) }) {
-                                    CircularProgressIndicator(Modifier.size(20.dp), color = ink, strokeWidth = 2.dp)
-                                }
-                                items(spotifyPlaylistTracks, key = { "spotify_playlist_track_${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { track ->
-                                    val trackPlaying = isPlaying && currentTitle.equals(track.name, ignoreCase = true)
-                                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                        .background(if (trackPlaying) playingTint else ink.copy(alpha = 34f / 255f))
-                                        .clickable { playSpotifyPlaylistTrack(track) }.padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically) {
-                                        AsyncImage(
-                                            model = track.album?.images?.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
-                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                        )
-                                        Column(Modifier.weight(1f).padding(start = 11.dp)) {
-                                            Text(track.name, color = if (trackPlaying) accent else ink,
-                                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(if (trackPlaying) "СЕЙЧАС ИГРАЕТ · " + track.artists.joinToString(", ") { it.name }
-                                                else track.artists.joinToString(", ") { it.name },
-                                                color = ink.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall,
-                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        Icon(if (trackPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            contentDescription = if (trackPlaying) "Сейчас играет" else "Найти на YouTube Music",
-                                            tint = accent)
-                                    }
-                                }
-                            } else if (selectedSpotifyAlbum != null) {
-                                item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically) {
-                                        Text(selectedSpotifyAlbum?.name.orEmpty(), color = ink,
-                                            fontWeight = FontWeight.Bold,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            modifier = Modifier.weight(1f))
-                                        TextButton(onClick = {
-                                            selectedSpotifyAlbum = null
-                                            spotifyAlbumTracks = emptyList()
-                                        }) { Text("Закрыть", color = ink) }
-                                    }
-                                }
-                                if (spotifyAlbumLoading) {
-                                    item(span = { GridItemSpan(maxLineSpan) }) {
-                                        CircularProgressIndicator(Modifier.size(20.dp), color = ink,
-                                            strokeWidth = 2.dp)
-                                    }
-                                }
-                                items(spotifyAlbumTracks, key = { "spotify_album_track_${it.id}" },
-                                    span = { GridItemSpan(maxLineSpan) }) { track ->
-                                    val trackPlaying = isPlaying && currentTitle.equals(track.name, ignoreCase = true)
-                                    Row(
-                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                                            .background(if (trackPlaying) playingTint else ink.copy(alpha = 34f / 255f))
-                                            .clickable { playSpotifyAlbumTrack(track) }
-                                            .padding(horizontal = 12.dp, vertical = if (classic) 4.dp else 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        AsyncImage(
-                                            model = track.album?.images?.maxByOrNull { (it.width ?: 0) * (it.height ?: 0) }?.url,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(9.dp)),
-                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                        )
-                                        Column(Modifier.weight(1f).padding(start = 11.dp)) {
-                                            Text(track.name, color = if (trackPlaying) accent else ink,
-                                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(if (trackPlaying) "СЕЙЧАС ИГРАЕТ · " + track.artists.joinToString(", ") { it.name }
-                                                else track.artists.joinToString(", ") { it.name },
-                                                color = ink.copy(alpha = 0.68f), style = MaterialTheme.typography.bodySmall,
-                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        Icon(if (trackPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            contentDescription = if (trackPlaying) "Сейчас играет" else "Найти на YouTube Music",
-                                            tint = accent)
-                                    }
-                                }
-                            }
-                        }
-                        itemsIndexed(displayedTracks, key = { _, track -> track.pageUrl }) { index, track ->
-                            GlassCard(
-                                modifier = Modifier.fillMaxWidth().animateItem().fadeInOnAppear(index),
-                                shape = RoundedCornerShape(20.dp),
-                                backgroundColor = if (selectedTab == 2) ink.copy(alpha = 42f / 255f) else ink.copy(alpha = 31f / 255f),
-                                borderColor = if (selectedTab == 2) ink.copy(alpha = 64f / 255f) else ink.copy(alpha = 38f / 255f),
-                                onClick = {
-                                    if (resolvingTrackId == null) {
-                                        startTrack(track, displayedTracks, index)
-                                    }
-                                }
-                            ) {
-                                Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                                    Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))) {
-                                        AsyncImage(
-                                            model = track.thumbnailUrl, contentDescription = "Обложка ${track.title}",
-                                            modifier = Modifier.fillMaxSize(),
-                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                                        )
-                                    }
-                                    Text(
-                                        track.title, modifier = Modifier.padding(top = 10.dp), color = ink,
-                                        fontWeight = FontWeight.Bold, maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                    Text(
-                                        track.artist, modifier = Modifier.padding(top = 2.dp),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = ink.copy(alpha = 0.72f), maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val alreadyQueued = playbackQueue.any { it.id == track.id }
-                                    if (activeFlow == null) TextButton(
-                                        onClick = { addTrackToQueue(track) },
-                                        enabled = !alreadyQueued,
-                                        modifier = Modifier.padding(top = 2.dp)
-                                    ) {
-                                        if (alreadyQueued) {
-                                            Icon(Icons.Rounded.Check, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("В очереди", color = accent, style = MaterialTheme.typography.labelMedium)
-                                        } else {
-                                            Text("＋ В очередь", color = accent, style = MaterialTheme.typography.labelMedium)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    }
+                    CollectionTracks()
                 }
             }
-        }
+
+            val tabEnter = remember { Animatable(1f) }
+            LaunchedEffect(selectedTab) {
+                tabEnter.snapTo(0f)
+                tabEnter.animateTo(1f, tween(360, easing = FastOutSlowInEasing))
+            }
+            Column(Modifier.fillMaxSize()
+                .graphicsLayer {
+                    alpha = tabEnter.value
+                    translationY = (1f - tabEnter.value) * 28.dp.toPx()
+                }
+                .padding(horizontal = if (classic) 12.dp else 20.dp)
+                .then(if (selectedTab == 0) Modifier.verticalScroll(rememberScrollState()) else Modifier)) {
+                when (selectedTab) {
+                    0 -> HomeTab()
+                    4 -> DownloadsTab()
+                    3 -> SettingsTab()
+                    else -> LibraryTab()
+                }
+            }
 
     if (showGoogleLogin) {
         YouTubeMusicLoginDialog(
