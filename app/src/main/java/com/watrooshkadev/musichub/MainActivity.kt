@@ -167,6 +167,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.imageLoader
 import com.watrooshkadev.musichub.core.player.MusicPlaybackService
+import com.watrooshkadev.musichub.core.player.SleepTimer
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.watrooshkadev.musichub.core.player.TrackWaveform
 import com.watrooshkadev.musichub.core.player.analyzeLocal
 import com.watrooshkadev.musichub.integrations.youtube.YouTubeMusicRepository
@@ -493,6 +495,12 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     var continuous by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("continuous", false)) }
     var showFlowInfo by remember { mutableStateOf(false) }
     var activeFlow by remember { mutableStateOf<FlowOptions?>(null) }
+    var trackRepeat by rememberSaveable { mutableStateOf(TrackRepeat.OFF) }
+    fun queueOffset(offset: Int) = trackRepeat.offsetIndex(queueIndex, playbackQueue.size, offset, activeFlow != null)
+    fun setTrackRepeat(mode: TrackRepeat) {
+        trackRepeat = mode
+        controller?.repeatMode = if (mode == TrackRepeat.ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+    }
     var flowJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var refillJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var skipWaiting by remember { mutableStateOf(false) }
@@ -1062,6 +1070,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     fun startTrack(track: YouTubeTrack, queue: List<YouTubeTrack>, index: Int, shouldPlay: Boolean = true, resumePositionMs: Long = 0L, spotifyCollectionKey: String? = null, skipsLeft: Int = 5): kotlinx.coroutines.Job {
         if (spotifyCollectionKey != "hub-flow") exitFlow()
         val request = requestId.incrementAndGet()
+        val sleepStops = MusicPlaybackService.sleepStops
         if (spotifyCollectionKey?.startsWith("yandex:") != true) yandexPlaybackJob?.cancel()
         return scope.launch {
             activeSpotifyCollectionKey = spotifyCollectionKey
@@ -1072,7 +1081,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
             try {
                 if (track.pendingMatch()) {
                     val match = matchQueueEntry(track)
-                    if (request != requestId.get()) return@launch
+                    if (request != requestId.get() || sleepStops != MusicPlaybackService.sleepStops) return@launch
                     val updated = queue.toMutableList().apply { set(index, match) }.distinctBy { it.id }
                     startTrack(match, updated, updated.indexOfFirst { it.id == match.id }, shouldPlay,
                         resumePositionMs, spotifyCollectionKey, skipsLeft)
@@ -1097,7 +1106,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 if (offlineTracks.any { it.id == track.id }) error("Данные сохранённого трека недоступны")
                 val audioStream = resolvedStreamsByTrack[track.id]
                     ?: resolvePlayback(track).also { resolvedStreamsByTrack[track.id] = it }
-                if (request != requestId.get()) return@launch
+                if (request != requestId.get() || sleepStops != MusicPlaybackService.sleepStops) return@launch
                 currentVideoUrl = audioStream.videoUrl
                 audioStream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[track.id] = it }
                 if (audioStream.videoUrl.isNullOrBlank()) videoUrlsByTrack.remove(track.id)
@@ -1123,7 +1132,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 status = "Подключаем аудиопоток: ${track.title}"
             } catch (error: Throwable) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
-                if (request != requestId.get()) return@launch
+                if (request != requestId.get() || sleepStops != MusicPlaybackService.sleepStops) return@launch
                 val following = queue.getOrNull(index + 1)
                 if (shouldPlay && error is RecordingUnavailable && following != null && skipsLeft > 0) {
                     status = "Пропускаем недоступную запись: ${track.title}"
@@ -1162,6 +1171,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
 
     fun playSpotifyCollectionTrack(track: SpotifyTrack, collection: List<SpotifyTrack>, collectionKey: String) {
         if (resolvingTrackId != null) return
+        val sleepStops = MusicPlaybackService.sleepStops
         val selectedIndex = collection.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         scope.launch {
             status = "Открываем композицию…"
@@ -1194,6 +1204,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
 
                 val firstMatch = selectedCached ?: findSpotifyYouTubeTrack(track)
                     ?: throw IllegalStateException("Не удалось найти трек в YouTube Music.")
+                if (sleepStops != MusicPlaybackService.sleepStops) return@launch
                 activeSpotifyCollectionKey = collectionKey
                 startTrack(firstMatch, listOf(firstMatch), 0, spotifyCollectionKey = collectionKey)
 
@@ -1298,6 +1309,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     fun playYandexTrack(track: YandexTrack, collection: YandexCollection) {
         if (resolvingTrackId != null) return
         yandexPlaybackJob?.cancel()
+        val sleepStops = MusicPlaybackService.sleepStops
         yandexPlaybackJob = scope.launch {
             val key = "yandex:${collection.id}"
             val selectedIndex = collection.tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
@@ -1305,6 +1317,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
             try {
                 yandexProgress = "Ищем трек на YouTube Music…"
                 val first = findYandexMatch(track) ?: error("Не найдено соответствие на YouTube Music")
+                if (sleepStops != MusicPlaybackService.sleepStops) return@launch
                 val cached = ordered.drop(1).map { YandexConnectionManager.match(context, it.id) }
                 if (cached.all { it != null }) {
                     val queue = (listOf(first) + cached.filterNotNull()).distinctBy { it.id }
@@ -1435,10 +1448,12 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         refillJob?.cancel()
         refillJob = null
         skipWaiting = false
+        val sleepStops = MusicPlaybackService.sleepStops
         val wasActive = activeFlow != null
         flowJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 val mix = flowCandidates(options, controller?.currentMediaItem?.mediaId)
+                if (sleepStops != MusicPlaybackService.sleepStops) return@launch
                 val player = controller
                 if (player == null || resolvingTrackId != null) {
                     Toast.makeText(context, "Плеер переключает трек. Повторите применение.", Toast.LENGTH_SHORT).show()
@@ -1485,9 +1500,14 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     fun refillFlow(options: FlowOptions) {
         if (refillJob != null || flowJob != null || resolvingTrackId != null) return
         val player = controller ?: return
+        val sleepStops = MusicPlaybackService.sleepStops
         refillJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 val mix = flowCandidates(options, player.currentMediaItem?.mediaId)
+                if (sleepStops != MusicPlaybackService.sleepStops) {
+                    skipWaiting = false
+                    return@launch
+                }
                 if (activeFlow != options || player !== controller || resolvingTrackId != null) return@launch
                 val current = playbackQueue.getOrNull(queueIndex) ?: return@launch
                 if (current.id != player.currentMediaItem?.mediaId) return@launch
@@ -1623,7 +1643,13 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
 
     DisposableEffect(controller) {
         val mediaController = controller
+        if (mediaController?.repeatMode == Player.REPEAT_MODE_ONE) trackRepeat = TrackRepeat.ONE
+        else if (trackRepeat == TrackRepeat.ONE) mediaController?.repeatMode = Player.REPEAT_MODE_ONE
         val listener = object : Player.Listener {
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                if (repeatMode == Player.REPEAT_MODE_ONE) trackRepeat = TrackRepeat.ONE
+                else if (trackRepeat == TrackRepeat.ONE) trackRepeat = TrackRepeat.OFF
+            }
             override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 when (playbackState) {
@@ -1636,8 +1662,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                         val ended = playbackQueue.getOrNull(queueIndex)
                         if (ended != null && mediaController?.currentMediaItem?.mediaId == ended.id &&
                             mediaController.playWhenReady && resolvingTrackId == null) {
-                            val next = queueIndex + 1
-                            if (next in playbackQueue.indices) {
+                            val next = queueOffset(1)
+                            if (next != null) {
                                 startTrack(playbackQueue[next], playbackQueue, next, spotifyCollectionKey = activeSpotifyCollectionKey)
                             } else if (activeFlow != null) {
                                 activeFlow?.let { refillFlow(it) }
@@ -1681,9 +1707,9 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     val resumePosition = mediaController.currentPosition.coerceAtLeast(0L)
                     Log.w("MusicHubPlayer", "Playback source failed; trying next fallback at ${resumePosition}ms")
                     status = "Переключаем источник аудио…"
+                    // Preserve playWhenReady, including a pause from the sleep timer.
                     mediaController.setMediaItem(fallback, resumePosition)
                     mediaController.prepare()
-                    mediaController.play()
                 } else {
                     status = "Ошибка воспроизведения (${error.errorCodeName}): ${error.message ?: "нет ответа сервера"}"
                 }
@@ -1827,20 +1853,20 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     }
 
     fun playQueueOffset(offset: Int) {
-        val nextIndex = queueIndex + offset
         if (offset > 0 && activeFlow != null) {
             val skipped = playbackQueue.getOrNull(queueIndex)
             if (skipped != null && currentPosition < 30000L) {
                 val prefs = context.getSharedPreferences("flow_skips", 0)
                 prefs.edit { putInt(skipped.id, (prefs.getInt(skipped.id, 0) + 1).coerceAtMost(10)) }
             }
-            if (nextIndex > playbackQueue.lastIndex) {
+            if (queueIndex + offset > playbackQueue.lastIndex) {
                 skipWaiting = true
                 activeFlow?.let { refillFlow(it) }
                 return
             }
         }
-        val nextTrack = playbackQueue.getOrNull(nextIndex) ?: return
+        val nextIndex = queueOffset(offset) ?: return
+        val nextTrack = playbackQueue[nextIndex]
         val activeController = controller
         if (offset == 1 && activeController != null &&
             activeController.currentMediaItemIndex + 1 < activeController.mediaItemCount &&
@@ -1853,6 +1879,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     }
 
     fun closeCurrentPlayback() {
+        MusicPlaybackService.setSleepTimer(SleepTimer.Off)
+        setTrackRepeat(TrackRepeat.OFF)
         exitFlow()
         yandexPlaybackJob?.cancel()
         activeSpotifyCollectionKey = null
@@ -2052,7 +2080,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                     Modifier.weight(1f).padding(start = 12.dp))
                                 IconButton(
                                     onClick = { playQueueOffset(-1) },
-                                    enabled = queueIndex > 0 && resolvingTrackId == null,
+                                    enabled = queueOffset(-1) != null && resolvingTrackId == null,
                                     modifier = Modifier.size(40.dp)
                                 ) {
                                     Icon(Icons.Rounded.SkipPrevious, contentDescription = "Предыдущий трек",
@@ -2066,7 +2094,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 }
                                 IconButton(
                                     onClick = { playQueueOffset(1) },
-                                    enabled = queueIndex >= 0 && (queueIndex < playbackQueue.lastIndex || activeFlow != null) && resolvingTrackId == null,
+                                    enabled = (queueOffset(1) != null || activeFlow != null) && resolvingTrackId == null,
                                     modifier = Modifier.size(40.dp)
                                 ) {
                                     Icon(Icons.Rounded.SkipNext, contentDescription = "Следующий трек",
@@ -4050,8 +4078,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     }
 
     if (showFullPlayer && currentTitle.isNotBlank()) {
-        val canGoBack = queueIndex > 0 && resolvingTrackId == null
-        val canGoForward = queueIndex >= 0 && (queueIndex < playbackQueue.lastIndex || activeFlow != null) && resolvingTrackId == null
+        val canGoBack = queueOffset(-1) != null && resolvingTrackId == null
+        val canGoForward = (queueOffset(1) != null || activeFlow != null) && resolvingTrackId == null
         ModalBottomSheet(
             onDismissRequest = { showFullPlayer = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -4172,7 +4200,10 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     StaggerIn(4) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically) {
+                            RepeatButton(if (wave != null && trackRepeat == TrackRepeat.ALL) TrackRepeat.OFF else trackRepeat,
+                                flow = wave != null, ink = ink, onChange = ::setTrackRepeat)
                             PlayerIconButton(
+                                modifier = Modifier.weight(1f, fill = false),
                                 onClick = { playQueueOffset(-1) },
                                 enabled = canGoBack,
                                 size = 64.dp
@@ -4185,6 +4216,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 onClick = { if (controller?.isPlaying == true) controller?.pause() else controller?.play() }
                             )
                             PlayerIconButton(
+                                modifier = Modifier.weight(1f, fill = false),
                                 onClick = { playQueueOffset(1) },
                                 enabled = canGoForward,
                                 size = 64.dp
@@ -4192,6 +4224,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 Icon(Icons.Rounded.SkipNext, contentDescription = "Следующий трек",
                                     tint = ink, modifier = Modifier.size(38.dp))
                             }
+                            SleepTimerButton(ink)
                         }
                     }
                     Spacer(Modifier.height(14.dp))

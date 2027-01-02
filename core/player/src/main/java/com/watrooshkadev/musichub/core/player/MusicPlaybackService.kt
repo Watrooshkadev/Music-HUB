@@ -1,7 +1,11 @@
 package com.watrooshkadev.musichub.core.player
 
-import android.util.Log
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import androidx.media3.common.Player
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
@@ -24,6 +28,8 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.util.EventLogger
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.chromium.net.CronetEngine
 import java.util.concurrent.Executors
 import java.util.concurrent.ConcurrentHashMap
@@ -35,6 +41,7 @@ class MusicPlaybackService : MediaSessionService() {
     private val listening by lazy { ListeningRecorder(this) { player } }
     private var mediaSession: MediaSession? = null
     private var crossfadeController: CrossfadeController? = null
+
     private var cronetEngine: CronetEngine? = null
     @Volatile private var cache: SimpleCache? = null
     @Volatile private var offlineSourceFactory: CacheDataSource.Factory? = null
@@ -44,6 +51,37 @@ class MusicPlaybackService : MediaSessionService() {
     private val transferLocks = ConcurrentHashMap<String, java.util.concurrent.locks.ReentrantLock>()
     private fun transferLock(id: String) = transferLocks.getOrPut(id) { java.util.concurrent.locks.ReentrantLock() }
     private val savedSources by lazy { getSharedPreferences("hub_offline_sources_v2", MODE_PRIVATE) }
+
+    private val timerHandler = Handler(Looper.getMainLooper())
+    private val timerTick = object : Runnable {
+        override fun run() {
+            val deadline = timerState.value as? SleepTimer.Deadline ?: return
+            val now = SystemClock.elapsedRealtime()
+            val remaining = deadline.remainingMs(now)
+            if (remaining == 0L) {
+                finishSleepTimer()
+                return
+            }
+            crossfadeController?.setSleepGain(deadline.gain(now))
+            timerHandler.postDelayed(this, minOf(remaining, if (remaining <= 10_000L) 50L else 1_000L))
+        }
+    }
+
+    private fun updateSleepTimer(timer: SleepTimer) {
+        timerHandler.removeCallbacks(timerTick)
+        timerState.value = timer
+        crossfadeController?.pauseAtTrackEnd(timer == SleepTimer.EndOfTrack)
+        crossfadeController?.setSleepGain(1f)
+        if (timer is SleepTimer.Deadline) timerTick.run()
+    }
+
+    private fun finishSleepTimer() {
+        sleepStops++
+        player?.pause()
+        getSharedPreferences("music_hub_playback", MODE_PRIVATE).edit()
+            .putBoolean("play_when_ready", false).apply()
+        updateSleepTimer(SleepTimer.Off)
+    }
 
     private fun storedItem(id: String): androidx.media3.common.MediaItem? {
         val raw = savedSources.getString(id, null) ?: return null
@@ -220,7 +258,12 @@ class MusicPlaybackService : MediaSessionService() {
             return instance
         }
 
-        val sourceListener = object : androidx.media3.common.Player.Listener {
+        val sourceListener = object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM &&
+                    timerState.value == SleepTimer.EndOfTrack) finishSleepTimer()
+            }
+
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 val item = mediaItem ?: return
                 if (item.localConfiguration != null && storedItem(item.mediaId) == null) currentSources[item.mediaId] = item
@@ -372,7 +415,11 @@ class MusicPlaybackService : MediaSessionService() {
     override fun onDestroy() {
         listening.sample(stop = true)
         player?.removeListener(listening)
-        if (runningService === this) runningService = null
+        timerHandler.removeCallbacks(timerTick)
+        if (runningService === this) {
+            timerState.value = SleepTimer.Off
+            runningService = null
+        }
         crossfadeController?.release()
         crossfadeController = null
         offlineSourceFactory = null
@@ -391,6 +438,19 @@ class MusicPlaybackService : MediaSessionService() {
 
     companion object {
         @Volatile private var runningService: MusicPlaybackService? = null
+
+        private val timerState = MutableStateFlow<SleepTimer>(SleepTimer.Off)
+        val sleepTimer = timerState.asStateFlow()
+        // Async stream lookups started before a sleep stop must not resume playback.
+        var sleepStops = 0L
+            private set
+
+        @androidx.annotation.MainThread
+        fun setSleepTimer(timer: SleepTimer): Boolean {
+            val service = runningService ?: return false
+            service.updateSleepTimer(timer)
+            return true
+        }
 
         fun savedMediaItem(id: String): androidx.media3.common.MediaItem? = runningService?.storedItem(id)
         fun activeMediaItem(id: String): androidx.media3.common.MediaItem? = runningService?.currentSources?.get(id)

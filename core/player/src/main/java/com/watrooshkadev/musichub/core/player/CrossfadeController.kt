@@ -37,6 +37,21 @@ internal class CrossfadeController(
     private var fadeLength = 1L
     private var baseVolume = 1f
     private var closed = false
+    private var sleepGain = 1f
+    private val effectiveVolume get() = baseVolume * sleepGain
+
+    // Both decoders must follow the timer, including across a player handoff.
+    fun setSleepGain(gain: Float) {
+        if (gain == sleepGain) return
+        if (!fading && sleepGain == 1f) baseVolume = primary.volume
+        sleepGain = gain
+        if (!fading) primary.volume = effectiveVolume
+    }
+
+    fun pauseAtTrackEnd(enabled: Boolean) {
+        if (enabled) reset()
+        primary.pauseAtEndOfMediaItems = enabled
+    }
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -64,7 +79,7 @@ internal class CrossfadeController(
         }
         val auxiliary = incoming
         incoming = null
-        if (fading) primary.volume = baseVolume
+        if (fading) primary.volume = effectiveVolume
         fading = false
         autoAdvanced = false
         fromItem = null
@@ -98,7 +113,7 @@ internal class CrossfadeController(
 
     private fun tick() {
         val configured = durationSeconds().coerceIn(0, 12) * 1000L
-        if (configured == 0L || !primary.playWhenReady ||
+        if (configured == 0L || primary.pauseAtEndOfMediaItems || !primary.playWhenReady ||
             primary.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
             reset()
             return
@@ -155,8 +170,8 @@ internal class CrossfadeController(
             }
             val fraction = ((primary.currentPosition - fadeStart).toFloat() / fadeLength).coerceIn(0f, 1f)
             val angle = fraction * Math.PI / 2
-            primary.volume = baseVolume * cos(angle).toFloat()
-            auxiliary.volume = baseVolume * sin(angle).toFloat()
+            primary.volume = effectiveVolume * cos(angle).toFloat()
+            auxiliary.volume = effectiveVolume * sin(angle).toFloat()
             if (fraction >= 1f) transfer(auxiliary, nextIndex)
             return
         }
@@ -164,7 +179,7 @@ internal class CrossfadeController(
         if (remaining <= configured && remaining > MIN_OVERLAP_MS && primary.isPlaying &&
             auxiliary.playbackState == Player.STATE_READY &&
             auxiliary.duration != C.TIME_UNSET && auxiliary.duration > remaining + MIN_OVERLAP_MS) {
-            baseVolume = primary.volume
+            if (sleepGain == 1f) baseVolume = primary.volume
             fadeStart = primary.currentPosition
             fadeLength = remaining - 50L
             fading = true
@@ -188,7 +203,7 @@ internal class CrossfadeController(
         auxiliary.repeatMode = old.repeatMode
         auxiliary.shuffleModeEnabled = old.shuffleModeEnabled
         auxiliary.playbackParameters = old.playbackParameters
-        auxiliary.volume = baseVolume
+        auxiliary.volume = effectiveVolume
         old.volume = 0f
         promote(auxiliary)
         old.removeListener(this)
@@ -208,7 +223,7 @@ internal class CrossfadeController(
             mediaItem == nextItem && auxiliary.isPlaying) {
             // A delayed ticker may miss the last frame before automatic advance.
             primary.volume = 0f
-            auxiliary.volume = baseVolume
+            auxiliary.volume = effectiveVolume
             autoAdvanced = true
         } else {
             reset()
