@@ -470,7 +470,7 @@ class MusicPlaybackService : MediaSessionService() {
 
         const val ACTION_CLEAR_TRACK_CACHE = "com.watrooshkadev.musichub.CLEAR_TRACK_CACHE"
         const val TAG = "MusicHubNetwork"
-        const val USER_AGENT = "Music HUB/0.4.0 (Android)"
+        const val USER_AGENT = "Music HUB/0.5.0 (Android)"
         val cronetExecutor = Executors.newFixedThreadPool(4) { runnable ->
             Thread(runnable, "MusicHub-Cronet").apply { isDaemon = true }
         }
