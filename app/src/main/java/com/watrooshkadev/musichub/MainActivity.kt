@@ -1424,7 +1424,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     ?: song.yandex?.let { YandexConnectionManager.match(context, it.id) }
             }
         }
-        return buildFlow(context, options, library, history, popularTracks, current, repository::searchSongs)
+        return buildFlow(context, options, library, history, popularTracks, current, repository::searchSongs, repository::relatedSongs)
     }
 
     fun launchFlow(options: FlowOptions) {
@@ -1442,6 +1442,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     return@launch
                 }
                 showQueueDialog = false
+                context.saveFlow(options)
                 activeFlow = options
                 startTrack(mix.first(), mix.take(4), 0, spotifyCollectionKey = "hub-flow")
             } finally {
@@ -1472,8 +1473,14 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 if (next != null) {
                     if (skipWaiting || (ended && player.playWhenReady)) {
                         skipWaiting = false
-                        startTrack(next, playbackQueue, queueIndex + 1, spotifyCollectionKey = "hub-flow")
+                        val allowed = playbackQueue.filter(options::accepts)
+                        val target = allowed.firstOrNull { it.id == next.id } ?: return@launch
+                        startTrack(target, allowed, allowed.indexOf(target), spotifyCollectionKey = "hub-flow")
                     } else if (!hadNext) refreshUpcomingQueue()
+                } else if (!options.accepts(current)) {
+                    player.pause()
+                    exitFlow()
+                    Toast.makeText(context, "Подходящих записей больше нет", Toast.LENGTH_SHORT).show()
                 } else if (ended && player.playWhenReady && playbackQueue.size == 1) {
                     skipWaiting = false
                     startTrack(current, listOf(current), 0, spotifyCollectionKey = "hub-flow")
@@ -1495,6 +1502,49 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
             }
         }
         refillJob?.start()
+    }
+
+    fun configureFlow(options: FlowOptions) {
+        val current = playbackQueue.getOrNull(queueIndex)
+        if (activeFlow == null || current == null) {
+            context.saveFlow(options)
+            launchFlow(options)
+            return
+        }
+        if (flowJob != null || resolvingTrackId != null) return
+        val previousSeed = activeFlow?.seed
+        context.saveFlow(options)
+        refillJob?.cancel()
+        refillJob = null
+        activeFlow = options
+        skipWaiting = false
+        // A dislike can advance immediately using an eligible song already in the buffer.
+        val next = playbackQueue.drop(queueIndex + 1).firstOrNull(options::accepts)
+        if (!options.accepts(current) && next != null && options.seed == previousSeed) {
+            startTrack(next, listOf(next), 0, spotifyCollectionKey = "hub-flow")
+            return
+        }
+        // Keep the current song playing while new preferences replace upcoming choices.
+        playbackQueue = listOf(current)
+        queueIndex = 0
+        refreshUpcomingQueue()
+        skipWaiting = !options.accepts(current)
+        if (skipWaiting) controller?.pause()
+        refillFlow(options)
+    }
+
+    fun seedFlow(seed: FlowSeed) {
+        val settings = context.flowPreferences()
+        launchFlow(settings.copy(mode = FlowMode.PERSONAL, seed = seed))
+    }
+
+    fun seedCurrent(byTrack: Boolean) {
+        val track = playbackQueue.getOrNull(queueIndex) ?: return
+        val source = if (byTrack) FlowSeed(track.title, tracks = listOf(track))
+            else FlowSeed(track.artist, artist = track.artist)
+        showFlowInfo = false
+        if (activeFlow != null) configureFlow(context.flowPreferences().copy(mode = FlowMode.PERSONAL, seed = source))
+        else seedFlow(source)
     }
 
     LaunchedEffect(controller) {
@@ -2122,7 +2172,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                         }
                     } else Text("MUSIC HUB", color = accent,
                         style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                    Text("Музыка без границ", color = ink,
+                    Text(homeGreeting(), color = ink,
                         style = if (classic) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(top = 4.dp, bottom = if (classic) 3.dp else 16.dp))
                     if (classic) Text("Слушай, создавай, открывай новое", color = ink.copy(alpha = 0.65f),
@@ -2216,7 +2266,10 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     if (query.trim().length < 2) {
                         if (!showAllMusicCategories && selectedMusicCategory == null) {
                             FlowPanel(activeFlow, flowJob != null, currentArtist,
-                                start = { launchFlow(it) }, stop = { exitFlow() })
+                                start = { configureFlow(it) }, stop = { exitFlow() })
+                            PersonalHome(ink, history, favoriteTracks, repository, wave = { seedFlow(it) }) { tracks, index ->
+                                startTrack(tracks[index], tracks, index)
+                            }
                         }
                         if (showAllMusicCategories) {
                             Row(
@@ -2995,7 +3048,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     }
                 }
                 if (selectedTab == 1 && section == LibrarySection.PLAYLISTS) {
-                    Playlists(ink) { tracks, index -> startTrack(tracks[index], tracks, index) }
+                    Playlists(ink, wave = { seedFlow(it) }) { tracks, index -> startTrack(tracks[index], tracks, index) }
                 } else if (selectedTab == 1 && section == LibrarySection.STATS) {
                     ListeningStats(ink)
                 } else if (unified) {
@@ -3805,7 +3858,17 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     if (showFlowInfo && wave != null) {
         FlowNowPlaying(wave, currentTitle, currentArtist, queueIndex == playbackQueue.lastIndex,
             dismiss = { showFlowInfo = false },
-            leave = { exitFlow() })
+            leave = { exitFlow() },
+            feedback = { more ->
+                playbackQueue.getOrNull(queueIndex)?.let { track ->
+                    configureFlow(wave.feedback(track, more))
+                    showFlowInfo = false
+                    Toast.makeText(context, if (more) "Будем чаще подбирать похожую музыку"
+                        else "Трек скрыт в HUB Flow", Toast.LENGTH_SHORT).show()
+                }
+            },
+            apply = { configureFlow(it) },
+            seed = { seedCurrent(it) })
     } else if (showQueueDialog && wave == null) {
         Dialog(onDismissRequest = { showQueueDialog = false }) {
             Surface(
@@ -3969,8 +4032,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                     tint = ink, modifier = Modifier.size(32.dp))
                             }
                             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                if (wave == null) Text("СЕЙЧАС ИГРАЕТ", style = MaterialTheme.typography.labelLarge,
-                                    color = ink.copy(alpha = 0.78f), fontWeight = FontWeight.Bold)
+                                if (wave == null) StartFlowButton { seedCurrent(it) }
                             }
                             if (currentVideoUrl != null) {
                                 PlayerIconButton(onClick = { videoEnabled = !videoEnabled }, size = 44.dp) {
@@ -4098,7 +4160,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     Spacer(Modifier.height(14.dp))
                     StaggerIn(5) {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Text(if (wave != null) wave.mode.label else "В очереди · ${if (queueIndex >= 0) queueIndex + 1 else 0} / ${playbackQueue.size}",
+                            Text(if (wave != null) wave.label else "В очереди · ${if (queueIndex >= 0) queueIndex + 1 else 0} / ${playbackQueue.size}",
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = ink.copy(alpha = 0.72f))
                         }

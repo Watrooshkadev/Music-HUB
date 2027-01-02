@@ -261,6 +261,34 @@ class YouTubeMusicRepository {
     }
 
 
+    suspend fun recentArtistUploads(artist: String): List<YouTubeTrack> = withContext(Dispatchers.IO) {
+        initializeExtractor()
+        val name = artist.removeSuffix(" - Topic").trim()
+        if (name.length < 2) return@withContext emptyList()
+        val service = ServiceList.YouTube
+        val query = service.searchQHFactory.fromQuery("$name official music", listOf("videos"), "")
+        val extractor = service.getSearchExtractor(query)
+        extractor.fetchPage()
+        val now = java.time.OffsetDateTime.now()
+        val cutoff = now.minusDays(90)
+        extractor.initialPage.items.filterIsInstance<StreamInfoItem>().filter { item ->
+            val uploaded = item.uploadDate?.offsetDateTime() ?: return@filter false
+            val uploader = item.uploaderName.orEmpty()
+            val channel = uploader.removeSuffix(" - Topic").removeSuffix("VEVO").trim()
+            channel.equals(name, ignoreCase = true) && (item.isUploaderVerified || uploader.endsWith(" - Topic")) &&
+                item.duration in 45L..900L && !uploaded.isBefore(cutoff) && !uploaded.isAfter(now)
+        }.sortedByDescending { it.uploadDate?.offsetDateTime() }.toTracks().take(6)
+    }
+
+    suspend fun relatedSongs(track: YouTubeTrack): List<YouTubeTrack> = withContext(Dispatchers.IO) {
+        if (!track.pageUrl.startsWith("https://")) return@withContext emptyList()
+        initializeExtractor()
+        val extractor = ServiceList.YouTube.getStreamExtractor(track.pageUrl)
+        extractor.fetchPage()
+        extractor.relatedItems?.items.orEmpty().filterIsInstance<StreamInfoItem>()
+            .filter { it.duration in 60L..720L }.toTracks().filterNot { it.id == track.id }
+    }
+
     suspend fun searchSongs(query: String): List<YouTubeTrack> = withContext(Dispatchers.IO) {
         require(query.trim().length >= 2) { "Введите минимум два символа" }
         initializeExtractor()

@@ -27,7 +27,7 @@ internal fun continuation(currentId: String, candidates: List<YouTubeTrack>) =
     candidates.distinctBy { it.id }.filterNot { it.id == currentId }.shuffled().take(30)
 
 @Composable
-private fun observeStore(name: String): Pair<SharedPreferences, Map<String, *>> {
+internal fun observeStore(name: String): Pair<SharedPreferences, Map<String, *>> {
     val context = LocalContext.current
     val prefs = remember(context, name) { context.getSharedPreferences(name, Context.MODE_PRIVATE) }
     var data by remember(prefs) { mutableStateOf(prefs.all) }
@@ -85,7 +85,7 @@ internal fun AddSongButton(color: Color, resolve: suspend () -> YouTubeTrack?) {
 }
 
 @Composable
-internal fun Playlists(ink: Color, play: (List<YouTubeTrack>, Int) -> Unit) {
+internal fun Playlists(ink: Color, wave: (FlowSeed) -> Unit, play: (List<YouTubeTrack>, Int) -> Unit) {
     val (prefs, data) = observeStore("hub_playlists")
     var selected by remember { mutableStateOf<String?>(null) }
     var name by remember { mutableStateOf("") }
@@ -127,7 +127,10 @@ internal fun Playlists(ink: Color, play: (List<YouTubeTrack>, Int) -> Unit) {
                 }) { Text("Удалить") } },
                 dismissButton = { TextButton(onClick = { deleting = false }) { Text("Отмена") } })
             if (tracks.isEmpty()) Text("В плейлисте пока нет треков")
-            else Button(onClick = { play(tracks, 0) }) { Text("Слушать · ${tracks.size}") }
+            else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { play(tracks, 0) }) { Text("Слушать · ${tracks.size}") }
+                FlowBadge { wave(FlowSeed(key, tracks = tracks)) }
+            }
             LazyColumn {
                 items(tracks.size) { i ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
