@@ -17,7 +17,7 @@ import java.io.File
 import java.util.UUID
 
 internal data class YandexDeviceCode(val code: String, val url: String, val deviceCode: String, val expires: Long, val interval: Long)
-internal data class YandexTrack(val id: String, val title: String, val artist: String, val seconds: Long, val cover: String?)
+internal data class YandexTrack(val id: String, val title: String, val artist: String, val seconds: Long, val cover: String?, val podcast: Boolean? = false)
 internal data class YandexCollection(val id: String, val title: String, val type: String, val cover: String?, val tracks: List<YandexTrack>)
 internal data class YandexLibrary(val name: String, val collections: List<YandexCollection>, val warnings: List<String> = emptyList())
 
@@ -110,14 +110,23 @@ internal object YandexConnectionManager {
     private fun cover(value: String?): String? = value?.takeIf { it.isNotBlank() && it != "null" }?.replace("%%", "400x400")?.let {
         if (it.startsWith("https://")) it else if (it.startsWith("http://")) it.replaceFirst("http://", "https://") else "https://$it"
     }
+    internal fun isPodcast(obj: JSONObject): Boolean {
+        fun marked(item: JSONObject): Boolean =
+            listOf("type", "trackType", "albumType", "genre").any {
+                item.optString(it).lowercase() in setOf("podcast", "podcasts", "podcast-episode", "podcast_episode", "episode")
+            } || item.optBoolean("isPodcast") || item.optJSONObject("podcastEpisodeInfo") != null
+        return marked(obj) || objects(obj.optJSONArray("albums")).any(::marked)
+    }
+
     private fun track(obj: JSONObject): YandexTrack? {
         val id = obj.optString("id").takeIf { it.isNotBlank() } ?: return null
         val title = obj.optString("title").takeIf { it.isNotBlank() } ?: return null
         val artist = objects(obj.optJSONArray("artists")).map { it.optString("name") }.filter { it.isNotBlank() }.joinToString(", ")
-        return YandexTrack(id, title, artist, obj.optLong("durationMs") / 1000, cover(obj.optString("coverUri")))
+        return YandexTrack(id, title, artist, obj.optLong("durationMs") / 1000, cover(obj.optString("coverUri")), isPodcast(obj))
     }
-    private fun serialize(t: YandexTrack) = JSONObject().put("id", t.id).put("title", t.title).put("artist", t.artist).put("seconds", t.seconds).put("cover", t.cover)
-    private fun deserialize(obj: JSONObject) = YandexTrack(obj.getString("id"), obj.getString("title"), obj.optString("artist"), obj.optLong("seconds"), obj.optString("cover").takeIf { it.isNotBlank() && it != "null" })
+    private fun serialize(t: YandexTrack) = JSONObject().put("id", t.id).put("title", t.title).put("artist", t.artist).put("seconds", t.seconds).put("cover", t.cover).put("podcast", t.podcast)
+    private fun deserialize(obj: JSONObject) = YandexTrack(obj.getString("id"), obj.getString("title"), obj.optString("artist"), obj.optLong("seconds"), obj.optString("cover").takeIf { it.isNotBlank() && it != "null" },
+        if (obj.has("podcast")) obj.optBoolean("podcast") else null)
     fun cached(context: Context): YandexLibrary? = runCatching {
         val obj = read(libraryFile(context)) ?: return null
         YandexLibrary(obj.getString("name"), objects(obj.optJSONArray("collections")).map { item ->
@@ -201,7 +210,10 @@ internal object YandexConnectionManager {
                     val detail = get("/albums/${enc(id)}/with-tracks") as JSONObject
                     val volumes = detail.optJSONArray("volumes")
                     val rows = if (volumes == null) emptyList() else (0 until volumes.length()).flatMap { objects(volumes.optJSONArray(it)) }
-                    val tracks = hydrate(rows)
+                    val hydrated = hydrate(rows)
+                    val tracks = if (isPodcast(detail) || isPodcast(album)) {
+                        hydrated.map { it.copy(podcast = true) }
+                    } else hydrated
                     collections[key] = YandexCollection(key, detail.optString("title").ifBlank { "Альбом" }, "Альбом", cover(detail.optString("coverUri")), tracks)
                 }
             }

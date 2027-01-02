@@ -510,7 +510,10 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     }
 
     LaunchedEffect(yandexConnected) {
-        if (yandexConnected && yandexLibrary == null) refreshYandex()
+        // Older caches lack the content type. Keep them available while refreshing.
+        if (yandexConnected && yandexLibrary?.collections?.any { group ->
+                group.tracks.any { it.podcast == null }
+            } != false) refreshYandex()
     }
     LaunchedEffect(yandexShowLogin, yandexLoginAttempt) {
         if (!yandexShowLogin) return@LaunchedEffect

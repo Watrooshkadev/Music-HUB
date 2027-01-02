@@ -25,4 +25,15 @@ class HubLibraryTest {
         assertEquals(2, songs.size)
         assertEquals(track, songs.last().yandex)
     }
+
+    @Test fun excludesPodcastAcrossCollectionsWithoutFilteringMusicByTitle() {
+        val song = YandexTrack("12", "Подкаст", "Группа", 3000, null)
+        val episode = YandexTrack("34", "Выпуск", "Автор", 180, null)
+        val liked = YandexCollection("likes", "Любимые", "Плейлист", null, listOf(song, episode))
+        val podcast = YandexCollection("album:1", "Шоу", "Альбом", null,
+            listOf(episode.copy(id = "34:1", podcast = true)))
+        val library = YandexLibrary("user", listOf(liked, podcast))
+        assertEquals(song, hubSongs(emptyList(), emptyList(), emptyList(), emptyList(), library).single().yandex)
+        assertEquals(2, liked.tracks.size)
+    }
 }

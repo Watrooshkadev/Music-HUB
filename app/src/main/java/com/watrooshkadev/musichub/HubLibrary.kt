@@ -42,8 +42,15 @@ internal fun hubSongs(local: List<YouTubeTrack>, offline: List<YouTubeTrack>, fa
             add(HubSong(song.name, song.artists.joinToString(", ") { it.name },
                 song.durationMs / 1000L, "Spotify", spotify = song))
         }
-        library?.collections?.forEach { group ->
-            group.tracks.forEach { add(HubSong(it.title, it.artist, it.seconds, "Яндекс Музыка", yandex = it)) }
+        // An album may identify an episode even when its playlist entry lacks metadata.
+        val collections = library?.collections.orEmpty()
+        val episodes = collections.asSequence().flatMap { it.tracks.asSequence() }
+            .filter { it.podcast == true }.map { it.id.substringBefore(':') }.toSet()
+        for (group in collections) {
+            for (track in group.tracks) {
+                if (track.id.substringBefore(':') in episodes) continue
+                add(HubSong(track.title, track.artist, track.seconds, "Яндекс Музыка", yandex = track))
+            }
         }
     }
     val keys = mutableMapOf<String, String>()
