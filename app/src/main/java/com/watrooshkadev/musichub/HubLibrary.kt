@@ -10,7 +10,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import coil.compose.AsyncImage
+import androidx.activity.compose.BackHandler
 import com.music.spotify.models.SpotifyTrack
 import com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack
 import kotlinx.coroutines.CancellationException
@@ -56,9 +63,30 @@ internal fun hubSongs(local: List<YouTubeTrack>, offline: List<YouTubeTrack>, fa
     return seen.values.sortedBy { it.title.lowercase() }
 }
 
+
+internal enum class LibrarySection(val label: String) {
+    ALL("Все треки"), SOURCES("Сервисы"), HISTORY("История")
+}
+
 @Composable
-internal fun HubLibraryDialog(
-    songs: List<HubSong>, onClose: () -> Unit, clear: (() -> Unit)?,
+internal fun LibrarySections(selected: LibrarySection, ink: Color, accent: Color, select: (LibrarySection) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        LibrarySection.entries.forEach { section ->
+            val active = section == selected
+            Column(Modifier.weight(1f).selectable(active, role = Role.Tab) { select(section) },
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(section.label, Modifier.padding(vertical = 12.dp), maxLines = 1,
+                    color = if (active) accent else ink.copy(alpha = 0.75f),
+                    style = MaterialTheme.typography.labelLarge)
+                Box(Modifier.fillMaxWidth().height(2.dp).background(if (active) accent else ink.copy(alpha = 0.12f)))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun HubLibraryContent(
+    songs: List<HubSong>, ink: Color, accent: Color, clear: (() -> Unit)?,
     cached: (HubSong) -> YouTubeTrack?,
     resolve: suspend (HubSong) -> YouTubeTrack?,
     search: suspend (String) -> List<YouTubeTrack>,
@@ -93,64 +121,69 @@ internal fun HubLibraryDialog(
             (sequenceOf(track) + following).distinctBy { it.id }.take(50).toList()
         }
         play(track, queue)
-        onClose()
+        editing = null
     }
-    Dialog(onDismissRequest = onClose) {
-        Surface(shape = MaterialTheme.shapes.extraLarge) {
-            Column(Modifier.fillMaxWidth().fillMaxHeight(0.82f).padding(16.dp)) {
-                val target = editing
-                Text(if (target != null) "Выберите версию" else if (clear != null) "История" else "Все треки",
-                    style = MaterialTheme.typography.titleLarge)
+    BackHandler(editing != null) { editing = null }
+    CompositionLocalProvider(LocalContentColor provides ink) {
+        Column(Modifier.fillMaxSize()) {
+            val target = editing
+            if (target == null) {
+                OutlinedTextField(query, { query = it }, singleLine = true,
+                    label = { Text("Трек, исполнитель или сервис") },
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = ink, unfocusedTextColor = ink,
+                        unfocusedLabelColor = ink.copy(alpha = 0.7f), focusedLabelColor = accent,
+                        focusedBorderColor = accent, unfocusedBorderColor = ink.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth())
+            } else Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { editing = null }) { Text("Назад", color = accent) }
+                Text("Выберите версию · ${target.title}", maxLines = 1)
+            }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error)
+            LazyColumn(Modifier.weight(1f)) {
                 if (target == null) {
-                    OutlinedTextField(query, { query = it }, singleLine = true,
-                        label = { Text("Трек, исполнитель или сервис") }, modifier = Modifier.fillMaxWidth())
-                } else Text("${target.title} · ${target.artist}")
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error)
-                LazyColumn(Modifier.weight(1f)) {
-                    if (target == null) {
-                        if (visible.isEmpty()) item { Text("Нет треков", Modifier.padding(vertical = 16.dp)) }
-                        items(visible) { song ->
-                            Row(Modifier.fillMaxWidth().clickable(enabled = !busy) {
-                                runAction {
-                                    val track = song.direct ?: resolve(song)
-                                    if (track == null) message = "Совпадение не найдено. Нажмите «Версия»."
-                                    else start(song, track)
-                                }
-                            }, verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
-                                    Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(listOf(song.artist, song.source).filter { it.isNotBlank() }.joinToString(" · "),
-                                        style = MaterialTheme.typography.bodySmall)
-                                }
-                                if (song.direct == null) TextButton(enabled = !busy, onClick = {
-                                    runAction {
-                                        options = search("${song.title} ${song.artist}")
-                                        if (options.isEmpty()) message = "Других версий не найдено"
-                                        else editing = song
-                                    }
-                                }) { Text("Версия") }
+                    if (visible.isEmpty()) item { Text("Нет треков", Modifier.padding(vertical = 16.dp)) }
+                    items(visible) { song ->
+                        Row(Modifier.fillMaxWidth().clickable(enabled = !busy) {
+                            runAction {
+                                val track = song.direct ?: resolve(song)
+                                if (track == null) message = "Совпадение не найдено. Нажмите «Версия»."
+                                else start(song, track)
                             }
-                        }
-                    } else {
-                        items(options) { track ->
-                            Text("${track.title}\n${track.artist} · ${track.durationSeconds / 60}:${(track.durationSeconds % 60).toString().padStart(2, '0')}",
-                                Modifier.fillMaxWidth().clickable {
-                                    save(target, track)
-                                    start(target, track)
-                                }.padding(vertical = 12.dp))
+                        }, verticalAlignment = Alignment.CenterVertically) {
+                            val cover = song.direct?.thumbnailUrl ?: song.spotify?.album?.images?.firstOrNull()?.url ?: song.yandex?.cover
+                            Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(ink.copy(alpha = 0.1f)),
+                                contentAlignment = Alignment.Center) {
+                                if (cover.isNullOrBlank()) Text("♫", color = accent)
+                                else AsyncImage(cover, null, Modifier.fillMaxSize())
+                            }
+                            Column(Modifier.weight(1f).padding(start = 10.dp, top = 10.dp, bottom = 10.dp)) {
+                                Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(listOf(song.artist, song.source).filter { it.isNotBlank() }.joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (song.direct == null) TextButton(enabled = !busy, onClick = {
+                                runAction {
+                                    options = search("${song.title} ${song.artist}")
+                                    if (options.isEmpty()) message = "Других версий не найдено"
+                                    else editing = song
+                                }
+                            }) { Text("Версия", color = accent) }
                         }
                     }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    if (clear != null && songs.isNotEmpty()) TextButton(onClick = {
-                        if (confirm) { clear(); confirm = false } else confirm = true
-                    }) { Text(if (confirm) "Удалить всё?" else "Очистить") }
-                    TextButton(onClick = { if (target != null) editing = null else onClose() }) {
-                        Text(if (target != null) "Назад" else "Закрыть")
+                } else {
+                    items(options) { track ->
+                        Text("${track.title}\n${track.artist} · ${track.durationSeconds / 60}:${(track.durationSeconds % 60).toString().padStart(2, '0')}",
+                            Modifier.fillMaxWidth().clickable {
+                                save(target, track)
+                                start(target, track)
+                            }.padding(vertical = 12.dp))
                     }
                 }
             }
+            if (clear != null && songs.isNotEmpty()) TextButton(onClick = {
+                if (confirm) { clear(); confirm = false } else confirm = true
+            }) { Text(if (confirm) "Удалить всё?" else "Очистить") }
         }
     }
 }

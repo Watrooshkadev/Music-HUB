@@ -475,8 +475,10 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var hubOpen by remember { mutableStateOf(false) }
-    var historyOpen by remember { mutableStateOf(false) }
+    var section by remember { mutableStateOf(LibrarySection.ALL) }
+    val hubOpen = section == LibrarySection.ALL
+    val historyOpen = section == LibrarySection.HISTORY
+    val unified = selectedTab == 1 && (hubOpen || historyOpen)
     val historyPrefs = remember(context) { context.getSharedPreferences("recent_tracks", 0) }
     var history by remember(historyPrefs) { mutableStateOf(loadPlaybackSnapshot(historyPrefs)?.queue.orEmpty()) }
     var lastHeard by remember { mutableStateOf<String?>(null) }
@@ -1273,35 +1275,6 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         playSpotifyCollectionTrack(track, spotifyAlbumTracks.toList(), "album:${selectedSpotifyAlbum?.id.orEmpty()}")
     }
 
-    if (hubOpen || historyOpen) {
-        val songs = if (historyOpen) remember(history) { history.map { HubSong(it, "") } }
-        else remember(localAudioTracks, localAudioGranted, offlineTracks, favoriteTracks, spotifySavedTracks, yandexLibrary) {
-            hubSongs(if (localAudioGranted) localAudioTracks else emptyList(), offlineTracks,
-                favoriteTracks, spotifySavedTracks, yandexLibrary)
-        }
-        HubLibraryDialog(
-            songs = songs,
-            onClose = { hubOpen = false; historyOpen = false },
-            clear = if (historyOpen) ({
-                history = emptyList()
-                historyPrefs.edit { clear() }
-            }) else null,
-            cached = { song ->
-                song.spotify?.let { SpotifyConnectionManager.getCachedYouTubeTrack(context, it.id) }
-                    ?: song.yandex?.let { YandexConnectionManager.match(context, it.id) }
-            },
-            resolve = { song ->
-                song.spotify?.let { findSpotifyYouTubeTrack(it) } ?: song.yandex?.let { findYandexMatch(it) }
-            },
-            search = { repository.searchSongs(it) },
-            save = { song, track ->
-                song.spotify?.let { SpotifyConnectionManager.saveYouTubeMatch(context, it.id, track) }
-                song.yandex?.let { YandexConnectionManager.saveMatch(context, it.id, track) }
-            },
-            play = { track, queue -> startTrack(track, queue, queue.indexOf(track).coerceAtLeast(0)) }
-        )
-    }
-
     LaunchedEffect(controller) {
         var lastSnapshotSaveAt = 0L
         while (true) {
@@ -1622,6 +1595,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         if (currentTitle.isNotBlank()) miniDismissX.snapTo(0f)
     }
 
+    BackHandler(enabled = selectedTab == 1 && !hubOpen) { section = LibrarySection.ALL }
     BackHandler(enabled = selectedTab == 1 && (selectedLibraryPlaylist != null || selectedSpotifyPlaylist != null || selectedSpotifyAlbum != null || selectedSpotifySavedTracks || selectedLocalFiles || selectedYandexCollection != null)) {
         selectedYandexCollection = null
         selectedLocalFiles = false
@@ -2714,7 +2688,12 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                         }
                     }
                 }
-                if (selectedTab == 1 && !selectedLocalFiles && selectedYandexCollection == null && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && !selectedSpotifySavedTracks) {
+                if (selectedTab == 1 && selectedLibraryPlaylist == null && !selectedLocalFiles &&
+                    selectedYandexCollection == null && selectedSpotifyPlaylist == null &&
+                    selectedSpotifyAlbum == null && !selectedSpotifySavedTracks) {
+                    LibrarySections(section, ink, accent) { section = it }
+                }
+                if (selectedTab == 1 && !unified && !selectedLocalFiles && selectedYandexCollection == null && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && !selectedSpotifySavedTracks) {
                     if (accountCookie.isBlank()) {
                         Box(
                             modifier = Modifier
@@ -2742,7 +2721,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             modifier = Modifier.padding(bottom = 8.dp))
                     }
                 }
-                if (displayedTracks.isNotEmpty()) {
+                if (!unified && displayedTracks.isNotEmpty()) {
                     Row(Modifier.fillMaxWidth().padding(bottom = 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(
@@ -2784,7 +2763,36 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                         }
                     }
                 }
-                if (displayedTracks.isEmpty() && selectedTab != 1) {
+                if (unified) {
+                    val songs = if (historyOpen) remember(history) { history.map { HubSong(it, "") } }
+                    else remember(localAudioTracks, localAudioGranted, offlineTracks, favoriteTracks, spotifySavedTracks, yandexLibrary) {
+                        hubSongs(if (localAudioGranted) localAudioTracks else emptyList(), offlineTracks,
+                            favoriteTracks, spotifySavedTracks, yandexLibrary)
+                    }
+                    androidx.compose.runtime.key(section) {
+                        HubLibraryContent(
+                            songs = songs,
+                            ink = ink, accent = accent,
+                            clear = if (historyOpen) ({
+                                history = emptyList()
+                                historyPrefs.edit { clear() }
+                            }) else null,
+                            cached = { song ->
+                                song.spotify?.let { SpotifyConnectionManager.getCachedYouTubeTrack(context, it.id) }
+                                    ?: song.yandex?.let { YandexConnectionManager.match(context, it.id) }
+                            },
+                            resolve = { song ->
+                                song.spotify?.let { findSpotifyYouTubeTrack(it) } ?: song.yandex?.let { findYandexMatch(it) }
+                            },
+                            search = { repository.searchSongs(it) },
+                            save = { song, track ->
+                                song.spotify?.let { SpotifyConnectionManager.saveYouTubeMatch(context, it.id, track) }
+                                song.yandex?.let { YandexConnectionManager.saveMatch(context, it.id, track) }
+                            },
+                            play = { track, queue -> startTrack(track, queue, queue.indexOf(track).coerceAtLeast(0)) }
+                        )
+                    }
+                } else if (displayedTracks.isEmpty() && selectedTab != 1) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
                             when {
@@ -2964,12 +2972,6 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
                     ) {
                         if (selectedTab == 1 && selectedLibraryPlaylist == null && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && !selectedSpotifySavedTracks) {
-                            item(key = "hub_library", span = { GridItemSpan(maxLineSpan) }) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                    TextButton(onClick = { hubOpen = true }) { Text("Все треки", color = accent) }
-                                    TextButton(onClick = { historyOpen = true }) { Text("История", color = accent) }
-                                }
-                            }
                             item(key = "youtube_library_header", span = { GridItemSpan(maxLineSpan) }) {
                                 LibrarySectionHeader("YouTube Music", youtubeExpanded) {
                                     youtubeExpanded = !youtubeExpanded

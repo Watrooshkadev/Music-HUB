@@ -31,7 +31,7 @@ Music HUB is an independent Android music player built with Kotlin and Jetpack C
 - Tile and list views in the Glass theme.
 
 ### Unified library and history
-- Open **Библиотека → Все треки** to search device audio, downloads, YouTube Music favorites, Spotify saved tracks and loaded Yandex Music collections. Local files require audio access.
+- Opening **Библиотека** shows **Все треки** by default. Switch to **Сервисы** for individual collections. Search device audio, downloads, YouTube Music favorites, Spotify saved tracks and loaded Yandex Music collections. Local files require audio access.
 - Matching title, artist and duration are grouped with preference for local and downloaded copies. The queue includes up to 50 playable tracks starting at the selection, looking ahead up to 100 rows and skipping unresolved entries.
 - Use **Версия** on a Spotify or Yandex Music entry to choose a YouTube Music recording. The choice is cached on the device.
 - **Библиотека → История** lists the 100 most recent distinct tracks observed playing by the app. Tap **Очистить** and confirm to clear it.
