@@ -108,7 +108,7 @@ internal fun FlowNowPlaying(options: FlowOptions, title: String, artist: String,
                 if (artist.isNotBlank()) Text(artist, color = Color.White.copy(alpha = 0.85f),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
-            Text("Очередь формируется по мере прослушивания. HUB Flow подбирает следующие треки с учётом ваших предпочтений и пропусков.",
+            Text("HUB Flow подбирает музыку по мере прослушивания, учитывая ваши предпочтения и пропуски.",
                 color = Color.White, style = MaterialTheme.typography.bodyMedium,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             if (waiting) Text("Подбираем следующий трек…", color = Color(0xffb5faff))

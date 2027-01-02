@@ -489,6 +489,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     val historyOpen = section == LibrarySection.HISTORY
     val unified = selectedTab == 1 && section != LibrarySection.SOURCES
     var continuous by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("continuous", false)) }
+    var showFlowInfo by remember { mutableStateOf(false) }
     var activeFlow by remember { mutableStateOf<FlowOptions?>(null) }
     var flowJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var refillJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -499,6 +500,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         skipWaiting = false
         flowJob?.cancel()
         flowJob = null
+        showFlowInfo = false
         activeFlow = null
         if (activeSpotifyCollectionKey == "hub-flow") activeSpotifyCollectionKey = null
     }
@@ -1427,6 +1429,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     Toast.makeText(context, status, Toast.LENGTH_SHORT).show()
                     return@launch
                 }
+                showQueueDialog = false
                 activeFlow = options
                 startTrack(mix.first(), mix.take(4), 0, spotifyCollectionKey = "hub-flow")
             } finally {
@@ -2506,7 +2509,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                             Text(track.artist, color = ink.copy(alpha = 0.7f), maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                                         }
-                                        IconButton(onClick = { addTrackToQueue(track) }, enabled = !alreadyQueued, modifier = Modifier.size(48.dp)) {
+                                        if (activeFlow == null) IconButton(onClick = { addTrackToQueue(track) }, enabled = !alreadyQueued, modifier = Modifier.size(48.dp)) {
                                             Icon(if (alreadyQueued) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.QueueMusic,
                                                 contentDescription = if (alreadyQueued) "В очереди" else "Добавить в очередь",
                                                 tint = if (alreadyQueued) accent else ink, modifier = Modifier.size(20.dp))
@@ -2556,7 +2559,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                                 overflow = TextOverflow.Ellipsis,
                                                 style = MaterialTheme.typography.bodySmall)
                                             val alreadyQueued = playbackQueue.any { it.id == track.id }
-                                            TextButton(
+                                            if (activeFlow == null) TextButton(
                                                 onClick = { addTrackToQueue(track) },
                                                 enabled = !alreadyQueued,
                                                 modifier = Modifier.padding(top = 0.dp)
@@ -2626,7 +2629,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             val alreadyQueued = playbackQueue.any { it.id == track.id }
-                                            TextButton(
+                                            if (activeFlow == null) TextButton(
                                                 onClick = { addTrackToQueue(track) },
                                                 enabled = !alreadyQueued,
                                                 modifier = Modifier.padding(top = 2.dp)
@@ -2669,7 +2672,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             }
                             IconButton(onClick = {
                                 if (controller?.currentMediaItem?.mediaId == track.id || playbackQueue.any { it.id == track.id }) {
-                                    Toast.makeText(context, "Сначала уберите трек из очереди", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, if (activeFlow != null) "Трек используется в HUB Flow" else "Сначала уберите трек из очереди", Toast.LENGTH_SHORT).show()
                                 } else {
                                     scope.launch {
                                         try {
@@ -3093,7 +3096,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                         Text(track.artist + " · " + formatDuration(track.durationSeconds), color = ink.copy(alpha = 0.68f),
                                             style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    IconButton(onClick = { addTrackToQueue(track) }, enabled = !queued) {
+                                    if (activeFlow == null) IconButton(onClick = { addTrackToQueue(track) }, enabled = !queued) {
                                         Icon(if (queued) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.QueueMusic,
                                             contentDescription = if (queued) "Уже в очереди" else "Добавить в очередь", tint = if (queued) accent else ink)
                                     }
@@ -3172,7 +3175,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                                 )
                                             }
                                         }
-                                        IconButton(
+                                        if (activeFlow == null) IconButton(
                                             onClick = { addTrackToQueue(track) },
                                             enabled = !alreadyQueued
                                         ) {
@@ -3643,7 +3646,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     val alreadyQueued = playbackQueue.any { it.id == track.id }
-                                    TextButton(
+                                    if (activeFlow == null) TextButton(
                                         onClick = { addTrackToQueue(track) },
                                         enabled = !alreadyQueued,
                                         modifier = Modifier.padding(top = 2.dp)
@@ -3786,11 +3789,11 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     }
 
     val wave = activeFlow
-    if (showQueueDialog && wave != null) {
+    if (showFlowInfo && wave != null) {
         FlowNowPlaying(wave, currentTitle, currentArtist, queueIndex == playbackQueue.lastIndex,
-            dismiss = { showQueueDialog = false },
-            leave = { showQueueDialog = false; exitFlow() })
-    } else if (showQueueDialog) {
+            dismiss = { showFlowInfo = false },
+            leave = { exitFlow() })
+    } else if (showQueueDialog && wave == null) {
         Dialog(onDismissRequest = { showQueueDialog = false }) {
             Surface(
                 modifier = Modifier.fillMaxWidth().fillMaxHeight(0.72f),
@@ -3960,7 +3963,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 }
                             } else Spacer(Modifier.size(44.dp))
                             AddSongButton(ink) { playbackQueue.getOrNull(queueIndex) }
-                            if (wave != null) FlowBadge { showQueueDialog = true }
+                            if (wave != null) FlowBadge { showFlowInfo = true }
                             else PlayerIconButton(onClick = { showQueueDialog = true }, size = 44.dp) {
                                 Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Очередь воспроизведения",
                                     tint = ink, modifier = Modifier.size(26.dp))
@@ -4078,7 +4081,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     Spacer(Modifier.height(14.dp))
                     StaggerIn(5) {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Text("В очереди · ${if (queueIndex >= 0) queueIndex + 1 else 0} / ${playbackQueue.size}",
+                            Text(if (wave != null) wave.mode.label else "В очереди · ${if (queueIndex >= 0) queueIndex + 1 else 0} / ${playbackQueue.size}",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = ink.copy(alpha = 0.72f))
                         }
