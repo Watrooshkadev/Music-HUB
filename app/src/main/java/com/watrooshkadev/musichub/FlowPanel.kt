@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.*
 
 @Composable
-internal fun FlowPanel(active: FlowOptions?, loading: Boolean, artist: String,
+internal fun FlowPanel(active: FlowOptions?, loading: Boolean, playerBusy: Boolean, artist: String,
                        start: (FlowOptions) -> Unit, stop: () -> Unit) {
     val context = LocalContext.current
     var draft by remember(active) { mutableStateOf(active ?: context.flowPreferences()) }
@@ -26,17 +26,23 @@ internal fun FlowPanel(active: FlowOptions?, loading: Boolean, artist: String,
         .padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("HUB Flow", Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.headlineSmall)
-            TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Свернуть" else "Настроить", color = Color.White) }
+            TextButton(enabled = !loading, onClick = { expanded = !expanded }) { Text(if (expanded) "Свернуть" else "Настроить", color = Color.White) }
         }
         FlowWave()
-        FlowSettings(draft, artist, expanded) { draft = it }
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = FlowAqua)
+        else FlowSettings(draft, artist, expanded) { draft = it }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = { start(draft) }, enabled = !loading,
+            Button(onClick = { start(draft) }, enabled = !loading && !playerBusy,
                 modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Color.White,
                     contentColor = Color(0xff382371))) {
-                Text(if (loading) "Подбираем музыку…" else if (active == null) "Запустить волну" else "Применить")
+                Text(when {
+                    loading -> "Подбираем музыку…"
+                    playerBusy -> "Загружаем трек…"
+                    active == null -> "Запустить волну"
+                    else -> "Применить и слушать"
+                })
             }
-            if (active != null || loading) TextButton(onClick = stop) {
+            if (!playerBusy && (active != null || loading)) TextButton(onClick = stop) {
                 Text(if (loading) "Отмена" else "Выйти", color = Color.White)
             }
         }
@@ -46,7 +52,7 @@ internal fun FlowPanel(active: FlowOptions?, loading: Boolean, artist: String,
 
 @Composable
 internal fun FlowNowPlaying(options: FlowOptions, title: String, artist: String,
-                            waiting: Boolean, dismiss: () -> Unit, leave: () -> Unit,
+                            waiting: Boolean, busy: Boolean, dismiss: () -> Unit, leave: () -> Unit,
                             feedback: (Boolean) -> Unit, apply: (FlowOptions) -> Unit,
                             seed: (Boolean) -> Unit) {
     var editing by remember { mutableStateOf(false) }
@@ -65,9 +71,12 @@ internal fun FlowNowPlaying(options: FlowOptions, title: String, artist: String,
                 if (artist.isNotBlank()) Text(artist, color = Color.White.copy(alpha = 0.85f),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
-            if (editing) {
+            if (busy) {
+                LinearProgressIndicator(Modifier.fillMaxWidth(), color = FlowAqua)
+                Text("Подбираем музыку…", color = Color.White)
+            } else if (editing) {
                 FlowSettings(draft, artist, true) { draft = it }
-                Button(onClick = { apply(draft); editing = false }) { Text("Применить без паузы") }
+                Button(onClick = { apply(draft) }) { Text("Применить без паузы") }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { feedback(true) }, modifier = Modifier.weight(1f)) { Text("Больше похожего", color = FlowAqua) }
@@ -76,7 +85,7 @@ internal fun FlowNowPlaying(options: FlowOptions, title: String, artist: String,
                 FlowSeedButtons(seed)
                 if (waiting) Text("Подбираем следующий трек…", color = FlowAqua)
             }
-            TextButton(onClick = { editing = !editing; draft = options }) {
+            if (!busy) TextButton(onClick = { editing = !editing; draft = options }) {
                 Text(if (editing) "Отмена" else "Настроить волну", color = Color.White)
             }
             Button(onClick = dismiss, modifier = Modifier.fillMaxWidth(),

@@ -45,6 +45,7 @@ Music HUB is an independent Android music player built with Kotlin and Jetpack C
 ### Personalized Home and HUB Flow 2.0
 - Home shows a time-based greeting, recent tracks, favorite artists, personalized mixes and recommendations based on listening history. Fresh uploads use publication dates within 90 days on verified or Topic channels for up to two favorite artists. Empty sections are hidden.
 - Tap **HUB Flow** in the player to start from a track or artist. In **Библиотека → Плейлисты**, open a personal playlist to start a wave from it.
+- On Home, **Применить и слушать** starts a fresh selection immediately. In the player, **Применить без паузы** keeps the current recording unless excluded and updates the next picks. An empty selection leaves the previous wave intact.
 - During a wave, use **Больше похожего**, **Не нравится** or **Настроить волну**. Feedback stays separate from account favorites. Hidden tracks can be restored in the wave settings.
 - Language and genre preferences influence search queries when discovering tracks. They cannot guarantee the language of vocals or genre. The app uses YouTube search and related items for recommendations, with local suggestions where available.
 - Start a wave from Home. Choose **Для меня**, **Открытия**, **Любимое**, **Энергия**, **Спокойствие** or **Ностальгия**.

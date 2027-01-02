@@ -195,3 +195,19 @@ internal fun extendFlow(queue: List<YouTubeTrack>, index: Int, candidates: List<
     val past = queue.take(index).takeLast(10).filterNot { it.id in added }
     return FlowWindow(past + committed + additions, past.size)
 }
+
+// Do not replace a working wave until we have at least one new, eligible song.
+internal data class FlowUpdate(val tracks: List<YouTubeTrack>, val keepCurrent: Boolean)
+
+internal fun planFlowUpdate(
+    options: FlowOptions, candidates: List<YouTubeTrack>, current: YouTubeTrack?, uninterrupted: Boolean
+): FlowUpdate? {
+    val keep = uninterrupted && current != null && options.accepts(current)
+    val next = candidates.asSequence()
+        .filter { it.id != current?.id && options.accepts(it) }
+        .distinctBy { it.id }
+        .take(if (keep) 3 else 4)
+        .toList()
+    if (next.isEmpty()) return null
+    return FlowUpdate(if (keep) listOfNotNull(current) + next else next, keep)
+}

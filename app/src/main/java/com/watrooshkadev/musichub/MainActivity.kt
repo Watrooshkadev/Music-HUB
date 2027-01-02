@@ -1132,7 +1132,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 }
                 if (spotifyCollectionKey == "hub-flow") exitFlow()
                 status = error.message ?: "Не удалось запустить воспроизведение."
-                if (error is RecordingUnavailable) {
+                if (error is RecordingUnavailable || spotifyCollectionKey == "hub-flow") {
                     Toast.makeText(context, status, Toast.LENGTH_LONG).show()
                 } else if (track.isLocalAudio() || offlineTracks.any { it.id == track.id }) {
                     Log.w("MusicHubOffline", "Saved track could not start: ${track.id}", error)
@@ -1427,24 +1427,54 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         return buildFlow(context, options, library, history, popularTracks, current, repository::searchSongs, repository::relatedSongs)
     }
 
-    fun launchFlow(options: FlowOptions) {
-        if (flowJob != null || resolvingTrackId != null) return
+    fun launchFlow(options: FlowOptions, uninterrupted: Boolean = false) {
+        if (flowJob != null || resolvingTrackId != null || controller == null) {
+            Toast.makeText(context, "Плеер ещё загружается. Попробуйте через секунду.", Toast.LENGTH_SHORT).show()
+            return
+        }
         refillJob?.cancel()
         refillJob = null
         skipWaiting = false
-        val current = controller?.currentMediaItem?.mediaId
+        val wasActive = activeFlow != null
         flowJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
-                val mix = flowCandidates(options, current)
-                if (mix.isEmpty()) {
-                    status = "Для этой волны пока нет подходящих треков. Попробуйте другой режим."
-                    Toast.makeText(context, status, Toast.LENGTH_SHORT).show()
+                val mix = flowCandidates(options, controller?.currentMediaItem?.mediaId)
+                val player = controller
+                if (player == null || resolvingTrackId != null) {
+                    Toast.makeText(context, "Плеер переключает трек. Повторите применение.", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                // The song may have changed during the search.
+                val current = playbackQueue.getOrNull(queueIndex)?.takeIf { it.id == player.currentMediaItem?.mediaId }
+                val update = planFlowUpdate(options, mix, current,
+                    uninterrupted && player.playbackState != Player.STATE_ENDED)
+                if (update == null) {
+                    status = "Нет подходящих треков. Попробуйте другой режим или измените настройки."
+                    Toast.makeText(context, status, Toast.LENGTH_LONG).show()
                     return@launch
                 }
                 showQueueDialog = false
+                showFlowInfo = false
                 context.saveFlow(options)
                 activeFlow = options
-                startTrack(mix.first(), mix.take(4), 0, spotifyCollectionKey = "hub-flow")
+                if (update.keepCurrent) {
+                    playbackQueue = update.tracks
+                    queueIndex = 0
+                    refreshUpcomingQueue()
+                    savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex, player.currentPosition, player.playWhenReady)
+                    Toast.makeText(context, "Настройки применены со следующего трека", Toast.LENGTH_SHORT).show()
+                } else {
+                    startTrack(update.tracks.first(), update.tracks, 0,
+                        shouldPlay = !uninterrupted || player.playWhenReady, spotifyCollectionKey = "hub-flow").join()
+                    if (wasActive && activeFlow == options && player.currentMediaItem?.mediaId != current?.id) {
+                        Toast.makeText(context, "Волна обновлена · ${options.label}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("MusicHubFlow", "Could not apply Flow settings", e)
+                Toast.makeText(context, "Не удалось обновить волну. Попробуйте ещё раз.", Toast.LENGTH_LONG).show()
             } finally {
                 if (flowJob == coroutineContext[kotlinx.coroutines.Job]) flowJob = null
             }
@@ -1504,7 +1534,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         refillJob?.start()
     }
 
-    fun configureFlow(options: FlowOptions) {
+    fun applyFlowFeedback(options: FlowOptions) {
         val current = playbackQueue.getOrNull(queueIndex)
         if (activeFlow == null || current == null) {
             context.saveFlow(options)
@@ -1543,7 +1573,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         val source = if (byTrack) FlowSeed(track.title, tracks = listOf(track))
             else FlowSeed(track.artist, artist = track.artist)
         showFlowInfo = false
-        if (activeFlow != null) configureFlow(context.flowPreferences().copy(mode = FlowMode.PERSONAL, seed = source))
+        if (activeFlow != null) launchFlow(context.flowPreferences().copy(mode = FlowMode.PERSONAL, seed = source), uninterrupted = true)
         else seedFlow(source)
     }
 
@@ -2265,8 +2295,14 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     }
                     if (query.trim().length < 2) {
                         if (!showAllMusicCategories && selectedMusicCategory == null) {
-                            FlowPanel(activeFlow, flowJob != null, currentArtist,
-                                start = { configureFlow(it) }, stop = { exitFlow() })
+                            FlowPanel(activeFlow, flowJob != null, resolvingTrackId != null || controller == null, currentArtist,
+                                start = { launchFlow(it) },
+                                stop = {
+                                    if (flowJob != null) {
+                                        flowJob?.cancel()
+                                        flowJob = null
+                                    } else exitFlow()
+                                })
                             PersonalHome(ink, history, favoriteTracks, repository, wave = { seedFlow(it) }) { tracks, index ->
                                 startTrack(tracks[index], tracks, index)
                             }
@@ -3861,13 +3897,14 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
             leave = { exitFlow() },
             feedback = { more ->
                 playbackQueue.getOrNull(queueIndex)?.let { track ->
-                    configureFlow(wave.feedback(track, more))
+                    applyFlowFeedback(wave.feedback(track, more))
                     showFlowInfo = false
                     Toast.makeText(context, if (more) "Будем чаще подбирать похожую музыку"
                         else "Трек скрыт в HUB Flow", Toast.LENGTH_SHORT).show()
                 }
             },
-            apply = { configureFlow(it) },
+            busy = flowJob != null || resolvingTrackId != null || controller == null,
+            apply = { launchFlow(it, uninterrupted = true) },
             seed = { seedCurrent(it) })
     } else if (showQueueDialog && wave == null) {
         Dialog(onDismissRequest = { showQueueDialog = false }) {
