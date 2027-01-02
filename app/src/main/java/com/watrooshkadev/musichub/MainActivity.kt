@@ -983,6 +983,9 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         }
     }
 
+    suspend fun resolvePlayback(track: YouTubeTrack): ResolvedAudioStream =
+        resolveRecording(track, repository::searchSongs, repository::resolveAudioStream)
+
     fun startTrack(track: YouTubeTrack, queue: List<YouTubeTrack>, index: Int, shouldPlay: Boolean = true, resumePositionMs: Long = 0L, spotifyCollectionKey: String? = null): kotlinx.coroutines.Job {
         if (spotifyCollectionKey?.startsWith("yandex:") != true) yandexPlaybackJob?.cancel()
         return scope.launch {
@@ -1010,7 +1013,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 if (track.isLocalAudio()) error("Нет доступа к локальному аудиофайлу")
                 if (offlineTracks.any { it.id == track.id }) error("Данные сохранённого трека недоступны")
                 val audioStream = resolvedStreamsByTrack[track.id]
-                    ?: repository.resolveAudioStream(track.pageUrl).also { resolvedStreamsByTrack[track.id] = it }
+                    ?: resolvePlayback(track).also { resolvedStreamsByTrack[track.id] = it }
                 currentVideoUrl = audioStream.videoUrl
                 audioStream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[track.id] = it }
                 if (audioStream.videoUrl.isNullOrBlank()) videoUrlsByTrack.remove(track.id)
@@ -1037,7 +1040,9 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
             } catch (error: Throwable) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 status = error.message ?: "Не удалось запустить воспроизведение."
-                if (track.isLocalAudio() || offlineTracks.any { it.id == track.id }) {
+                if (error is RecordingUnavailable) {
+                    Toast.makeText(context, status, Toast.LENGTH_LONG).show()
+                } else if (track.isLocalAudio() || offlineTracks.any { it.id == track.id }) {
                     Log.w("MusicHubOffline", "Saved track could not start: ${track.id}", error)
                     Toast.makeText(context, status, Toast.LENGTH_LONG).show()
                 }
@@ -1123,7 +1128,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 val cachedStream = resolvedStreamsByTrack[match.id]
                                 val stream = if (cachedStream != null) cachedStream else {
                                     try {
-                                        repository.resolveAudioStream(match.pageUrl).also {
+                                        resolvePlayback(match).also {
                                             resolvedStreamsByTrack[match.id] = it
                                         }
                                     } catch (error: Throwable) {
@@ -1238,7 +1243,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             try {
                                 val local = offlineMediaItem(context, match)
                                 val item = local ?: run {
-                                    val stream = resolvedStreamsByTrack[match.id] ?: repository.resolveAudioStream(match.pageUrl).also { resolvedStreamsByTrack[match.id] = it }
+                                    val stream = resolvedStreamsByTrack[match.id] ?: resolvePlayback(match).also { resolvedStreamsByTrack[match.id] = it }
                                     val metadata = MediaMetadata.Builder().setTitle(match.title).setArtist(match.artist)
                                         .setArtworkUri(match.thumbnailUrl?.let(android.net.Uri::parse)).build()
                                     fallbackItemsByTrack[match.id] = buildFallbackMediaItems(match, stream, metadata)
@@ -1392,8 +1397,10 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 return@launch
                             }
                             if (nextTrack.isLocalAudio() || offlineTracks.any { it.id == nextTrack.id }) return@launch
-                            runCatching { repository.resolveAudioStream(nextTrack.pageUrl) }
+                            runCatching { resolvePlayback(nextTrack) }
                                 .onSuccess { nextStream ->
+                                    if (mediaController.currentMediaItem?.mediaId != videoId ||
+                                        playbackQueue.getOrNull(queueIndex + 1)?.id != nextTrack.id) return@onSuccess
                                     nextStream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[nextTrack.id] = it }
                                     val nextMetadata = MediaMetadata.Builder()
                                         .setTitle(nextTrack.title)
@@ -1490,7 +1497,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 return@launch
             }
             if (nextTrack.isLocalAudio() || offlineTracks.any { it.id == nextTrack.id }) return@launch
-            runCatching { repository.resolveAudioStream(nextTrack.pageUrl) }
+            runCatching { resolvePlayback(nextTrack) }
                 .onSuccess { stream ->
                     stream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[nextTrack.id] = it }
                     if (playbackQueue.getOrNull(queueIndex + 1)?.id != nextTrack.id) return@onSuccess
