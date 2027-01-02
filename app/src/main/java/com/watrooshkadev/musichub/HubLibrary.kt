@@ -34,8 +34,8 @@ internal data class HubSong(
 }
 
 internal fun hubSongs(local: List<YouTubeTrack>, offline: List<YouTubeTrack>, favorites: List<YouTubeTrack>,
-                      saved: List<SpotifyTrack>, library: YandexLibrary?): List<HubSong> {
-    val seen = mutableMapOf<String, HubSong>()
+                      saved: List<SpotifyTrack>, library: YandexLibrary?,
+                      cached: (HubSong) -> YouTubeTrack? = { null }): List<HubSong> {
     val songs = buildList<HubSong> {
         local.forEach { add(HubSong(it, "Устройство")) }
         offline.forEach { add(HubSong(it, "Загружено")) }
@@ -55,21 +55,7 @@ internal fun hubSongs(local: List<YouTubeTrack>, offline: List<YouTubeTrack>, fa
             }
         }
     }
-    val keys = mutableMapOf<String, String>()
-    for (song in songs) {
-        val id = song.direct?.id ?: "${song.source}:${song.spotify?.id ?: song.yandex?.id}"
-        val key = keys.getOrPut(id) {
-            if (song.seconds <= 0 || song.artist.isBlank()) id
-            else "${normalized(song.title)}|${normalized(song.artist)}|${song.seconds}"
-        }
-        val original = seen[key]
-        // Keep the first playable copy (local, then offline) and all searchable source labels.
-        if (original == null) seen[key] = song
-        else if (song.source !in original.source.split(" · ")) {
-            seen[key] = original.copy(source = original.source + " · " + song.source)
-        }
-    }
-    return seen.values.sortedBy { it.title.lowercase() }
+    return mergeRecordings(songs, cached)
 }
 
 
@@ -122,12 +108,10 @@ internal fun HubLibraryContent(
             finally { busy = false }
         }
     }
-    fun start(song: HubSong, track: YouTubeTrack) {
-        // Keep playback immediate without launching network searches for an entire library.
-        val queue = if (clear != null) visible.mapNotNull { it.direct } else {
-            val following = visible.asSequence().drop(visible.indexOf(song) + 1).take(100)
-                .mapNotNull { it.direct ?: cached(it) }
-            (sequenceOf(track) + following).distinctBy { it.id }.take(50).toList()
+    suspend fun start(song: HubSong, track: YouTubeTrack) {
+        val queue = if (clear != null) visible.mapNotNull { it.direct }
+        else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            libraryQueue(songs, song, track, cached)
         }
         play(track, queue)
         editing = null
@@ -186,7 +170,7 @@ internal fun HubLibraryContent(
                         Text("${track.title}\n${track.artist} · ${track.durationSeconds / 60}:${(track.durationSeconds % 60).toString().padStart(2, '0')}",
                             Modifier.fillMaxWidth().clickable {
                                 save(target, track)
-                                start(target, track)
+                                runAction { start(target, track) }
                             }.padding(vertical = 12.dp))
                     }
                 }

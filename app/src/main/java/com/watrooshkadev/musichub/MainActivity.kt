@@ -296,10 +296,11 @@ private fun loadPlaybackSnapshot(prefs: SharedPreferences): PlaybackSnapshot? = 
 }.getOrNull()
 
 private fun savePlaybackSnapshot(prefs: SharedPreferences, queue: List<YouTubeTrack>,
-    queueIndex: Int, positionMs: Long, playWhenReady: Boolean) {
+    queueIndex: Int, positionMs: Long, playWhenReady: Boolean, saveTracks: Boolean = true) {
     if (queue.isEmpty() || queueIndex !in queue.indices) return
     prefs.edit {
-        putString("queue", encodeTracks(queue)).putInt("queue_index", queueIndex)
+        if (saveTracks) putString("queue", encodeTracks(queue))
+        putInt("queue_index", queueIndex)
         putLong("position_ms", positionMs.coerceAtLeast(0L)).putBoolean("play_when_ready", playWhenReady)
     }
 }
@@ -620,6 +621,9 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     var videoUnavailable by remember(currentVideoUrl) { mutableStateOf(false) }
 
     val queueListState = rememberLazyListState()
+    LaunchedEffect(showQueueDialog) {
+        if (showQueueDialog && queueIndex in playbackQueue.indices) queueListState.scrollToItem(queueIndex)
+    }
 
     BackHandler(enabled = selectedTab == 0 && (showAllMusicCategories || selectedMusicCategory != null)) {
         if (showAllMusicCategories) {
@@ -1004,6 +1008,38 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     suspend fun resolvePlayback(track: YouTubeTrack): ResolvedAudioStream =
         resolveRecording(track, repository::searchSongs, repository::resolveAudioStream)
 
+    suspend fun matchQueueEntry(entry: YouTubeTrack): YouTubeTrack {
+        val spotify = entry.id.startsWith("hub:spotify:")
+        val id = entry.id.substringAfter("hub:").substringAfter(':')
+        val cached = if (spotify) SpotifyConnectionManager.getCachedYouTubeTrack(context, id)
+            else YandexConnectionManager.match(context, id)
+        if (cached != null) return cached
+        val candidates = repository.searchSongs("${entry.title} ${entry.artist}".trim())
+        val match = bestMatch(entry.title, entry.artist, entry.durationSeconds, candidates)
+            ?: throw RecordingUnavailable(IllegalStateException("No matching recording"))
+        if (spotify) SpotifyConnectionManager.saveYouTubeMatch(context, id, match)
+        else YandexConnectionManager.saveMatch(context, id, match)
+        return match
+    }
+
+    suspend fun upcoming(entry: YouTubeTrack): YouTubeTrack? {
+        var candidate = entry
+        while (candidate.pendingMatch()) {
+            val match = try {
+                matchQueueEntry(candidate)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { return null }
+            val index = queueIndex + 1
+            if (playbackQueue.getOrNull(index) != candidate) return null
+            val updated = playbackQueue.toMutableList()
+            if (updated.any { it.id == match.id }) updated.removeAt(index)
+            else updated[index] = match
+            playbackQueue = updated
+            candidate = updated.getOrNull(index) ?: return null
+        }
+        return candidate
+    }
+
     fun startTrack(track: YouTubeTrack, queue: List<YouTubeTrack>, index: Int, shouldPlay: Boolean = true, resumePositionMs: Long = 0L, spotifyCollectionKey: String? = null, skipsLeft: Int = 5): kotlinx.coroutines.Job {
         if (spotifyCollectionKey != "hub-flow") exitFlow()
         val request = requestId.incrementAndGet()
@@ -1015,6 +1051,14 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
             fallbackTrackId = ""
             status = "Получаем аудиопоток: ${track.title}"
             try {
+                if (track.pendingMatch()) {
+                    val match = matchQueueEntry(track)
+                    if (request != requestId.get()) return@launch
+                    val updated = queue.toMutableList().apply { set(index, match) }.distinctBy { it.id }
+                    startTrack(match, updated, updated.indexOfFirst { it.id == match.id }, shouldPlay,
+                        resumePositionMs, spotifyCollectionKey, skipsLeft)
+                    return@launch
+                }
                 val localItem = offlineMediaItem(context, track)
                 if (localItem != null) {
                     val activeController = controller ?: error("Плеер ещё подключается.")
@@ -1345,6 +1389,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     }
 
     LaunchedEffect(controller) {
+        var lastSavedQueue: List<YouTubeTrack>? = null
         var lastSnapshotSaveAt = 0L
         while (true) {
             val activePlayer = controller
@@ -1368,7 +1413,9 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     restorationHandled && playbackQueue.isNotEmpty() && queueIndex in playbackQueue.indices &&
                     activePlayer.currentMediaItem?.mediaId == playbackQueue[queueIndex].id
                 ) {
-                    savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex, activePlayer.currentPosition, activePlayer.playWhenReady)
+                    savePlaybackSnapshot(playbackPrefs, playbackQueue, queueIndex, activePlayer.currentPosition,
+                        activePlayer.playWhenReady, saveTracks = lastSavedQueue !== playbackQueue)
+                    lastSavedQueue = playbackQueue
                     lastSnapshotSaveAt = now
                 }
             }
@@ -1462,11 +1509,12 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     val transitionedIndex = playbackQueue.indexOfFirst { it.id == videoId }
                     if (transitionedIndex >= 0) queueIndex = transitionedIndex
                     val nextIndex = if (transitionedIndex >= 0) transitionedIndex + 1 else -1
-                    val nextTrack = playbackQueue.getOrNull(nextIndex)
-                    if (nextTrack != null && mediaController != null &&
+                    val entry = playbackQueue.getOrNull(nextIndex)
+                    if (entry != null && mediaController != null &&
                         mediaController.mediaItemCount <= mediaController.currentMediaItemIndex + 1
                     ) {
                         scope.launch {
+                            val nextTrack = upcoming(entry) ?: return@launch
                             val localNext = offlineMediaItem(context, nextTrack)
                             if (localNext != null) {
                                 if (mediaController.mediaItemCount <= mediaController.currentMediaItemIndex + 1 &&
@@ -1564,8 +1612,9 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         if (activeController.mediaItemCount > currentIndex + 1) {
             activeController.removeMediaItems(currentIndex + 1, activeController.mediaItemCount)
         }
-        val nextTrack = playbackQueue.getOrNull(queueIndex + 1) ?: return
+        val entry = playbackQueue.getOrNull(queueIndex + 1) ?: return
         scope.launch {
+            val nextTrack = upcoming(entry) ?: return@launch
             val localNext = offlineMediaItem(context, nextTrack)
             if (localNext != null) {
                 if (activeController.currentMediaItemIndex == currentIndex &&
@@ -2872,11 +2921,18 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 } else if (selectedTab == 1 && section == LibrarySection.STATS) {
                     ListeningStats(ink)
                 } else if (unified) {
-                    val songs = if (historyOpen) remember(history) { history.map { HubSong(it, "") } }
-                    else remember(localAudioTracks, localAudioGranted, offlineTracks, favoriteTracks, spotifySavedTracks, yandexLibrary) {
-                        hubSongs(if (localAudioGranted) localAudioTracks else emptyList(), offlineTracks,
-                            favoriteTracks, spotifySavedTracks, yandexLibrary)
+                    val cachedMatch: (HubSong) -> YouTubeTrack? = { song ->
+                        song.spotify?.let { SpotifyConnectionManager.getCachedYouTubeTrack(context, it.id) }
+                            ?: song.yandex?.let { YandexConnectionManager.match(context, it.id) }
                     }
+                    val songs = if (historyOpen) remember(history) { history.map { HubSong(it, "") } }
+                    else androidx.compose.runtime.produceState<List<HubSong>>(emptyList(),
+                        localAudioTracks, localAudioGranted, offlineTracks, favoriteTracks, spotifySavedTracks, yandexLibrary) {
+                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            hubSongs(if (localAudioGranted) localAudioTracks else emptyList(), offlineTracks,
+                                favoriteTracks, spotifySavedTracks, yandexLibrary, cachedMatch)
+                        }
+                    }.value
                     androidx.compose.runtime.key(section) {
                         HubLibraryContent(
                             songs = songs,
@@ -2885,10 +2941,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 history = emptyList()
                                 historyPrefs.edit { clear() }
                             }) else null,
-                            cached = { song ->
-                                song.spotify?.let { SpotifyConnectionManager.getCachedYouTubeTrack(context, it.id) }
-                                    ?: song.yandex?.let { YandexConnectionManager.match(context, it.id) }
-                            },
+                            cached = cachedMatch,
                             resolve = { song ->
                                 song.spotify?.let { findSpotifyYouTubeTrack(it) } ?: song.yandex?.let { findYandexMatch(it) }
                             },
@@ -2897,7 +2950,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 song.spotify?.let { SpotifyConnectionManager.saveYouTubeMatch(context, it.id, track) }
                                 song.yandex?.let { YandexConnectionManager.saveMatch(context, it.id, track) }
                             },
-                            play = { track, queue -> startTrack(track, queue, queue.indexOf(track).coerceAtLeast(0)) }
+                            play = { track, queue -> startTrack(track, queue, queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)) }
                         )
                     }
                 } else if (displayedTracks.isEmpty() && selectedTab != 1) {
