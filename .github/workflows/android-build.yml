@@ -23,10 +23,13 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "9.1.0"
+          gradle-version: "9.6.1"
 
-      - name: Assemble debug APK
-        run: gradle --no-daemon assembleDebug
+      - name: Build debug and release
+        run: gradle --no-daemon :app:assembleDebug :app:assembleRelease
+
+      - name: Check release DEX method sizes
+        run: bash scripts/check-release-dex.sh
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
