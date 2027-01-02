@@ -475,6 +475,12 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    var hubOpen by remember { mutableStateOf(false) }
+    var historyOpen by remember { mutableStateOf(false) }
+    val historyPrefs = remember(context) { context.getSharedPreferences("recent_tracks", 0) }
+    var history by remember(historyPrefs) { mutableStateOf(loadPlaybackSnapshot(historyPrefs)?.queue.orEmpty()) }
+    var lastHeard by remember { mutableStateOf<String?>(null) }
+
     val libraryListView = appearance != HubAppearance.GLASS || glassListView
     val ink = appearanceInk()
     val accent = appearanceAccent()
@@ -536,8 +542,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         localLibraryLifecycle.lifecycle.addObserver(observer)
         onDispose { localLibraryLifecycle.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(selectedTab, localExpanded, selectedLocalFiles, localAudioGranted, localRefresh) {
-        if (selectedTab != 1 || (!localExpanded && !selectedLocalFiles)) return@LaunchedEffect
+    LaunchedEffect(selectedTab, localExpanded, selectedLocalFiles, localAudioGranted, localRefresh, hubOpen) {
+        if (selectedTab != 1 || (!localExpanded && !selectedLocalFiles && !hubOpen)) return@LaunchedEffect
         if (!localAudioGranted) {
             localAudioTracks = emptyList()
             if (!libraryDisplayPrefs.getBoolean("local_audio_permission_requested", false)) {
@@ -1040,7 +1046,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         SpotifyConnectionManager.getCachedYouTubeTrack(context, track.id)?.let { return it }
         val artist = track.artists.joinToString(" ") { it.name }
         val match = try {
-            repository.searchSongs("${track.name} $artist".trim()).firstOrNull()
+            bestMatch(track.name, artist, track.durationMs / 1000L,
+                repository.searchSongs("${track.name} $artist".trim()))
         } catch (error: Throwable) {
             // A network/extractor failure is not a genuine "no match" result.
             // Do not cache it: the next attempt must be allowed to search again.
@@ -1180,24 +1187,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
 
     suspend fun findYandexMatch(track: YandexTrack): YouTubeTrack? {
         YandexConnectionManager.match(context, track.id)?.let { return it }
-        fun normalize(value: String): String = value.lowercase(java.util.Locale.ROOT)
-            .replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
-        val title = normalize(track.title)
-        val artistWords = normalize(track.artist).split(" ").filter { it.length > 1 }.toSet()
-        val candidates = repository.searchSongs((track.title + " " + track.artist).trim())
-        val match = candidates.mapNotNull { candidate ->
-            val candidateTitle = normalize(candidate.title)
-            val candidateArtist = normalize(candidate.artist)
-            val titleScore = when {
-                candidateTitle == title -> 12
-                candidateTitle.contains(title) || title.contains(candidateTitle) -> 7
-                else -> 0
-            }
-            val artistScore = if (artistWords.isEmpty()) 2 else artistWords.count { word -> word in candidateArtist.split(" ") } * 3
-            val difference = if (track.seconds > 0 && candidate.durationSeconds > 0) kotlin.math.abs(track.seconds - candidate.durationSeconds) else 0L
-            if (titleScore == 0 || (artistWords.isNotEmpty() && artistScore == 0) || difference > 35L) null
-            else candidate to (titleScore + artistScore + if (difference <= 3L) 6 else if (difference <= 12L) 3 else 0)
-        }.maxByOrNull { it.second }?.first
+        val match = bestMatch(track.title, track.artist, track.seconds,
+            repository.searchSongs((track.title + " " + track.artist).trim()))
         if (match != null) YandexConnectionManager.saveMatch(context, track.id, match)
         return match
     }
@@ -1282,6 +1273,35 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         playSpotifyCollectionTrack(track, spotifyAlbumTracks.toList(), "album:${selectedSpotifyAlbum?.id.orEmpty()}")
     }
 
+    if (hubOpen || historyOpen) {
+        val songs = if (historyOpen) remember(history) { history.map { HubSong(it, "") } }
+        else remember(localAudioTracks, localAudioGranted, offlineTracks, favoriteTracks, spotifySavedTracks, yandexLibrary) {
+            hubSongs(if (localAudioGranted) localAudioTracks else emptyList(), offlineTracks,
+                favoriteTracks, spotifySavedTracks, yandexLibrary)
+        }
+        HubLibraryDialog(
+            songs = songs,
+            onClose = { hubOpen = false; historyOpen = false },
+            clear = if (historyOpen) ({
+                history = emptyList()
+                historyPrefs.edit { clear() }
+            }) else null,
+            cached = { song ->
+                song.spotify?.let { SpotifyConnectionManager.getCachedYouTubeTrack(context, it.id) }
+                    ?: song.yandex?.let { YandexConnectionManager.match(context, it.id) }
+            },
+            resolve = { song ->
+                song.spotify?.let { findSpotifyYouTubeTrack(it) } ?: song.yandex?.let { findYandexMatch(it) }
+            },
+            search = { repository.searchSongs(it) },
+            save = { song, track ->
+                song.spotify?.let { SpotifyConnectionManager.saveYouTubeMatch(context, it.id, track) }
+                song.yandex?.let { YandexConnectionManager.saveMatch(context, it.id, track) }
+            },
+            play = { track, queue -> startTrack(track, queue, queue.indexOf(track).coerceAtLeast(0)) }
+        )
+    }
+
     LaunchedEffect(controller) {
         var lastSnapshotSaveAt = 0L
         while (true) {
@@ -1291,6 +1311,16 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 duration = activePlayer.duration.takeIf { it > 0L } ?: 0L
                 bufferedPosition = activePlayer.bufferedPosition.coerceAtLeast(0L)
                 isPlaying = activePlayer.isPlaying
+                if (isPlaying) {
+                    val id = activePlayer.currentMediaItem?.mediaId
+                    if (id != lastHeard) {
+                        playbackQueue.firstOrNull { it.id == id }?.let { heard ->
+                            lastHeard = heard.id
+                            history = recentTracks(history, heard)
+                            savePlaybackSnapshot(historyPrefs, history, 0, 0L, false)
+                        }
+                    }
+                }
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now - lastSnapshotSaveAt >= 3_000L &&
                     restorationHandled && playbackQueue.isNotEmpty() && queueIndex in playbackQueue.indices &&
@@ -2934,6 +2964,12 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
                     ) {
                         if (selectedTab == 1 && selectedLibraryPlaylist == null && selectedSpotifyPlaylist == null && selectedSpotifyAlbum == null && !selectedSpotifySavedTracks) {
+                            item(key = "hub_library", span = { GridItemSpan(maxLineSpan) }) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                    TextButton(onClick = { hubOpen = true }) { Text("Все треки", color = accent) }
+                                    TextButton(onClick = { historyOpen = true }) { Text("История", color = accent) }
+                                }
+                            }
                             item(key = "youtube_library_header", span = { GridItemSpan(maxLineSpan) }) {
                                 LibrarySectionHeader("YouTube Music", youtubeExpanded) {
                                     youtubeExpanded = !youtubeExpanded

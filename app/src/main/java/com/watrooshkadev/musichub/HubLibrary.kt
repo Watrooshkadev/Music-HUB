@@ -1,0 +1,156 @@
+package com.watrooshkadev.musichub
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import com.music.spotify.models.SpotifyTrack
+import com.watrooshkadev.musichub.integrations.youtube.YouTubeTrack
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+internal data class HubSong(
+    val title: String, val artist: String, val seconds: Long, val source: String,
+    val direct: YouTubeTrack? = null, val spotify: SpotifyTrack? = null, val yandex: YandexTrack? = null
+) {
+    constructor(track: YouTubeTrack, source: String) :
+        this(track.title, track.artist, track.durationSeconds, source, direct = track)
+}
+
+internal fun hubSongs(local: List<YouTubeTrack>, offline: List<YouTubeTrack>, favorites: List<YouTubeTrack>,
+                      saved: List<SpotifyTrack>, library: YandexLibrary?): List<HubSong> {
+    val seen = mutableMapOf<String, HubSong>()
+    val songs = buildList<HubSong> {
+        local.forEach { add(HubSong(it, "Устройство")) }
+        offline.forEach { add(HubSong(it, "Загружено")) }
+        favorites.forEach { add(HubSong(it, "YouTube Music")) }
+        saved.forEach { song ->
+            add(HubSong(song.name, song.artists.joinToString(", ") { it.name },
+                song.durationMs / 1000L, "Spotify", spotify = song))
+        }
+        library?.collections?.forEach { group ->
+            group.tracks.forEach { add(HubSong(it.title, it.artist, it.seconds, "Яндекс Музыка", yandex = it)) }
+        }
+    }
+    val keys = mutableMapOf<String, String>()
+    for (song in songs) {
+        val id = song.direct?.id ?: "${song.source}:${song.spotify?.id ?: song.yandex?.id}"
+        val key = keys.getOrPut(id) {
+            if (song.seconds <= 0 || song.artist.isBlank()) id
+            else "${normalized(song.title)}|${normalized(song.artist)}|${song.seconds}"
+        }
+        val original = seen[key]
+        // Keep the first playable copy (local, then offline) and all searchable source labels.
+        if (original == null) seen[key] = song
+        else if (song.source !in original.source.split(" · ")) {
+            seen[key] = original.copy(source = original.source + " · " + song.source)
+        }
+    }
+    return seen.values.sortedBy { it.title.lowercase() }
+}
+
+@Composable
+internal fun HubLibraryDialog(
+    songs: List<HubSong>, onClose: () -> Unit, clear: (() -> Unit)?,
+    cached: (HubSong) -> YouTubeTrack?,
+    resolve: suspend (HubSong) -> YouTubeTrack?,
+    search: suspend (String) -> List<YouTubeTrack>,
+    save: (HubSong, YouTubeTrack) -> Unit,
+    play: (YouTubeTrack, List<YouTubeTrack>) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf<HubSong?>(null) }
+    var options by remember { mutableStateOf(emptyList<YouTubeTrack>()) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf(false) }
+    val visible = remember(songs, query) {
+        songs.filter { "${it.title} ${it.artist} ${it.source}".contains(query.trim(), ignoreCase = true) }
+    }
+    fun runAction(block: suspend () -> Unit) {
+        busy = true
+        message = ""
+        scope.launch {
+            try { block() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { message = "Ошибка поиска. Проверьте подключение и повторите." }
+            finally { busy = false }
+        }
+    }
+    fun start(song: HubSong, track: YouTubeTrack) {
+        // Keep playback immediate without launching network searches for an entire library.
+        val queue = if (clear != null) visible.mapNotNull { it.direct } else {
+            val following = visible.asSequence().drop(visible.indexOf(song) + 1).take(100)
+                .mapNotNull { it.direct ?: cached(it) }
+            (sequenceOf(track) + following).distinctBy { it.id }.take(50).toList()
+        }
+        play(track, queue)
+        onClose()
+    }
+    Dialog(onDismissRequest = onClose) {
+        Surface(shape = MaterialTheme.shapes.extraLarge) {
+            Column(Modifier.fillMaxWidth().fillMaxHeight(0.82f).padding(16.dp)) {
+                val target = editing
+                Text(if (target != null) "Выберите версию" else if (clear != null) "История" else "Все треки",
+                    style = MaterialTheme.typography.titleLarge)
+                if (target == null) {
+                    OutlinedTextField(query, { query = it }, singleLine = true,
+                        label = { Text("Трек, исполнитель или сервис") }, modifier = Modifier.fillMaxWidth())
+                } else Text("${target.title} · ${target.artist}")
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error)
+                LazyColumn(Modifier.weight(1f)) {
+                    if (target == null) {
+                        if (visible.isEmpty()) item { Text("Нет треков", Modifier.padding(vertical = 16.dp)) }
+                        items(visible) { song ->
+                            Row(Modifier.fillMaxWidth().clickable(enabled = !busy) {
+                                runAction {
+                                    val track = song.direct ?: resolve(song)
+                                    if (track == null) message = "Совпадение не найдено. Нажмите «Версия»."
+                                    else start(song, track)
+                                }
+                            }, verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                                    Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(listOf(song.artist, song.source).filter { it.isNotBlank() }.joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (song.direct == null) TextButton(enabled = !busy, onClick = {
+                                    runAction {
+                                        options = search("${song.title} ${song.artist}")
+                                        if (options.isEmpty()) message = "Других версий не найдено"
+                                        else editing = song
+                                    }
+                                }) { Text("Версия") }
+                            }
+                        }
+                    } else {
+                        items(options) { track ->
+                            Text("${track.title}\n${track.artist} · ${track.durationSeconds / 60}:${(track.durationSeconds % 60).toString().padStart(2, '0')}",
+                                Modifier.fillMaxWidth().clickable {
+                                    save(target, track)
+                                    start(target, track)
+                                }.padding(vertical = 12.dp))
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    if (clear != null && songs.isNotEmpty()) TextButton(onClick = {
+                        if (confirm) { clear(); confirm = false } else confirm = true
+                    }) { Text(if (confirm) "Удалить всё?" else "Очистить") }
+                    TextButton(onClick = { if (target != null) editing = null else onClose() }) {
+                        Text(if (target != null) "Назад" else "Закрыть")
+                    }
+                }
+            }
+        }
+    }
+}
