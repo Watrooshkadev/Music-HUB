@@ -32,6 +32,7 @@ import java.util.concurrent.ConcurrentHashMap
 class MusicPlaybackService : MediaSessionService() {
 
     private var player: ExoPlayer? = null
+    private val listening by lazy { ListeningRecorder(this) { player } }
     private var mediaSession: MediaSession? = null
     private var crossfadeController: CrossfadeController? = null
     private var cronetEngine: CronetEngine? = null
@@ -229,6 +230,7 @@ class MusicPlaybackService : MediaSessionService() {
         val exoPlayer = newPlayer()
         exoPlayer.addAnalyticsListener(EventLogger())
         exoPlayer.addListener(sourceListener)
+        exoPlayer.addListener(listening)
         player = exoPlayer
         val session = MediaSession.Builder(this, exoPlayer).build()
         mediaSession = session
@@ -241,6 +243,8 @@ class MusicPlaybackService : MediaSessionService() {
                 player = next
                 next.addAnalyticsListener(EventLogger())
                 next.addListener(sourceListener)
+                next.addListener(listening)
+                listening.sample()
                 sourceListener.onMediaItemTransition(
                     next.currentMediaItem, androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
                 )
@@ -366,6 +370,8 @@ class MusicPlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onDestroy() {
+        listening.sample(stop = true)
+        player?.removeListener(listening)
         if (runningService === this) runningService = null
         crossfadeController?.release()
         crossfadeController = null

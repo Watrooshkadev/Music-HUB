@@ -262,10 +262,9 @@ private fun offlineMediaItem(context: android.content.Context, track: YouTubeTra
 }
 private data class PlaybackSnapshot(val queue: List<YouTubeTrack>, val queueIndex: Int, val positionMs: Long, val playWhenReady: Boolean)
 
-private fun loadPlaybackSnapshot(prefs: SharedPreferences): PlaybackSnapshot? = runCatching {
-    val raw = prefs.getString("queue", null) ?: return null
+internal fun decodeTracks(raw: String): List<YouTubeTrack> {
     val array = JSONArray(raw)
-    val tracks = buildList {
+    return buildList {
         for (index in 0 until array.length()) {
             val item = array.optJSONObject(index) ?: continue
             val id = item.optString("id")
@@ -276,6 +275,21 @@ private fun loadPlaybackSnapshot(prefs: SharedPreferences): PlaybackSnapshot? = 
                 item.optString("thumbnailUrl").takeIf { it.isNotBlank() && it != "null" }, pageUrl))
         }
     }
+}
+
+internal fun encodeTracks(queue: List<YouTubeTrack>): String {
+    val array = JSONArray()
+    queue.forEach { track -> array.put(JSONObject().apply {
+        put("id", track.id); put("title", track.title); put("artist", track.artist)
+        put("durationSeconds", track.durationSeconds); put("thumbnailUrl", track.thumbnailUrl)
+        put("pageUrl", track.pageUrl)
+    }) }
+    return array.toString()
+}
+
+private fun loadPlaybackSnapshot(prefs: SharedPreferences): PlaybackSnapshot? = runCatching {
+    val raw = prefs.getString("queue", null) ?: return null
+    val tracks = decodeTracks(raw)
     if (tracks.isEmpty()) return null
     PlaybackSnapshot(tracks, prefs.getInt("queue_index", 0).coerceIn(0, tracks.lastIndex),
         prefs.getLong("position_ms", 0L).coerceAtLeast(0L), prefs.getBoolean("play_when_ready", false))
@@ -284,14 +298,8 @@ private fun loadPlaybackSnapshot(prefs: SharedPreferences): PlaybackSnapshot? = 
 private fun savePlaybackSnapshot(prefs: SharedPreferences, queue: List<YouTubeTrack>,
     queueIndex: Int, positionMs: Long, playWhenReady: Boolean) {
     if (queue.isEmpty() || queueIndex !in queue.indices) return
-    val array = JSONArray()
-    queue.forEach { track -> array.put(JSONObject().apply {
-        put("id", track.id); put("title", track.title); put("artist", track.artist)
-        put("durationSeconds", track.durationSeconds); put("thumbnailUrl", track.thumbnailUrl)
-        put("pageUrl", track.pageUrl)
-    }) }
     prefs.edit {
-        putString("queue", array.toString()).putInt("queue_index", queueIndex)
+        putString("queue", encodeTracks(queue)).putInt("queue_index", queueIndex)
         putLong("position_ms", positionMs.coerceAtLeast(0L)).putBoolean("play_when_ready", playWhenReady)
     }
 }
@@ -478,7 +486,9 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     var section by remember { mutableStateOf(LibrarySection.ALL) }
     val hubOpen = section == LibrarySection.ALL
     val historyOpen = section == LibrarySection.HISTORY
-    val unified = selectedTab == 1 && (hubOpen || historyOpen)
+    val unified = selectedTab == 1 && section != LibrarySection.SOURCES
+    var continuous by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("continuous", false)) }
+    val requestId = remember { java.util.concurrent.atomic.AtomicLong() }
     val historyPrefs = remember(context) { context.getSharedPreferences("recent_tracks", 0) }
     var history by remember(historyPrefs) { mutableStateOf(loadPlaybackSnapshot(historyPrefs)?.queue.orEmpty()) }
     var lastHeard by remember { mutableStateOf<String?>(null) }
@@ -986,7 +996,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     suspend fun resolvePlayback(track: YouTubeTrack): ResolvedAudioStream =
         resolveRecording(track, repository::searchSongs, repository::resolveAudioStream)
 
-    fun startTrack(track: YouTubeTrack, queue: List<YouTubeTrack>, index: Int, shouldPlay: Boolean = true, resumePositionMs: Long = 0L, spotifyCollectionKey: String? = null): kotlinx.coroutines.Job {
+    fun startTrack(track: YouTubeTrack, queue: List<YouTubeTrack>, index: Int, shouldPlay: Boolean = true, resumePositionMs: Long = 0L, spotifyCollectionKey: String? = null, skipsLeft: Int = 5): kotlinx.coroutines.Job {
+        val request = requestId.incrementAndGet()
         if (spotifyCollectionKey?.startsWith("yandex:") != true) yandexPlaybackJob?.cancel()
         return scope.launch {
             activeSpotifyCollectionKey = spotifyCollectionKey
@@ -1014,6 +1025,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 if (offlineTracks.any { it.id == track.id }) error("Данные сохранённого трека недоступны")
                 val audioStream = resolvedStreamsByTrack[track.id]
                     ?: resolvePlayback(track).also { resolvedStreamsByTrack[track.id] = it }
+                if (request != requestId.get()) return@launch
                 currentVideoUrl = audioStream.videoUrl
                 audioStream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[track.id] = it }
                 if (audioStream.videoUrl.isNullOrBlank()) videoUrlsByTrack.remove(track.id)
@@ -1039,6 +1051,13 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 status = "Подключаем аудиопоток: ${track.title}"
             } catch (error: Throwable) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
+                if (request != requestId.get()) return@launch
+                val following = queue.getOrNull(index + 1)
+                if (shouldPlay && error is RecordingUnavailable && following != null && skipsLeft > 0) {
+                    status = "Пропускаем недоступную запись: ${track.title}"
+                    startTrack(following, queue, index + 1, spotifyCollectionKey = spotifyCollectionKey, skipsLeft = skipsLeft - 1)
+                    return@launch
+                }
                 status = error.message ?: "Не удалось запустить воспроизведение."
                 if (error is RecordingUnavailable) {
                     Toast.makeText(context, status, Toast.LENGTH_LONG).show()
@@ -1047,7 +1066,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     Toast.makeText(context, status, Toast.LENGTH_LONG).show()
                 }
             } finally {
-                resolvingTrackId = null
+                if (request == requestId.get()) resolvingTrackId = null
             }
         }
     }
@@ -1330,7 +1349,21 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     Player.STATE_READY -> if (mediaController?.playWhenReady == true) {
                         status = "Воспроизводится: $currentTitle"
                     }
-                    Player.STATE_ENDED -> status = "Композиция завершена."
+                    Player.STATE_ENDED -> {
+                        status = "Композиция завершена."
+                        val ended = playbackQueue.getOrNull(queueIndex)
+                        if (ended != null && mediaController?.currentMediaItem?.mediaId == ended.id &&
+                            mediaController.playWhenReady && resolvingTrackId == null) {
+                            val next = queueIndex + 1
+                            if (next in playbackQueue.indices) {
+                                startTrack(playbackQueue[next], playbackQueue, next, spotifyCollectionKey = activeSpotifyCollectionKey)
+                            } else if (continuous) {
+                                val mix = continuation(ended.id, playbackQueue + favoriteTracks + offlineTracks + history)
+                                if (mix.isNotEmpty()) startTrack(mix.first(), mix, 0)
+                                else startTrack(ended, listOf(ended), 0)
+                            }
+                        }
+                    }
                     Player.STATE_IDLE -> if (resolvingTrackId == null) status = "Плеер ожидает композицию."
                 }
             }
@@ -1577,6 +1610,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
             fallbackItemsByTrack.remove(activeTrackId)
         }
 
+        requestId.incrementAndGet()
         playbackPrefs.edit { clear() }
         restoredSnapshot = null
         restorationHandled = true
@@ -2773,7 +2807,11 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                         }
                     }
                 }
-                if (unified) {
+                if (selectedTab == 1 && section == LibrarySection.PLAYLISTS) {
+                    Playlists(ink) { tracks, index -> startTrack(tracks[index], tracks, index) }
+                } else if (selectedTab == 1 && section == LibrarySection.STATS) {
+                    ListeningStats(ink)
+                } else if (unified) {
                     val songs = if (historyOpen) remember(history) { history.map { HubSong(it, "") } }
                     else remember(localAudioTracks, localAudioGranted, offlineTracks, favoriteTracks, spotifySavedTracks, yandexLibrary) {
                         hubSongs(if (localAudioGranted) localAudioTracks else emptyList(), offlineTracks,
@@ -3596,6 +3634,13 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             Icon(Icons.Rounded.Close, contentDescription = "Закрыть")
                         }
                     }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Продолжать после конца очереди", Modifier.weight(1f))
+                        androidx.compose.material3.Switch(continuous, onCheckedChange = {
+                            continuous = it
+                            libraryDisplayPrefs.edit { putBoolean("continuous", it) }
+                        })
+                    }
                     if (playbackQueue.isEmpty()) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text("Очередь пока пуста", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -3734,6 +3779,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                         tint = ink, modifier = Modifier.size(24.dp))
                                 }
                             } else Spacer(Modifier.size(44.dp))
+                            AddSongButton(ink) { playbackQueue.getOrNull(queueIndex) }
                             PlayerIconButton(onClick = { showQueueDialog = true }, size = 44.dp) {
                                 Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Очередь воспроизведения",
                                     tint = ink, modifier = Modifier.size(26.dp))

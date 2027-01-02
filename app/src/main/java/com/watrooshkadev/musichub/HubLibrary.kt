@@ -1,6 +1,8 @@
 package com.watrooshkadev.musichub
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -72,15 +74,15 @@ internal fun hubSongs(local: List<YouTubeTrack>, offline: List<YouTubeTrack>, fa
 
 
 internal enum class LibrarySection(val label: String) {
-    ALL("Все треки"), SOURCES("Сервисы"), HISTORY("История")
+    ALL("Все треки"), PLAYLISTS("Плейлисты"), SOURCES("Сервисы"), HISTORY("История"), STATS("Статистика")
 }
 
 @Composable
 internal fun LibrarySections(selected: LibrarySection, ink: Color, accent: Color, select: (LibrarySection) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
         LibrarySection.entries.forEach { section ->
             val active = section == selected
-            Column(Modifier.weight(1f).selectable(active, role = Role.Tab) { select(section) },
+            Column(Modifier.width(108.dp).selectable(active, role = Role.Tab) { select(section) },
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(section.label, Modifier.padding(vertical = 12.dp), maxLines = 1,
                     color = if (active) accent else ink.copy(alpha = 0.75f),
@@ -169,6 +171,7 @@ internal fun HubLibraryContent(
                                 Text(listOf(song.artist, song.source).filter { it.isNotBlank() }.joinToString(" · "),
                                     style = MaterialTheme.typography.bodySmall)
                             }
+                            AddSongButton(ink) { song.direct ?: resolve(song) }
                             if (song.direct == null) TextButton(enabled = !busy, onClick = {
                                 runAction {
                                     options = search("${song.title} ${song.artist}")

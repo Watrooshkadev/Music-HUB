@@ -36,6 +36,12 @@ Music HUB is an independent Android music player built with Kotlin and Jetpack C
 - Use **Версия** on a Spotify or Yandex Music entry to choose a YouTube Music recording. The choice is cached on the device.
 - **Библиотека → История** lists the 100 most recent distinct tracks observed playing by the app. Tap **Очистить** and confirm to clear it.
 
+### Personal playlists, listening statistics and queue
+- In **Библиотека → Плейлисты**, create a local playlist or play and edit an existing one. The playlist button in the full player and track list adds tracks. Spotify and Yandex entries use their matched YouTube recording.
+- Swipe the library tabs to **Статистика** for listening time, starts, top artists and tracks. The playback service records elapsed playing time locally, with checkpoints every ten seconds. Pauses and buffering are excluded.
+- Unavailable recordings are skipped after alternate versions fail, up to five consecutive skips. Network errors stop the attempt.
+- Enable **Продолжать после конца очереди** in the queue to continue with a shuffled mix of up to 30 tracks from the queue, favorites, downloads and history. This is off by default.
+
 ### Appearance
 
 | Theme | Style |
