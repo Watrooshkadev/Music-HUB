@@ -491,7 +491,12 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     var continuous by remember { mutableStateOf(libraryDisplayPrefs.getBoolean("continuous", false)) }
     var activeFlow by remember { mutableStateOf<FlowOptions?>(null) }
     var flowJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var refillJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var skipWaiting by remember { mutableStateOf(false) }
     fun exitFlow() {
+        refillJob?.cancel()
+        refillJob = null
+        skipWaiting = false
         flowJob?.cancel()
         flowJob = null
         activeFlow = null
@@ -622,7 +627,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
 
     val queueListState = rememberLazyListState()
     LaunchedEffect(showQueueDialog) {
-        if (showQueueDialog && queueIndex in playbackQueue.indices) queueListState.scrollToItem(queueIndex)
+        if (showQueueDialog && activeFlow == null && queueIndex in playbackQueue.indices) queueListState.scrollToItem(queueIndex)
     }
 
     BackHandler(enabled = selectedTab == 0 && (showAllMusicCategories || selectedMusicCategory != null)) {
@@ -1356,36 +1361,125 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         playSpotifyCollectionTrack(track, spotifyAlbumTracks.toList(), "album:${selectedSpotifyAlbum?.id.orEmpty()}")
     }
 
+    fun refreshUpcomingQueue() {
+        val activeController = controller ?: return
+        val currentIndex = activeController.currentMediaItemIndex
+        if (currentIndex < 0) return
+        if (activeController.mediaItemCount > currentIndex + 1) {
+            activeController.removeMediaItems(currentIndex + 1, activeController.mediaItemCount)
+        }
+        val entry = playbackQueue.getOrNull(queueIndex + 1) ?: return
+        scope.launch {
+            val nextTrack = upcoming(entry) ?: return@launch
+            val localNext = offlineMediaItem(context, nextTrack)
+            if (localNext != null) {
+                if (activeController.currentMediaItemIndex == currentIndex &&
+                    playbackQueue.getOrNull(queueIndex + 1)?.id == nextTrack.id &&
+                    activeController.mediaItemCount <= currentIndex + 1) activeController.addMediaItem(localNext)
+                return@launch
+            }
+            if (nextTrack.isLocalAudio() || offlineTracks.any { it.id == nextTrack.id }) return@launch
+            runCatching { resolvePlayback(nextTrack) }
+                .onSuccess { stream ->
+                    stream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[nextTrack.id] = it }
+                    if (playbackQueue.getOrNull(queueIndex + 1)?.id != nextTrack.id) return@onSuccess
+                    val metadata = MediaMetadata.Builder()
+                        .setTitle(nextTrack.title)
+                        .setArtist(nextTrack.artist)
+                        .setArtworkUri(nextTrack.thumbnailUrl?.let(android.net.Uri::parse))
+                        .build()
+                    fallbackItemsByTrack[nextTrack.id] =
+                        buildFallbackMediaItems(nextTrack, stream, metadata)
+                    val nextItem = buildPrimaryMediaItem(nextTrack, stream, metadata)
+                    if (activeController.currentMediaItemIndex == currentIndex &&
+                        activeController.mediaItemCount <= currentIndex + 1
+                    ) activeController.addMediaItem(nextItem)
+                }
+        }
+    }
+
+    suspend fun flowCandidates(options: FlowOptions, current: String?): List<YouTubeTrack> {
+        val local = if (localAudioGranted) localAudioTracks else emptyList()
+        val downloads = offlineTracks
+        val favorites = favoriteTracks
+        val spotify = spotifySavedTracks
+        val yandex = yandexLibrary
+        val library = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            hubSongs(local, downloads, favorites, spotify, yandex).mapNotNull { song ->
+                song.direct ?: song.spotify?.let { SpotifyConnectionManager.getCachedYouTubeTrack(context, it.id) }
+                    ?: song.yandex?.let { YandexConnectionManager.match(context, it.id) }
+            }
+        }
+        return buildFlow(context, options, library, history, popularTracks, current, repository::searchSongs)
+    }
+
     fun launchFlow(options: FlowOptions) {
         if (flowJob != null || resolvingTrackId != null) return
+        refillJob?.cancel()
+        refillJob = null
+        skipWaiting = false
         val current = controller?.currentMediaItem?.mediaId
         flowJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
-                val local = if (localAudioGranted) localAudioTracks else emptyList()
-                val downloads = offlineTracks
-                val favorites = favoriteTracks
-                val spotify = spotifySavedTracks
-                val yandex = yandexLibrary
-                val library = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    hubSongs(local, downloads, favorites, spotify, yandex).mapNotNull { song ->
-                        song.direct ?: song.spotify?.let { SpotifyConnectionManager.getCachedYouTubeTrack(context, it.id) }
-                            ?: song.yandex?.let { YandexConnectionManager.match(context, it.id) }
-                    }
-                }
-                val mix = buildFlow(context, options, library, history, popularTracks, current, repository::searchSongs)
+                val mix = flowCandidates(options, current)
                 if (mix.isEmpty()) {
-                    if (controller?.playbackState == Player.STATE_ENDED) activeFlow = null
                     status = "Для этой волны пока нет подходящих треков. Попробуйте другой режим."
                     Toast.makeText(context, status, Toast.LENGTH_SHORT).show()
                     return@launch
                 }
                 activeFlow = options
-                startTrack(mix.first(), mix, 0, spotifyCollectionKey = "hub-flow")
+                startTrack(mix.first(), mix.take(4), 0, spotifyCollectionKey = "hub-flow")
             } finally {
                 if (flowJob == coroutineContext[kotlinx.coroutines.Job]) flowJob = null
             }
         }
         flowJob?.start()
+    }
+
+    fun refillFlow(options: FlowOptions) {
+        if (refillJob != null || flowJob != null || resolvingTrackId != null) return
+        val player = controller ?: return
+        refillJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                val mix = flowCandidates(options, player.currentMediaItem?.mediaId)
+                if (activeFlow != options || player !== controller || resolvingTrackId != null) return@launch
+                val current = playbackQueue.getOrNull(queueIndex) ?: return@launch
+                if (current.id != player.currentMediaItem?.mediaId) return@launch
+                // Keep Media3's timeline bounded too, including when crossfade is disabled.
+                val expired = player.currentMediaItemIndex - 10
+                if (expired > 0) player.removeMediaItems(0, expired)
+                val hadNext = queueIndex < playbackQueue.lastIndex
+                val window = extendFlow(playbackQueue, queueIndex, mix, history)
+                playbackQueue = window.tracks
+                queueIndex = window.index
+                val next = playbackQueue.getOrNull(queueIndex + 1)
+                val ended = player.playbackState == Player.STATE_ENDED
+                if (next != null) {
+                    if (skipWaiting || (ended && player.playWhenReady)) {
+                        skipWaiting = false
+                        startTrack(next, playbackQueue, queueIndex + 1, spotifyCollectionKey = "hub-flow")
+                    } else if (!hadNext) refreshUpcomingQueue()
+                } else if (ended && player.playWhenReady && playbackQueue.size == 1) {
+                    skipWaiting = false
+                    startTrack(current, listOf(current), 0, spotifyCollectionKey = "hub-flow")
+                } else if (skipWaiting) {
+                    skipWaiting = false
+                    Toast.makeText(context, "Других треков пока нет. Продолжаем подбор.", Toast.LENGTH_SHORT).show()
+                }
+                // A tiny library or a temporarily empty search must not spin.
+                if (playbackQueue.lastIndex - queueIndex < 2) {
+                    val anchor = player.currentMediaItem?.mediaId
+                    repeat(20) {
+                        if (player.currentMediaItem?.mediaId != anchor || skipWaiting ||
+                            player.playbackState == Player.STATE_ENDED) return@launch
+                        delay(500.milliseconds)
+                    }
+                }
+            } finally {
+                if (refillJob == coroutineContext[kotlinx.coroutines.Job]) refillJob = null
+            }
+        }
+        refillJob?.start()
     }
 
     LaunchedEffect(controller) {
@@ -1407,6 +1501,10 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             savePlaybackSnapshot(historyPrefs, history, 0, 0L, false)
                         }
                     }
+                }
+                if (activeFlow != null && activePlayer.playWhenReady && queueIndex in playbackQueue.indices &&
+                    playbackQueue.lastIndex - queueIndex < 2 && activePlayer.currentMediaItem?.mediaId == playbackQueue[queueIndex].id) {
+                    activeFlow?.let { refillFlow(it) }
                 }
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now - lastSnapshotSaveAt >= 3_000L &&
@@ -1447,7 +1545,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                             if (next in playbackQueue.indices) {
                                 startTrack(playbackQueue[next], playbackQueue, next, spotifyCollectionKey = activeSpotifyCollectionKey)
                             } else if (activeFlow != null) {
-                                activeFlow?.let { launchFlow(it) }
+                                activeFlow?.let { refillFlow(it) }
                             } else if (continuous) {
                                 val mix = continuation(ended.id, playbackQueue + favoriteTracks + offlineTracks + history)
                                 if (mix.isNotEmpty()) startTrack(mix.first(), mix, 0)
@@ -1605,43 +1703,6 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    fun refreshUpcomingQueue() {
-        val activeController = controller ?: return
-        val currentIndex = activeController.currentMediaItemIndex
-        if (currentIndex < 0) return
-        if (activeController.mediaItemCount > currentIndex + 1) {
-            activeController.removeMediaItems(currentIndex + 1, activeController.mediaItemCount)
-        }
-        val entry = playbackQueue.getOrNull(queueIndex + 1) ?: return
-        scope.launch {
-            val nextTrack = upcoming(entry) ?: return@launch
-            val localNext = offlineMediaItem(context, nextTrack)
-            if (localNext != null) {
-                if (activeController.currentMediaItemIndex == currentIndex &&
-                    playbackQueue.getOrNull(queueIndex + 1)?.id == nextTrack.id &&
-                    activeController.mediaItemCount <= currentIndex + 1) activeController.addMediaItem(localNext)
-                return@launch
-            }
-            if (nextTrack.isLocalAudio() || offlineTracks.any { it.id == nextTrack.id }) return@launch
-            runCatching { resolvePlayback(nextTrack) }
-                .onSuccess { stream ->
-                    stream.videoUrl?.takeIf { it.isNotBlank() }?.let { videoUrlsByTrack[nextTrack.id] = it }
-                    if (playbackQueue.getOrNull(queueIndex + 1)?.id != nextTrack.id) return@onSuccess
-                    val metadata = MediaMetadata.Builder()
-                        .setTitle(nextTrack.title)
-                        .setArtist(nextTrack.artist)
-                        .setArtworkUri(nextTrack.thumbnailUrl?.let(android.net.Uri::parse))
-                        .build()
-                    fallbackItemsByTrack[nextTrack.id] =
-                        buildFallbackMediaItems(nextTrack, stream, metadata)
-                    val nextItem = buildPrimaryMediaItem(nextTrack, stream, metadata)
-                    if (activeController.currentMediaItemIndex == currentIndex &&
-                        activeController.mediaItemCount <= currentIndex + 1
-                    ) activeController.addMediaItem(nextItem)
-                }
-        }
-    }
-
     fun addTrackToQueue(track: YouTubeTrack) {
         if (playbackQueue.any { it.id == track.id }) {
             Toast.makeText(context, "Композиция уже в очереди", Toast.LENGTH_SHORT).show()
@@ -1679,7 +1740,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 prefs.edit { putInt(skipped.id, (prefs.getInt(skipped.id, 0) + 1).coerceAtMost(10)) }
             }
             if (nextIndex > playbackQueue.lastIndex) {
-                activeFlow?.let { launchFlow(it) }
+                skipWaiting = true
+                activeFlow?.let { refillFlow(it) }
                 return
             }
         }
@@ -3723,7 +3785,12 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         }
     }
 
-    if (showQueueDialog) {
+    val wave = activeFlow
+    if (showQueueDialog && wave != null) {
+        FlowNowPlaying(wave, currentTitle, currentArtist, queueIndex == playbackQueue.lastIndex,
+            dismiss = { showQueueDialog = false },
+            leave = { showQueueDialog = false; exitFlow() })
+    } else if (showQueueDialog) {
         Dialog(onDismissRequest = { showQueueDialog = false }) {
             Surface(
                 modifier = Modifier.fillMaxWidth().fillMaxHeight(0.72f),
@@ -3882,7 +3949,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                     tint = ink, modifier = Modifier.size(32.dp))
                             }
                             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                Text("СЕЙЧАС ИГРАЕТ", style = MaterialTheme.typography.labelLarge,
+                                if (wave == null) Text("СЕЙЧАС ИГРАЕТ", style = MaterialTheme.typography.labelLarge,
                                     color = ink.copy(alpha = 0.78f), fontWeight = FontWeight.Bold)
                             }
                             if (currentVideoUrl != null) {
@@ -3893,7 +3960,8 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                                 }
                             } else Spacer(Modifier.size(44.dp))
                             AddSongButton(ink) { playbackQueue.getOrNull(queueIndex) }
-                            PlayerIconButton(onClick = { showQueueDialog = true }, size = 44.dp) {
+                            if (wave != null) FlowBadge { showQueueDialog = true }
+                            else PlayerIconButton(onClick = { showQueueDialog = true }, size = 44.dp) {
                                 Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Очередь воспроизведения",
                                     tint = ink, modifier = Modifier.size(26.dp))
                             }

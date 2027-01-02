@@ -51,7 +51,7 @@ internal fun flowMix(
             val b = unknown.iterator()
             buildList {
                 var debt = 50
-                repeat(24) {
+                repeat(familiar.size + unknown.size) {
                     debt += ratio
                     val discover = debt >= 100
                     if (discover) debt -= 100
@@ -64,7 +64,7 @@ internal fun flowMix(
         }
     }
     val seen = mutableSetOf<Pair<String, String>>()
-    return pool.filter { seen.add(normalized(it.artist) to normalized(it.title)) }.take(24)
+    return pool.filter { seen.add(normalized(it.artist) to normalized(it.title)) }
 }
 
 internal suspend fun buildFlow(
@@ -94,4 +94,24 @@ internal suspend fun buildFlow(
     catch (_: Exception) { emptyList() }
     val suggestions = if (options.mode == FlowMode.ENERGY || options.mode == FlowMode.CALM) found else found + popular
     flowMix(options, saved, history, suggestions, stats, skips, current)
+}
+
+// Retain a short back stack, never replace an already preloaded next song.
+internal data class FlowWindow(val tracks: List<YouTubeTrack>, val index: Int)
+
+internal fun extendFlow(queue: List<YouTubeTrack>, index: Int, candidates: List<YouTubeTrack>,
+                        recent: List<YouTubeTrack>): FlowWindow {
+    require(index in queue.indices)
+    val committed = queue.drop(index)
+    val room = (4 - committed.size).coerceAtLeast(0)
+    val recentIds = (queue.take(index).asReversed() + recent).map { it.id }.distinct().take(20)
+    val avoid = committed.mapTo(mutableSetOf()) { it.id }
+    // If discovery runs dry, reuse older picks from this wave while searching again.
+    val pool = if (candidates.none { it.id !in avoid } && committed.size == 1) queue.take(index) else candidates
+    val additions = pool.distinctBy { it.id }.filterNot { it.id in avoid }
+        .sortedBy { song -> recentIds.indexOf(song.id).let { if (it < 0) 0 else 21 - it } }
+        .take(room)
+    val added = additions.mapTo(mutableSetOf()) { it.id }
+    val past = queue.take(index).takeLast(10).filterNot { it.id in added }
+    return FlowWindow(past + committed + additions, past.size)
 }

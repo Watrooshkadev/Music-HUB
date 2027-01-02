@@ -24,24 +24,14 @@ internal fun FlowPanel(active: FlowOptions?, loading: Boolean, artist: String,
     var percent by remember { mutableIntStateOf(prefs.getInt("percent", 40)) }
     var blocked by remember { mutableStateOf(prefs.getStringSet("blocked", emptySet()).orEmpty().toSet()) }
     var expanded by remember { mutableStateOf(false) }
-    val wave = rememberInfiniteTransition(label = "flow")
-    val phase by wave.animateFloat(0f, 2f * PI.toFloat(),
-        infiniteRepeatable(tween(4200, easing = LinearEasing)), label = "wave")
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp).clip(RoundedCornerShape(24.dp))
-        .background(Brush.linearGradient(listOf(Color(0xff202054), Color(0xff6327ab), Color(0xff135474))))
+        .background(flowGradient)
         .padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("HUB Flow", Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.headlineSmall)
             TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Свернуть" else "Настроить", color = Color.White) }
         }
-        Canvas(Modifier.fillMaxWidth().height(46.dp)) {
-            for (i in 0..59) {
-                val x = size.width * (i + 0.5f) / 60
-                val h = size.height * (0.05f + 0.39f * abs(sin(i * 0.18f + phase) * cos(i * 0.09f - phase)))
-                drawLine(Color(0xffb5faff), Offset(x, center.y - h), Offset(x, center.y + h),
-                    size.width / 105, StrokeCap.Round)
-            }
-        }
+        FlowWave()
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FlowMode.entries.forEach { option ->
                 FilterChip(mode == option, onClick = {
@@ -81,5 +71,60 @@ internal fun FlowPanel(active: FlowOptions?, loading: Boolean, artist: String,
             }
         }
         if (active != null) Text("Волна · ${active.mode.label}", color = Color.White, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+private val flowGradient = Brush.linearGradient(listOf(Color(0xff202054), Color(0xff6327ab), Color(0xff135474)))
+
+@Composable
+private fun FlowWave() {
+    val wave = rememberInfiniteTransition(label = "flow")
+    val phase by wave.animateFloat(0f, 2f * PI.toFloat(),
+        infiniteRepeatable(tween(4200, easing = LinearEasing)), label = "wave")
+    Canvas(Modifier.fillMaxWidth().height(46.dp)) {
+        for (i in 0..59) {
+            val x = size.width * (i + 0.5f) / 60
+            val h = size.height * (0.05f + 0.39f * abs(sin(i * 0.18f + phase) * cos(i * 0.09f - phase)))
+            drawLine(Color(0xffb5faff), Offset(x, center.y - h), Offset(x, center.y + h),
+                size.width / 105, StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+internal fun FlowNowPlaying(options: FlowOptions, title: String, artist: String,
+                            waiting: Boolean, dismiss: () -> Unit, leave: () -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = dismiss) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+            .background(flowGradient).verticalScroll(rememberScrollState()).padding(22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("HUB Flow", color = Color.White, style = MaterialTheme.typography.headlineMedium)
+            Text(options.mode.label, color = Color(0xffb5faff), style = MaterialTheme.typography.labelLarge)
+            FlowWave()
+            if (title.isNotBlank()) {
+                Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                if (artist.isNotBlank()) Text(artist, color = Color.White.copy(alpha = 0.85f),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+            Text("Очередь формируется по мере прослушивания. HUB Flow подбирает следующие треки с учётом ваших предпочтений и пропусков.",
+                color = Color.White, style = MaterialTheme.typography.bodyMedium,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            if (waiting) Text("Подбираем следующий трек…", color = Color(0xffb5faff))
+            Button(onClick = dismiss, modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xff382371))) {
+                Text("К плееру")
+            }
+            TextButton(onClick = leave) { Text("Выйти из волны", color = Color.White) }
+        }
+    }
+}
+
+@Composable
+internal fun FlowBadge(open: () -> Unit) {
+    Box(Modifier.clip(RoundedCornerShape(18.dp)).background(flowGradient).clickable(onClick = open)
+        .padding(horizontal = 10.dp, vertical = 12.dp)) {
+        Text("HUB Flow", color = Color.White, style = MaterialTheme.typography.labelMedium)
     }
 }
