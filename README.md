@@ -42,6 +42,12 @@ Music HUB is an independent Android music player built with Kotlin and Jetpack C
 - Unavailable recordings are skipped after alternate versions fail, up to five consecutive skips. Network errors stop the attempt.
 - Enable **Продолжать после конца очереди** in the queue to continue with a shuffled mix of up to 30 tracks from the queue, favorites, downloads and history. This is off by default.
 
+### HUB Flow
+- Start a wave from Home. Choose **Для меня**, **Открытия**, **Любимое**, **Энергия**, **Спокойствие** or **Ностальгия**.
+- **Для меня** mixes familiar tracks with a target percentage of new music. Listening time, recent plays and skips within the first 30 seconds influence ranking. **Настроить** lets you exclude the current artist or restore excluded artists.
+- Sources include loaded device tracks, downloads, favorites, local playlists, previously matched Spotify and Yandex entries, recent plays, trending music and search results. Mood modes use themed searches. Discovery excludes known tracks and artists from the loaded library and history.
+- While the app is running, Flow requests another batch at the end of the queue. Leaving Flow keeps the current queue. Preferences and skip counts stay on the device.
+
 ### Appearance
 
 | Theme | Style |
