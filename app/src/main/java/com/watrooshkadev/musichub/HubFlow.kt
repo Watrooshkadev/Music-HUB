@@ -25,8 +25,10 @@ internal data class FlowOptions(
 ) {
     val label get() = seed?.label ?: mode.label
 
+    val usesSearch get() = seed != null || (mode != FlowMode.FAVORITES && mode != FlowMode.MEMORY)
+
     fun accepts(track: YouTubeTrack): Boolean =
-        track.id !in hidden && track.feedbackKey() !in hidden &&
+        (!usesSearch || track.matchesLanguage(language)) && track.id !in hidden && track.feedbackKey() !in hidden &&
             blocked.none { name -> normalized(name) == normalized(track.artist) ||
                 track.artist.split(',', '&', ';').any { normalized(it) == normalized(name) } }
 
@@ -34,7 +36,7 @@ internal data class FlowOptions(
         copy(preferred = preferred + song.artist, hidden = hidden - song.id - song.feedbackKey(), likedTrack = song.id)
     } else copy(hidden = hidden + song.id + song.feedbackKey(), likedTrack = likedTrack?.takeUnless { it == song.id })
 
-    fun query(base: String): String = listOf(base, language, genres.randomOrNull().orEmpty())
+    fun query(base: String, genre: String = genres.randomOrNull().orEmpty()): String = listOf(base, language, genre)
         .filter { it.isNotBlank() }.joinToString(" ")
 }
 
@@ -73,10 +75,9 @@ internal fun flowMix(
     val savedIds = library.mapTo(mutableSetOf()) { it.id }
     val ids = known.mapTo(mutableSetOf()) { it.id } + listened.keys
     val artists = known.mapTo(mutableSetOf()) { normalized(it.artist) }
-    val recent = history.take(5).mapTo(mutableSetOf()) { it.id }
     val familiar = known.filter(::allowed).shuffled(random).sortedByDescending {
         (listened[it.id] ?: 0L).coerceAtMost(3600000L) / 30000 -
-            (skips[it.id] ?: 0) * 12 - (if (it.id in recent) 4 else 0) + bonus(it)
+            (skips[it.id] ?: 0) * 12 + bonus(it)
     }
     val fresh = suggestions.distinctBy { it.id }.filter(::allowed).shuffled(random)
         .sortedBy { (skips[it.id] ?: 0) * 12 - bonus(it) }
@@ -99,9 +100,9 @@ internal fun flowMix(
         FlowMode.MEMORY -> history.asReversed().filter(::allowed).take(30).shuffled(random)
         FlowMode.ENERGY, FlowMode.CALM -> fresh
         FlowMode.PERSONAL -> {
-            val knownSongs = known.mapTo(mutableSetOf()) { normalized(it.artist) to normalized(it.title) }
+            val knownSongs = known.mapTo(mutableSetOf()) { it.flowKey() }
             val unknown = fresh.filter {
-                it.id !in ids && (normalized(it.artist) to normalized(it.title)) !in knownSongs
+                it.id !in ids && it.flowKey() !in knownSongs
             }
             val ratio = options.percent.coerceIn(0, 100)
             val a = familiar.iterator()
@@ -120,17 +121,22 @@ internal fun flowMix(
             }
         }
     }
-    val seen = mutableSetOf<Pair<String, String>>()
-    return pool.distinctBy { it.id }.filter { seen.add(normalized(it.artist) to normalized(it.title)) }
+    return pool.withoutRecent(emptyList())
 }
 
 internal suspend fun buildFlow(
     context: Context, options: FlowOptions, library: List<YouTubeTrack>, history: List<YouTubeTrack>,
     popular: List<YouTubeTrack>, current: String?, search: suspend (String) -> List<YouTubeTrack>,
-    related: suspend (YouTubeTrack) -> List<YouTubeTrack>
+    related: suspend (YouTubeTrack) -> List<YouTubeTrack>, savedSignatures: Set<String>
 ): List<YouTubeTrack> = withContext(Dispatchers.IO) {
+    val knownSongs = savedSignatures.toMutableSet()
     val stats = context.getSharedPreferences("hub_listening", 0).all.mapValues {
-        runCatching { JSONObject(it.value as String).optLong("ms") }.getOrDefault(0L)
+        runCatching {
+            val row = JSONObject(it.value as String)
+            HubSong(row.optString("title"), row.optString("artist"), 0L, "history")
+                .signature()?.let { key -> knownSongs.add(key.replace('ё', 'е')) }
+            row.optLong("ms")
+        }.getOrDefault(0L)
     }
     val skips = context.getSharedPreferences("flow_skips", 0).all.mapValues { it.value as? Int ?: 0 }
     val playlists = context.getSharedPreferences("hub_playlists", 0).all.values.flatMap {
@@ -145,35 +151,61 @@ internal suspend fun buildFlow(
     val seed = options.preferred.filterNot { it in options.blocked }.randomOrNull()
         ?: (history + saved).filter { it.artist.isNotBlank() && options.accepts(it) }
         .sortedByDescending { stats[it.id] ?: 0L }.take(12).randomOrNull()?.artist
-    val term = if (source != null) {
-        anchor?.artist ?: source.artist
-    } else when (options.mode) {
-        FlowMode.ENERGY -> listOf("dance cardio hits", "workout electronic", "энергичная музыка рок").random()
-        FlowMode.CALM -> listOf("chill acoustic", "спокойная музыка инди", "lofi relax").random()
-        FlowMode.DISCOVER -> listOf("indie discoveries", "новинки музыки", "new alternative hits").random()
-        FlowMode.PERSONAL -> if (options.percent > 0) seed ?: "новинки музыки" else null
-        else -> null
+    val term = when {
+        source != null -> anchor?.artist ?: source.artist.ifBlank { "похожие песни" }
+        options.usesSearch && options.genres.isNotEmpty() -> when (options.mode) {
+            FlowMode.ENERGY -> "энергичные песни"
+            FlowMode.CALM -> "спокойные песни"
+            FlowMode.DISCOVER -> "новые исполнители"
+            else -> "новинки"
+        }
+        else -> when (options.mode) {
+            FlowMode.ENERGY -> listOf("dance cardio hits", "workout electronic", "энергичная музыка рок").random()
+            FlowMode.CALM -> listOf("chill acoustic", "спокойная музыка инди", "lofi relax").random()
+            FlowMode.DISCOVER -> listOf("indie discoveries", "новинки музыки", "new alternative hits").random()
+            FlowMode.PERSONAL -> if (options.percent > 0) seed ?: "новинки музыки" else null
+            else -> null
+        }
     }
-    val searchJob = async {
-        if (term.isNullOrBlank()) emptyList() else try {
-            withTimeoutOrNull(8000) { search(options.query(term)) }.orEmpty()
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { emptyList() }
-    }
-    val similar = if (anchor == null || options.language.isNotBlank() || options.genres.isNotEmpty()) emptyList()
+    val terms = options.searchTerms(term)
+    suspend fun fetch(query: String) = try {
+        withTimeoutOrNull(6000) { search(query) }.orEmpty()
+    } catch (e: CancellationException) { throw e }
+    catch (_: Exception) { emptyList<YouTubeTrack>() }
+
+    val filtered = options.language.isNotBlank() || options.genres.isNotEmpty()
+    val jobs = terms.take(if (filtered) 2 else 1).map { async { fetch(it) } }
+    val similar = if (anchor == null || filtered) emptyList()
     else try {
         withTimeoutOrNull(5000) { related(anchor) }.orEmpty()
     } catch (e: CancellationException) { throw e }
     catch (_: Exception) { emptyList() }
-    val found = searchJob.await()
-    val suggestions = when {
-        source != null -> similar + found
-        similar.isNotEmpty() -> similar + found
-        options.mode == FlowMode.ENERGY || options.mode == FlowMode.CALM -> found
-        found.isNotEmpty() && (options.language.isNotBlank() || options.genres.isNotEmpty()) -> found
-        else -> found + popular
+    val found = jobs.flatMap { it.await() }.toMutableList()
+    fun select(): List<YouTubeTrack> {
+        val suggestions = when {
+            filtered || source != null || similar.isNotEmpty() -> similar + found
+            options.mode == FlowMode.ENERGY || options.mode == FlowMode.CALM -> found
+            else -> found + popular
+        }
+        val excludeKnown = options.seed == null && (options.mode == FlowMode.DISCOVER ||
+            (options.mode == FlowMode.PERSONAL && options.percent == 100))
+        val pool = if (excludeKnown) suggestions.filterNot { it.flowKey() in knownSongs } else suggestions
+        val mix = flowMix(options, saved, history, pool, stats, skips, current)
+        // The catalog has no genre field. Restrict familiar picks to artists or
+        // recordings returned by genre-specific searches as well.
+        val eligible = if (options.usesSearch && options.genres.isNotEmpty() && terms.isNotEmpty()) {
+            val artists = found.filter(options::accepts).map { normalized(it.artist) }
+                .filter { it.isNotBlank() && it != "youtube music" }.toSet()
+            val ids = found.mapTo(mutableSetOf()) { it.id }
+            mix.filter { it.id in ids || normalized(it.artist) in artists }
+        } else mix
+        return eligible.withoutRecent(history.take(FLOW_GAP))
     }
-    flowMix(options, saved, history, suggestions, stats, skips, current)
+    val first = select()
+    if (first.size >= 4 || terms.size <= jobs.size) return@withContext first
+    val extra = terms.drop(jobs.size).take(2).map { async { fetch(it) } }
+    found.addAll(extra.flatMap { it.await() })
+    select()
 }
 
 // Retain a short back stack, never replace an already preloaded next song.
@@ -184,15 +216,8 @@ internal fun extendFlow(queue: List<YouTubeTrack>, index: Int, candidates: List<
     require(index in queue.indices)
     val committed = queue.drop(index)
     val room = (4 - committed.size).coerceAtLeast(0)
-    val recentIds = (queue.take(index).asReversed() + recent).map { it.id }.distinct().take(20)
-    val avoid = committed.mapTo(mutableSetOf()) { it.id }
-    // If discovery runs dry, reuse older picks from this wave while searching again.
-    val pool = if (candidates.none { it.id !in avoid } && committed.size == 1) queue.take(index) else candidates
-    val additions = pool.distinctBy { it.id }.filterNot { it.id in avoid }
-        .sortedBy { song -> recentIds.indexOf(song.id).let { if (it < 0) 0 else 21 - it } }
-        .take(room)
-    val added = additions.mapTo(mutableSetOf()) { it.id }
-    val past = queue.take(index).takeLast(10).filterNot { it.id in added }
+    val additions = candidates.withoutRecent(queue + recent.take(FLOW_GAP)).take(room)
+    val past = queue.take(index).takeLast(10)
     return FlowWindow(past + committed + additions, past.size)
 }
 
@@ -203,7 +228,7 @@ internal fun planFlowUpdate(
     options: FlowOptions, candidates: List<YouTubeTrack>, current: YouTubeTrack?, uninterrupted: Boolean
 ): FlowUpdate? {
     val keep = uninterrupted && current != null && options.accepts(current)
-    val next = candidates.asSequence()
+    val next = candidates.withoutRecent(listOfNotNull(current)).asSequence()
         .filter { it.id != current?.id && options.accepts(it) }
         .distinctBy { it.id }
         .take(if (keep) 3 else 4)

@@ -7,7 +7,7 @@ private val label = Regex("""(?i)\s*[(\[]\s*(?:official (?:music )?(?:audio|vide
 private val feature = Regex("""(?i)\s*[(\[]?\b(?:feat|ft|featuring)\.?\s+([^()\[\]]+)[)\]]?""")
 private val separators = Regex("""(?i)\s*(?:,|;|&|\b(?:feat|ft|featuring)\.?\s+)\s*""")
 
-private fun HubSong.signature(): String? {
+internal fun HubSong.signature(): String? {
     val titleText = title.replace(label, "")
     val names = (artist.removeSuffix(" - Topic").split(separators) +
         feature.findAll(titleText).flatMap { it.groupValues[1].split(separators) })

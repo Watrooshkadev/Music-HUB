@@ -72,16 +72,16 @@ class FlowTest {
         }
     }
 
-    @Test fun emptySearchReusesOlderPicksAfterTheLastTrack() {
+    @Test fun emptySearchNeverRecyclesTheBackStack() {
         val refill = extendFlow(saved.take(3), 2, emptyList(), emptyList())
         assertEquals(song(3), refill.tracks[refill.index])
-        assertEquals(song(1), refill.tracks[refill.index + 1])
+        assertEquals(refill.tracks.lastIndex, refill.index)
     }
 
     @Test fun smallPoolDoesNotDuplicateCurrentOrPreloadedSong() {
         val refill = extendFlow(saved.take(2), 0, saved.take(2), emptyList())
         assertEquals(saved.take(2), refill.tracks)
         val next = extendFlow(refill.tracks, 1, saved.take(2), emptyList())
-        assertEquals(listOf(song(2), song(1)), next.tracks)
+        assertEquals(saved.take(2), next.tracks)
     }
 }

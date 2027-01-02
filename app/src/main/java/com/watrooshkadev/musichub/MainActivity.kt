@@ -505,6 +505,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
     }
     var flowJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var refillJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var emptyFlowRounds by remember { mutableIntStateOf(0) }
     var skipWaiting by remember { mutableStateOf(false) }
     fun exitFlow() {
         refillJob?.cancel()
@@ -1433,13 +1434,16 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         val favorites = favoriteTracks
         val spotify = spotifySavedTracks
         val yandex = yandexLibrary
-        val library = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            hubSongs(local, downloads, favorites, spotify, yandex).mapNotNull { song ->
+        val (library, signatures) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val songs = hubSongs(local, downloads, favorites, spotify, yandex)
+            val playable = songs.mapNotNull { song ->
                 song.direct ?: song.spotify?.let { SpotifyConnectionManager.getCachedYouTubeTrack(context, it.id) }
                     ?: song.yandex?.let { YandexConnectionManager.match(context, it.id) }
             }
+            playable to songs.mapNotNullTo(mutableSetOf()) { it.signature()?.replace('ё', 'е') }
         }
-        return buildFlow(context, options, library, history, popularTracks, current, repository::searchSongs, repository::relatedSongs)
+        return buildFlow(context, options, library, history, popularTracks, current,
+            repository::searchSongs, repository::relatedSongs, signatures)
     }
 
     fun launchFlow(options: FlowOptions, uninterrupted: Boolean = false) {
@@ -1454,7 +1458,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
         val wasActive = activeFlow != null
         flowJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
-                val mix = flowCandidates(options, controller?.currentMediaItem?.mediaId)
+                val mix = flowCandidates(options, controller?.currentMediaItem?.mediaId).withoutRecent(history.take(FLOW_GAP))
                 if (sleepStops != MusicPlaybackService.sleepStops) return@launch
                 val player = controller
                 if (player == null || resolvingTrackId != null) {
@@ -1474,6 +1478,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 showFlowInfo = false
                 context.saveFlow(options)
                 activeFlow = options
+                emptyFlowRounds = 0
                 if (update.keepCurrent) {
                     playbackQueue = update.tracks
                     queueIndex = 0
@@ -1523,6 +1528,7 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                 val next = playbackQueue.getOrNull(queueIndex + 1)
                 val ended = player.playbackState == Player.STATE_ENDED
                 if (next != null) {
+                    emptyFlowRounds = 0
                     if (skipWaiting || (ended && player.playWhenReady)) {
                         skipWaiting = false
                         val allowed = playbackQueue.filter(options::accepts)
@@ -1533,9 +1539,19 @@ private fun MusicHubUiState.MusicHubAppContent(appearance: HubAppearance, onArtw
                     player.pause()
                     exitFlow()
                     Toast.makeText(context, "Подходящих записей больше нет", Toast.LENGTH_SHORT).show()
-                } else if (ended && player.playWhenReady && playbackQueue.size == 1) {
+                } else if (ended && player.playWhenReady) {
+                    // Retry with fresh queries without looping a depleted queue.
                     skipWaiting = false
-                    startTrack(current, listOf(current), 0, spotifyCollectionKey = "hub-flow")
+                    emptyFlowRounds++
+                    if (emptyFlowRounds >= 3 || !options.usesSearch ||
+                        (options.seed == null && options.mode == FlowMode.PERSONAL && options.percent == 0)) {
+                        player.pause()
+                        status = "Нет новых треков. Измени настройки HUB Flow или попробуй позже."
+                        Toast.makeText(context, status, Toast.LENGTH_LONG).show()
+                    } else {
+                        status = "Ищем новые треки по настройкам волны…"
+                        delay(8000.milliseconds)
+                    }
                 } else if (skipWaiting) {
                     skipWaiting = false
                     Toast.makeText(context, "Других треков пока нет. Продолжаем подбор.", Toast.LENGTH_SHORT).show()

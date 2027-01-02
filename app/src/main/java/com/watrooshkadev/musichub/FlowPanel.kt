@@ -13,6 +13,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlin.math.*
 
+private fun FlowOptions.summary() = buildList {
+    add(label)
+    if (mode == FlowMode.PERSONAL && seed == null) add("Новая музыка $percent%")
+    if (usesSearch) {
+        if (language.isNotBlank()) add(language)
+        addAll(genres.sorted())
+    }
+}.joinToString(" · ")
+
 @Composable
 internal fun FlowPanel(active: FlowOptions?, loading: Boolean, playerBusy: Boolean, artist: String,
                        start: (FlowOptions) -> Unit, stop: () -> Unit) {
@@ -46,7 +55,7 @@ internal fun FlowPanel(active: FlowOptions?, loading: Boolean, playerBusy: Boole
                 Text(if (loading) "Отмена" else "Выйти", color = Color.White)
             }
         }
-        if (active != null) Text("Волна · ${active.label}", color = Color.White, style = MaterialTheme.typography.labelMedium)
+        if (active != null) Text("Волна · ${active.summary()}", color = Color.White, style = MaterialTheme.typography.labelMedium)
     }
 }
 
@@ -63,7 +72,7 @@ internal fun FlowNowPlaying(options: FlowOptions, title: String, artist: String,
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("HUB Flow", color = Color.White, style = MaterialTheme.typography.headlineMedium)
-            Text(options.label, color = FlowAqua, style = MaterialTheme.typography.labelLarge)
+            Text(options.summary(), color = FlowAqua, style = MaterialTheme.typography.labelLarge)
             FlowWave()
             if (title.isNotBlank()) {
                 Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge,
@@ -126,8 +135,10 @@ private fun FlowSettings(value: FlowOptions, artist: String, expanded: Boolean, 
         Text("Новая музыка · ${value.percent}%", color = Color.White)
         Slider(value.percent.toFloat(), { change(value.copy(percent = it.roundToInt())) }, valueRange = 0f..100f, steps = 9)
     }
-    if (value.seed != null || value.mode !in listOf(FlowMode.FAVORITES, FlowMode.MEMORY)) {
-        Text("Язык и жанры для поиска", color = FlowAqua)
+    if (value.usesSearch) {
+        Text("Язык и жанры", color = FlowAqua)
+        Text("Язык оцениваем по названию, жанр — по результатам поиска. Последние $FLOW_GAP треков не повторяем.",
+            color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
         ChoiceRow(listOf("Любой", "Русский", "Английский", "Испанский", "Корейский"),
             { it == value.language.ifEmpty { "Любой" } }) {
             change(value.copy(language = if (it == "Любой") "" else it))
